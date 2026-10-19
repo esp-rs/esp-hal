@@ -29,6 +29,11 @@ pub(crate) static APP_OFFSET: AtomicU32 = AtomicU32::new(0);
 const FLASH_ENTRIES: u32 = property!("mmu.entry_num");
 const FLASH_WINDOW: u32 = memory_range!("IROM").start;
 
+unsafe extern "C" {
+    pub(crate) static _psram_bss_start: u8;
+    pub(crate) static _psram_bss_end: u8;
+}
+
 /// Copies `len` bytes, a multiple of 4, from `src` to `dst`, both mapped and word-aligned.
 ///
 /// The loop moves eight words per pass, then the last words one at a time. It is in assembly so
@@ -299,4 +304,19 @@ fn copy_segments(flash: &mut FlashReader<'_>, app: u32, size: u32) {
     chip::cache_writeback(start, copied);
     chip::cache_invalidate_code(start, copied);
     CODE_SIZE.store(copied as usize, Ordering::Relaxed);
+
+    // User code must not see a PSRAM static that is not zeroed.
+    let bss_start = &raw const _psram_bss_start as u32;
+    let bss_end = &raw const _psram_bss_end as u32;
+    if bss_start < bss_end {
+        if bss_end > end {
+            stop();
+        }
+        let mut addr = bss_start;
+        while addr < bss_end {
+            unsafe { store_word(addr as *mut u32, 0) };
+            addr = add(addr, 4);
+        }
+        chip::cache_writeback(bss_start, sub(bss_end, bss_start));
+    }
 }

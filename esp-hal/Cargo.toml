@@ -61,7 +61,7 @@ bench = false
 test  = false
 
 [dependencies]
-bytemuck                 = { version = "1.24", features = ["zeroable_maybe_uninit"] }
+bytemuck                 = { version = "1.24", features = ["min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 critical-section         = { version = "1", features = ["restore-state-u32"], optional = true }
 embedded-hal             = "1.0.0"
 embedded-hal-async       = "1.0.0"
