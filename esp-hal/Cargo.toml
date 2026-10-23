@@ -80,6 +80,7 @@ embassy-futures          = "0.1"
 embassy-sync             = "0.8"
 fugit                    = "0.5.0"
 instability              = "0.3.12"
+mutex-traits             = "1.0.1"
 strum                    = { version = "0.27.1", default-features = false, features = ["derive"] }
 
 esp-config               = { version = "0.8.0", path = "../esp-config" }
@@ -91,7 +92,7 @@ procmacros               = { version = "0.23.0", package = "esp-hal-procmacros",
 # They are needed when using the `unstable` feature.
 digest-010               = { package = "digest", version = "0.10.7", default-features = false, features = ["core-api"],  optional = true }
 digest-011               = { package = "digest", version = "0.11",   default-features = false, features = ["block-api"], optional = true }
-embassy-usb-driver       = { version = "0.2", optional = true }
+embassy-usb-driver       = { version = "0.3", optional = true }
 embassy-usb-synopsys-otg = { version = "0.4.0", optional = true, features = ["host"] }
 embassy-net-driver-02    = { package = "embassy-net-driver", version = "0.2", optional = true }
 xarxa-driver             = { version = "0.1.0", features = ["async"], optional = true }

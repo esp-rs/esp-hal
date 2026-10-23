@@ -1,0 +1,61 @@
+[package]
+name    = "qa-usb"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+defmt = "1.1"
+embassy-executor = "0.10.0"
+esp-backtrace = { path = "../../esp-backtrace", features = [
+    "panic-handler",
+    "defmt",
+] }
+esp-bootloader-esp-idf = { path = "../../esp-bootloader-esp-idf" }
+esp-hal = { path = "../../esp-hal", features = ["defmt", "unstable"] }
+esp-rtos = { path = "../../esp-rtos", features = ["embassy", "defmt"] }
+esp-log = { path = "../../esp-log", features = ["defmt"] }
+usb-client = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+
+[features]
+esp32s2 = [
+    "esp-log/esp32s2",
+    "esp-backtrace/esp32s2",
+    "esp-bootloader-esp-idf/esp32s2",
+    "esp-rtos/esp32s2",
+    "esp-hal/esp32s2",
+]
+esp32s3 = [
+    "esp-log/esp32s3",
+    "esp-backtrace/esp32s3",
+    "esp-bootloader-esp-idf/esp32s3",
+    "esp-rtos/esp32s3",
+    "esp-hal/esp32s3",
+]
+esp32h4 = [
+    "esp-log/esp32h4",
+    "esp-backtrace/esp32h4",
+    "esp-bootloader-esp-idf/esp32h4",
+    "esp-rtos/esp32h4",
+    "esp-hal/esp32h4",
+]
+esp32p4 = [
+    "esp-log/esp32p4",
+    "esp-backtrace/esp32p4",
+    "esp-bootloader-esp-idf/esp32p4",
+    "esp-rtos/esp32p4",
+    "esp-hal/esp32p4",
+]
+esp32s31 = [
+    "esp-log/esp32s31",
+    "esp-backtrace/esp32s31",
+    "esp-bootloader-esp-idf/esp32s31",
+    "esp-rtos/esp32s31",
+    "esp-hal/esp32s31",
+]
+
+[profile.release]
+debug            = true
+debug-assertions = true
+lto              = "fat"
+codegen-units    = 1

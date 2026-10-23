@@ -1,4 +1,4 @@
-//! USB OTG host driver for embassy-usb-host.
+//! USB OTG host driver for the `embassy-usb` host stack.
 
 use embassy_usb_driver::host::{DeviceEvent, UsbHostController};
 use embassy_usb_synopsys_otg::{
@@ -6,16 +6,16 @@ use embassy_usb_synopsys_otg::{
     otg_v1::Otg,
 };
 
-use crate::usb::otg::Usb;
+use crate::usb::otg::{Usb, UsbMutex};
 
 /// Asynchronous USB host controller.
 pub struct Driver<'d> {
-    inner: OtgHostDriver<'d>,
+    inner: OtgHostDriver<'d, UsbMutex>,
     _usb: Usb<'d>,
 }
 
 impl<'d> Driver<'d> {
-    /// Creates a new host controller driver for embassy-usb-host.
+    /// Creates a new host controller driver for the `embassy-usb` host stack.
     pub fn new(peri: Usb<'d>) -> Self {
         let i = peri.info();
         let instance = OtgHostInstance {
@@ -36,7 +36,7 @@ impl<'d> Driver<'d> {
 }
 
 impl<'d> UsbHostController<'d> for Driver<'d> {
-    type Allocator = <OtgHostDriver<'d> as UsbHostController<'d>>::Allocator;
+    type Allocator = <OtgHostDriver<'d, UsbMutex> as UsbHostController<'d>>::Allocator;
 
     fn allocator(&self) -> Self::Allocator {
         self.inner.allocator()
