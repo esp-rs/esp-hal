@@ -5,7 +5,6 @@ use core::{
     ptr::NonNull,
 };
 
-use embassy_sync::blocking_mutex::Mutex;
 use esp_hal::{system::Cpu, time::Instant};
 use esp_sync::RawMutex;
 use macros::ram;
@@ -641,13 +640,18 @@ impl GlobalState {
 }
 
 pub(crate) struct Scheduler {
-    inner: Mutex<RawMutex, GlobalState>,
+    lock: RawMutex,
+    state: GlobalState,
 }
+
+// Safety: `state` is only accessed with `lock` held.
+unsafe impl Sync for Scheduler {}
 
 impl Scheduler {
     const fn new() -> Self {
         Self {
-            inner: Mutex::new(GlobalState::new()),
+            lock: RawMutex::new(),
+            state: GlobalState::new(),
         }
     }
 
@@ -656,7 +660,8 @@ impl Scheduler {
     }
 
     pub(crate) fn with_shared<R>(&self, cb: impl FnOnce(&GlobalState) -> R) -> R {
-        self.inner.lock(cb)
+        // Interrupt handlers re-enter this lock through wakers.
+        self.lock.lock(|| cb(&self.state))
     }
 
     pub(crate) fn current_task(&self) -> TaskPtr {
