@@ -130,10 +130,13 @@ for_each_lp_function! {
     };
 }
 
-/// I2C-specific transmission errors
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// I2C-specific transmission errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
 pub enum Error {
+    /// The device address exceeds the 7-bit address range.
+    AddressInvalid,
     /// The transmission size exceeded the limit.
     TransactionSizeLimitExceeded,
     /// The acknowledgment check failed.
@@ -143,6 +146,20 @@ pub enum Error {
     /// The arbitration for the bus was lost.
     ArbitrationLost,
 }
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::AddressInvalid => "The device address exceeds the 7-bit address range",
+            Self::TransactionSizeLimitExceeded => "The transmission size exceeds the limit",
+            Self::AckCheckFailed => "The acknowledgment check failed",
+            Self::TimeOut => "A timeout occurred during transmission",
+            Self::ArbitrationLost => "The arbitration for the bus was lost",
+        })
+    }
+}
+
+impl core::error::Error for Error {}
 
 #[procmacros::doc_replace(
     "sda" => {
@@ -173,6 +190,7 @@ pub enum Error {
 /// i2c.read(DEVICE_ADDR, 0xaa, &mut data)?;
 /// # {after_snippet}
 /// ```
+#[derive(Debug)]
 pub struct LpI2c<'d> {
     i2c: LP_I2C0<'d>,
     /// LP pin numbers, kept so that the pads can be released when the driver is dropped.
@@ -283,7 +301,8 @@ impl<'d> LpI2c<'d> {
     /// Writes `data` to the `register` of the slave with the given `address`.
     ///
     /// The transfer consists of a single write transaction that sends the device address, the
-    /// register address, then `data`.
+    /// register address, then `data`. If `data` is empty, the transfer sends only the device
+    /// address and register address.
     ///
     /// # Examples
     ///
@@ -304,9 +323,18 @@ impl<'d> LpI2c<'d> {
     ///
     /// # Errors
     ///
-    /// [`Error::TransactionSizeLimitExceeded`] when `data` is longer than the driver
-    /// can transfer in a single transaction.
+    /// - [`Error::AddressInvalid`] when `address` exceeds `0x7F`.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::TransactionSizeLimitExceeded`] when `data` is longer than 253 bytes."
+    )]
+    /// - [`Error::AckCheckFailed`] when the slave responds with a NACK.
+    /// - [`Error::TimeOut`] when the transfer times out.
+    /// - [`Error::ArbitrationLost`] when bus arbitration is lost.
     pub fn write(&mut self, address: u8, register: u8, data: &[u8]) -> Result<(), Error> {
+        if address > 0x7f {
+            return Err(Error::AddressInvalid);
+        }
         self.write_bytes(address, register, data)
     }
 
@@ -324,7 +352,7 @@ impl<'d> LpI2c<'d> {
     /// `data`.
     ///
     /// The transfer writes the device address and the register address, then repeats the start
-    /// condition to read `data` back.
+    /// condition to read `data` back. An empty buffer skips the transfer after address validation.
     ///
     /// # Examples
     ///
@@ -346,9 +374,21 @@ impl<'d> LpI2c<'d> {
     ///
     /// # Errors
     ///
-    /// [`Error::TransactionSizeLimitExceeded`] when `data` is longer than the driver
-    /// can transfer in a single transaction.
+    /// - [`Error::AddressInvalid`] when `address` exceeds `0x7F`.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::TransactionSizeLimitExceeded`] when `data` is longer than 255 bytes."
+    )]
+    /// - [`Error::AckCheckFailed`] when the slave responds with a NACK.
+    /// - [`Error::TimeOut`] when the transfer times out.
+    /// - [`Error::ArbitrationLost`] when bus arbitration is lost.
     pub fn read(&mut self, address: u8, register: u8, data: &mut [u8]) -> Result<(), Error> {
+        if address > 0x7f {
+            return Err(Error::AddressInvalid);
+        }
+        if data.is_empty() {
+            return Ok(());
+        }
         self.read_bytes(address, register, data)
     }
 }
