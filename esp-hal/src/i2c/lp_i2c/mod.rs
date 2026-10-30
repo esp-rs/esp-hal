@@ -93,13 +93,13 @@ pub use driver::*;
 /// Trait representing the LP_I2C SDA pin.
 pub trait Sda: LpPin + OutputPin + InputPin {
     #[doc(hidden)]
-    fn connect_sda(&self);
+    fn connect_sda(&self, _: crate::private::Internal);
 }
 
 /// Trait representing the LP_I2C SCL pin.
 pub trait Scl: LpPin + OutputPin + InputPin {
     #[doc(hidden)]
-    fn connect_scl(&self);
+    fn connect_scl(&self, _: crate::private::Internal);
 }
 
 // Chips with an LP GPIO matrix can route the LP I2C signals to any LP pin.
@@ -109,7 +109,7 @@ pub trait Scl: LpPin + OutputPin + InputPin {
 for_each_lp_function! {
     (($_signal:ident, LP_GPIOn, $_pin:literal), $gpio:ident, $_af:ident, $_lp_in:tt $_lp_out:tt) => {
         impl Sda for crate::peripherals::$gpio<'_> {
-            fn connect_sda(&self) {
+            fn connect_sda(&self, _: crate::private::Internal) {
                 crate::gpio::lp_io::connect_open_drain_signals(
                     self,
                     crate::gpio::lp_io::LpInputSignal::LP_I2C_SDA,
@@ -119,7 +119,7 @@ for_each_lp_function! {
         }
 
         impl Scl for crate::peripherals::$gpio<'_> {
-            fn connect_scl(&self) {
+            fn connect_scl(&self, _: crate::private::Internal) {
                 crate::gpio::lp_io::connect_open_drain_signals(
                     self,
                     crate::gpio::lp_io::LpInputSignal::LP_I2C_SCL,
@@ -242,11 +242,9 @@ impl<'d> LpI2c<'d> {
 
         me.init();
 
-        // Configure LP I2C GPIOs
-        // NOTE: We always initialize the SCL pin first, then the SDA pin. This order of
-        // initialization is important to avoid any spurious I2C start conditions on the bus.
-        scl.connect_scl();
-        sda.connect_sda();
+        // Initialize SCL before SDA to avoid spurious START conditions.
+        scl.connect_scl(crate::private::Internal);
+        sda.connect_sda(crate::private::Internal);
 
         me.apply_config(&config)?;
 

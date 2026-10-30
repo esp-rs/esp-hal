@@ -29,14 +29,14 @@ const COMMAND_SLOTS: usize = 8;
 for_each_lp_function! {
     (LP_I2C_SDA, $gpio:ident, $af:ident) => {
         impl super::Sda for crate::peripherals::$gpio<'_> {
-            fn connect_sda(&self) {
+            fn connect_sda(&self, _: crate::private::Internal) {
                 configure_pad(self, LpFunction::$af);
             }
         }
     };
     (LP_I2C_SCL, $gpio:ident, $af:ident) => {
         impl super::Scl for crate::peripherals::$gpio<'_> {
-            fn connect_scl(&self) {
+            fn connect_scl(&self, _: crate::private::Internal) {
                 configure_pad(self, LpFunction::$af);
             }
         }
@@ -145,6 +145,8 @@ fn configure_pad(pin: &impl LpPin, function: LpFunction) {
     }
 
     let ionum = pin.lp_number() as usize;
+
+    crate::gpio::lp_io::low_level::enable_io_clock();
 
     // Set the IO pin to high to avoid them from toggling from Low to
     // High state during initialization. This can register a spurious

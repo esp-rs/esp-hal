@@ -495,15 +495,19 @@ mod lp_i2c {
     #[cfg(lp_i2c_master_version = "lp_i2c")]
     use esp_hal::{i2c::lp_i2c::ConfigError, time::Rate};
     #[cfg(lp_i2c_master_version = "rtc_i2c")]
-    use esp_hal::{i2c::lp_i2c::Timing, time::Duration};
+    use esp_hal::{i2c::lp_i2c::Timing, peripherals::RTC_IO, time::Duration};
     use esp_hal::{
         i2c::lp_i2c::{Config, Error, LpI2c},
         peripherals::LP_I2C0,
     };
 
+    fn init_peripherals() -> esp_hal::peripherals::Peripherals {
+        esp_hal::init(esp_hal::Config::default())
+    }
+
     #[init]
     fn init() -> LpI2c<'static> {
-        let peripherals = esp_hal::init(esp_hal::Config::default());
+        let peripherals = init_peripherals();
         let (sda, scl) = hil_test::i2c_pins!(peripherals);
         let config = cfg_select! {
             lp_i2c_master_version = "rtc_i2c" => Config::default()
@@ -512,6 +516,54 @@ mod lp_i2c {
             _ => Config::default(),
         };
         LpI2c::new(peripherals.LP_I2C0, config, sda, scl).unwrap()
+    }
+
+    #[test(init = init_peripherals)]
+    #[cfg(any(lp_i2c_master_version = "rtc_i2c", esp32p4))]
+    fn drop_releases_open_drain_pads(peripherals: esp_hal::peripherals::Peripherals) {
+        use esp_hal::{
+            gpio::{LpPin, Pin},
+            peripherals::GPIO,
+        };
+
+        #[cfg(esp32p4)]
+        {
+            let lp_gpio = esp_hal::peripherals::LP_GPIO::regs();
+            lp_gpio.clk_en().modify(|_, w| w.reg_clk_en().set_bit());
+            while lp_gpio.clk_en().read().reg_clk_en().bit_is_clear() {}
+        }
+
+        let (sda, scl) = hil_test::i2c_pins!(peripherals);
+        let pads = [
+            (sda.lp_number(), sda.number()),
+            (scl.lp_number(), scl.number()),
+        ]
+        .map(|(lp, gpio)| {
+            let lp_pin = cfg_select! {
+                lp_i2c_master_version = "rtc_i2c" => RTC_IO::regs().pin(lp as usize),
+                esp32p4 => esp_hal::peripherals::LP_GPIO::regs().pin(lp as usize),
+            };
+            (lp_pin, GPIO::regs().pin(gpio as usize))
+        });
+        for (lp, digital) in pads {
+            lp.modify(|_, w| w.pad_driver().clear_bit());
+            digital.modify(|_, w| w.pad_driver().set_bit());
+        }
+
+        let config = cfg_select! {
+            lp_i2c_master_version = "rtc_i2c" => Config::default().with_timing(Timing::standard_mode()),
+            _ => Config::default(),
+        };
+        let i2c = LpI2c::new(peripherals.LP_I2C0, config, sda, scl).unwrap();
+        for (lp, _) in pads {
+            assert!(lp.read().pad_driver().bit_is_set());
+        }
+
+        drop(i2c);
+        for (lp, digital) in pads {
+            assert!(lp.read().pad_driver().bit_is_clear());
+            assert!(digital.read().pad_driver().bit_is_set());
+        }
     }
 
     #[cfg(lp_i2c_master_version = "lp_i2c")]
@@ -667,11 +719,28 @@ mod lp_i2c {
     }
 
     #[test]
+    #[cfg(lp_i2c_master_version = "lp_i2c")]
     fn empty_write_reaches_bus(mut i2c: LpI2c<'static>) {
         assert_eq!(
             i2c.write(super::NON_EXISTENT_ADDRESS, 0x10, &[]),
             Err(Error::AckCheckFailed)
         );
+    }
+
+    #[test]
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    fn rtc_empty_write_sends_register_address(mut i2c: LpI2c<'static>) {
+        use super::{DUT_ADDRESS, WRITE_COMMAND};
+
+        i2c.write(DUT_ADDRESS, WRITE_COMMAND[0], &[]).unwrap();
+
+        let regs = LP_I2C0::regs();
+        let write = regs.cmd(0).read();
+        let stop = regs.cmd(1).read();
+        assert!(write.command_done().bit_is_set());
+        assert_eq!(write.command().bits() as u8, 2);
+        assert!(stop.command_done().bit_is_set());
+        assert_eq!(stop.command().bits() >> 11, 3);
     }
 }
 

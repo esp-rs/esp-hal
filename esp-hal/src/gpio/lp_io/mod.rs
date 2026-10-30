@@ -107,14 +107,14 @@ pub(crate) fn connect_open_drain_signals(
     output: LpOutputSignal,
 ) {
     let lp_pin = low_level::init_pin(pin.lp_number(), true);
-    low_level::set_open_drain_output(pin.number(), true);
+    low_level::set_open_drain_output(lp_pin, true);
     low_level::input_enable(lp_pin, true);
     low_level::pullup_enable(lp_pin, true);
     low_level::pulldown_enable(lp_pin, false);
-    low_level::output_enable(lp_pin, true);
 
     route_input(lp_pin, input, true);
     route_output(lp_pin, output);
+    low_level::output_enable(lp_pin, true);
 }
 
 /// Returns an LP pin to its reset state, handing the pad back to the digital IO MUX.
