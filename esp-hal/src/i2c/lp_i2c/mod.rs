@@ -141,10 +141,13 @@ pub enum Error {
     TransactionSizeLimitExceeded,
     /// The acknowledgment check failed.
     AckCheckFailed,
-    /// A timeout occurred during transmission.
+    /// A timeout occurred while waiting for the transfer.
     TimeOut,
     /// The arbitration for the bus was lost.
     ArbitrationLost,
+    /// The transfer ended before all bytes were transferred.
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    ExecutionIncomplete,
 }
 
 impl core::fmt::Display for Error {
@@ -153,8 +156,10 @@ impl core::fmt::Display for Error {
             Self::AddressInvalid => "The device address exceeds the 7-bit address range",
             Self::TransactionSizeLimitExceeded => "The transmission size exceeds the limit",
             Self::AckCheckFailed => "The acknowledgment check failed",
-            Self::TimeOut => "A timeout occurred during transmission",
+            Self::TimeOut => "A timeout occurred while waiting for the transfer",
             Self::ArbitrationLost => "The arbitration for the bus was lost",
+            #[cfg(lp_i2c_master_version = "rtc_i2c")]
+            Self::ExecutionIncomplete => "The transfer ended before all bytes were transferred",
         })
     }
 }
@@ -196,6 +201,10 @@ pub struct LpI2c<'d> {
     /// LP pin numbers, kept so that the pads can be released when the driver is dropped.
     sda: u8,
     scl: u8,
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    needs_reset: bool,
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    software_timeout: Option<crate::time::Duration>,
 }
 
 impl<'d> LpI2c<'d> {
@@ -238,6 +247,10 @@ impl<'d> LpI2c<'d> {
             i2c,
             sda: sda.lp_number(),
             scl: scl.lp_number(),
+            #[cfg(lp_i2c_master_version = "rtc_i2c")]
+            needs_reset: false,
+            #[cfg(lp_i2c_master_version = "rtc_i2c")]
+            software_timeout: None,
         };
 
         me.init();
@@ -329,6 +342,10 @@ impl<'d> LpI2c<'d> {
     /// - [`Error::AckCheckFailed`] when the slave responds with a NACK.
     /// - [`Error::TimeOut`] when the transfer times out.
     /// - [`Error::ArbitrationLost`] when bus arbitration is lost.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::ExecutionIncomplete`] when the controller stops before sending all bytes."
+    )]
     pub fn write(&mut self, address: u8, register: u8, data: &[u8]) -> Result<(), Error> {
         if address > 0x7f {
             return Err(Error::AddressInvalid);
@@ -380,6 +397,10 @@ impl<'d> LpI2c<'d> {
     /// - [`Error::AckCheckFailed`] when the slave responds with a NACK.
     /// - [`Error::TimeOut`] when the transfer times out.
     /// - [`Error::ArbitrationLost`] when bus arbitration is lost.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::ExecutionIncomplete`] when the controller stops before receiving all bytes."
+    )]
     pub fn read(&mut self, address: u8, register: u8, data: &mut [u8]) -> Result<(), Error> {
         if address > 0x7f {
             return Err(Error::AddressInvalid);
