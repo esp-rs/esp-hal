@@ -1219,6 +1219,7 @@ where
             .pending_in_interrupts()
             .contains(DmaRxInterrupt::DescriptorError)
         {
+            self.stop_transfer();
             Err(DmaError::DescriptorError)
         } else {
             Ok(())
@@ -1479,6 +1480,7 @@ where
             .pending_out_interrupts()
             .contains(DmaTxInterrupt::DescriptorError)
         {
+            self.stop_transfer();
             Err(DmaError::DescriptorError)
         } else {
             Ok(())

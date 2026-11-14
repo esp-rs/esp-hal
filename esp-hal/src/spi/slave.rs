@@ -513,7 +513,12 @@ pub mod dma {
 
             if write_buffer_len > 0 {
                 self.reset_dma_tx_fifo();
-                channel.tx.start_transfer()?;
+                if let Err(error) = channel.tx.start_transfer() {
+                    if read_buffer_len > 0 {
+                        channel.rx.stop_transfer();
+                    }
+                    return Err(error.into());
+                }
             }
 
             // The SPI master owns SCLK and CS. Arm the peripheral only after
