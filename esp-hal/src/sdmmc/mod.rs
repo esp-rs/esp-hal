@@ -209,6 +209,10 @@ pub struct SlotConfig {
     /// not enable this while another slot uses 3.3 V signalling on the same
     /// IO rail.
     ///
+    /// If initialization fails after CMD11, the driver keeps the rail at
+    /// 1.8 V and a retry keeps it there; returning it to 3.3 V requires a card
+    /// power cycle (VDD and the IO rail).
+    ///
     /// Warm-reset and card-swap caveats: if the MCU resets while the card
     /// stays powered, the driver restarts at 3.3 V and relies on the card
     /// accepting identification at 3.3 V until CMD6 selects a UHS mode again;
