@@ -1314,6 +1314,10 @@ driver_configs![
                 /// cache lines.
                 #[serde(default)]
                 cpu_powers_down_cache: bool,
+                /// Whether a single cache write-back pass can miss dirty lines on concurrent
+                /// writes and therefore requires two consecutive sync passes.
+                #[serde(default)]
+                cache_writeback_needs_sync_twice: bool,
                 #[serde(default)]
                 has_swd_watchdog: bool,
                 /// New CPU and bus clock dividers take effect only after a shared update signal.

@@ -144,6 +144,10 @@ pub(crate) fn unfreeze_ext_mem_cache() {
 #[doc(hidden)]
 #[crate::ram]
 pub unsafe fn cache_writeback_addr(addr: u32, size: u32) {
+    if size == 0 {
+        return;
+    }
+
     super::CACHE_SYNC_LOCK.lock(|| writeback_cache_addr_unprotected(addr, size));
 }
 
@@ -153,33 +157,22 @@ pub unsafe fn cache_writeback_addr(addr: u32, size: u32) {
 /// the code is in PSRAM.
 #[inline(always)]
 pub(crate) fn writeback_cache_addr_unprotected(addr: u32, size: u32) {
-    unsafe extern "C" {
-        fn Cache_WriteBack_Addr(map: u32, addr: u32, size: u32);
+    if size == 0 {
+        return;
     }
-    unsafe { Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, addr, size) };
+
+    unsafe extern "C" {
+        fn Cache_Get_L1_DCache_Line_Size() -> u32;
+    }
+
+    let line_size = unsafe { Cache_Get_L1_DCache_Line_Size() };
+    super::cache_writeback_range_unprotected(CACHE_MAP_L1_DCACHE, addr, size, line_size);
 }
 
 /// Writes back every dirty line of the data cache.
-///
-/// The write-back runs twice, as in the ESP-IDF patch of the ROM function `Cache_WriteBack_All`.
-/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_rom/patches/esp_rom_cache_writeback_esp32p4_esp32s31.c#L56-L77>.
 #[crate::ram]
 pub(crate) fn cache_writeback_all() {
-    let cache = crate::peripherals::CACHE::regs();
-    cache
-        .sync_map()
-        .write(|w| unsafe { w.bits(CACHE_MAP_L1_DCACHE) });
-    cache.sync_addr().write(|w| unsafe { w.bits(0) });
-    cache.sync_size().write(|w| unsafe { w.bits(0) });
-    for _ in 0..2 {
-        // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty lines.
-        unsafe {
-            cache
-                .sync_ctrl()
-                .write_with_zero(|w| w.writeback_ena().set_bit())
-        };
-        while cache.sync_ctrl().read().sync_done().bit_is_clear() {}
-    }
+    super::cache_writeback(CACHE_MAP_L1_DCACHE, 0, 0);
 }
 
 /// Invalidate a specific range of addresses in the cache.

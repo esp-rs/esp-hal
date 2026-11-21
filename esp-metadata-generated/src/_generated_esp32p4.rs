@@ -670,6 +670,9 @@ macro_rules! property {
     ("soc.cpu_powers_down_cache") => {
         false
     };
+    ("soc.cache_writeback_needs_sync_twice") => {
+        true
+    };
     ("soc.has_swd_watchdog") => {
         true
     };

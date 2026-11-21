@@ -46,42 +46,31 @@ pub(crate) fn pre_init() {
     });
 }
 
+const CACHE_MAP_FLASH_CACHE: u32 = 1 << 4;
+const CACHE_LINE_SIZE: u32 = 32;
+
 /// Writes back a specific range of data in the cache.
 #[doc(hidden)]
 #[crate::ram]
 pub unsafe fn cache_writeback_addr(addr: u32, size: u32) {
-    unsafe extern "C" {
-        fn Cache_WriteBack_Addr(addr: u32, size: u32);
+    if size == 0 {
+        return;
     }
 
-    super::CACHE_SYNC_LOCK.lock(|| unsafe {
-        Cache_WriteBack_Addr(addr, size);
+    super::CACHE_SYNC_LOCK.lock(|| {
+        super::cache_writeback_range_unprotected(
+            CACHE_MAP_FLASH_CACHE,
+            addr,
+            size,
+            CACHE_LINE_SIZE,
+        );
     });
 }
 
 /// Writes back every dirty line of the cache.
-///
-/// The write-back runs twice, as in the ESP-IDF patch of the ROM function `Cache_WriteBack_All`.
-/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_rom/patches/esp_rom_cache_writeback_esp32c5_esp32c61_esp32h4.c#L35-L45>.
 #[crate::ram]
 pub(crate) fn cache_writeback_all() {
-    const CACHE_MAP_FLASH_CACHE: u32 = 1 << 4;
-
-    let cache = crate::peripherals::CACHE::regs();
-    cache
-        .sync_map()
-        .write(|w| unsafe { w.bits(CACHE_MAP_FLASH_CACHE) });
-    cache.sync_addr().write(|w| unsafe { w.bits(0) });
-    cache.sync_size().write(|w| unsafe { w.bits(0) });
-    for _ in 0..2 {
-        // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty lines.
-        unsafe {
-            cache
-                .sync_ctrl()
-                .write_with_zero(|w| w.writeback_ena().set_bit())
-        };
-        while cache.sync_ctrl().read().sync_done().bit_is_clear() {}
-    }
+    super::cache_writeback(CACHE_MAP_FLASH_CACHE, 0, 0);
 }
 
 /// Invalidate a specific range of addresses in the cache.
