@@ -325,7 +325,8 @@ pub(crate) fn set_mpll_rate(mpll: MpllClkConfig) {
 
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
     if en {
-        start_mpll(unwrap!(clocks.mpll_clk));
+        let mpll = unwrap!(clocks.mpll_clk);
+        crate::rom::regi2c::lock(|| start_mpll(mpll));
     } else {
         set_mpll_power(false);
     }
@@ -381,16 +382,19 @@ pub(crate) fn set_mpll_power(on: bool) {
 ///
 /// Callers run with the caches suspended or before the code is in PSRAM. So the function is
 /// inlined, cannot panic, and calls only RAM code.
+///
+/// The function does not lock the analog I2C master. The caller holds the lock, or runs with
+/// interrupts disabled and the other cores parked, as light sleep does.
 #[inline(always)]
 pub(crate) fn set_mpll_frequency(mpll: MpllClkConfig) {
     // Analog settings IDF writes before each calibration.
-    regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field(3);
-    regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field(1);
+    regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field_unlocked(3);
+    regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field_unlocked(1);
     LP_AON_CLK_RST::regs()
         .mspi_div()
         .modify(|_, w| unsafe { w.mspi_fb_div().bits(9) });
-    regi2c::I2C_MPLL_DHREF.write_field(3);
-    regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field(0);
+    regi2c::I2C_MPLL_DHREF.write_field_unlocked(3);
+    regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field_unlocked(0);
 
     // Calibration starts before the divider is written, and stops after the PLL reports that it
     // ended.
