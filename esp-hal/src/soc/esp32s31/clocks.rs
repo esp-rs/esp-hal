@@ -326,7 +326,7 @@ pub(crate) fn set_mpll_rate(mpll: MpllClkConfig) {
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
     if en {
         let mpll = unwrap!(clocks.mpll_clk);
-        crate::rom::regi2c::lock(|| start_mpll(mpll));
+        crate::rom::regi2c::LOCK.lock(|| start_mpll(mpll));
     } else {
         set_mpll_power(false);
     }
