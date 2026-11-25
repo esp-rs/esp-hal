@@ -189,16 +189,14 @@ impl<'d> SystemTimer<'d> {
         // FIXME: this requires a critical section. We can probably do better, if we can formulate
         // invariants well.
         cfg_select! {
-            esp32c5 => {
+            any(esp32c5, esp32h4) => {
                 // Assuming SYSTIMER runs from XTAL, the hardware always runs at 16 MHz.
                 16_000_000
             }
             _ => {
                 cfg_select! {
                     esp32s2 => crate::soc::clocks::apb_clk_frequency() as u64,
-                    any(esp32h2, esp32h4, esp32h21) => {
-                        (crate::soc::clocks::xtal_clk_frequency() / 2) as u64
-                    }
+                    any(esp32h2, esp32h21) => (crate::soc::clocks::xtal_clk_frequency() / 2) as u64,
                     _ => (crate::soc::clocks::xtal_clk_frequency() * 10 / 25) as u64,
                 }
             }
