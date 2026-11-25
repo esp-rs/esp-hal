@@ -550,6 +550,9 @@ macro_rules! property {
     ("sleep.keeps_cpu_powered_for_usb_serial_jtag") => {
         true
     };
+    ("sleep.keeps_jtag_clocks_for_debugger") => {
+        false
+    };
     ("sleep.idle_frequency_scaling") => {
         false
     };
