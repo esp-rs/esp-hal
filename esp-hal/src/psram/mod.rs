@@ -102,6 +102,14 @@ pub(crate) fn psram_range() -> Range<usize> {
     if end < start { 0..0 } else { start..end }
 }
 
+/// Returns whether PSRAM holds anything that must survive a sleep. That is the heap, or with code
+/// in PSRAM the code, even when the heap is empty.
+#[allow(unused, reason = "only the sleep code of some chips calls it")]
+#[inline(always)]
+pub(crate) fn in_use() -> bool {
+    cfg!(code_in_psram) || !psram_range().is_empty()
+}
+
 /// # Safety
 ///
 /// Must only be called once.
@@ -133,6 +141,11 @@ pub(crate) fn adopt_started_psram() {
 
 impl Psram {
     /// Initializes PSRAM.
+    #[cfg_attr(
+        psram_supports_code_in_psram,
+        doc = "\n\nWith `code-in-psram`, PSRAM is already started before `esp_hal::init`. `new`",
+        doc = "logs a warning if `config` is not the default, and PSRAM does not change."
+    )]
     pub fn new(
         peri: PSRAM<'static>,
         #[cfg_attr(code_in_psram, allow(unused_mut))] mut config: PsramConfig,
@@ -159,6 +172,11 @@ impl Psram {
     }
 
     /// Returns the address and size of the available in external memory.
+    #[cfg_attr(
+        psram_supports_code_in_psram,
+        doc = "\n\nWith `code-in-psram`, the range is smaller than the PSRAM, because the",
+        doc = "start-up uses the beginning of PSRAM for the code."
+    )]
     pub fn raw_parts(&self) -> (*mut u8, usize) {
         let range = psram_range();
         (range.start as *mut u8, range.end - range.start)

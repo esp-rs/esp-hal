@@ -1,6 +1,6 @@
 //! PSRAM driver for ESP32-S31.
 
-use super::{EXTMEM_ORIGIN, PsramSize};
+use super::PsramSize;
 use crate::{
     clock::ll::{ClockTree, MpllClkConfig, PsramFunctionClockConfig, PsramInstance},
     peripherals::{HP_SYS_CLKRST, MEMSPI2},
@@ -26,6 +26,9 @@ pub struct PsramConfig {
     /// A change of the MPLL rate moves PSRAM on the MPLL to the preset for the new rate. The
     /// preset is [`PsramTimingParams::MHZ_200`] at 400 MHz and [`PsramTimingParams::MHZ_250`] at
     /// 500 MHz.
+    ///
+    /// With `code-in-psram`, PSRAM runs at 200 MHz from start-up, and this field is ignored. For
+    /// 250 MHz, set `ClockConfig::mpll_clk` to 500 MHz.
     pub timing: PsramTimingParams,
     // TODO: ECC enable.
     // The MSPI0 controller has a ECC engine.
@@ -122,6 +125,7 @@ impl PsramTimingParams {
 }
 
 /// Initializes PSRAM.
+#[cfg(not(code_in_psram))]
 #[crate::ram]
 pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
     // Module clock + clock source
@@ -139,12 +143,7 @@ pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
         ClockTree::with(|clocks| PsramInstance::Psram.release_function_clock(clocks));
         return false;
     }
-    oct_hex::enable_dll();
-    oct_hex::psram_pad_init(false); // required for DDR strobe latch
-    oct_hex::set_cs_timing();
-
-    // SoC MR init (via MSPI3 SPI direct)
-    oct_hex::init_mr_registers(&config.timing, false);
+    start_chip(&config.timing);
 
     if config.size.is_auto() {
         config.size = PsramSize::Size(oct_hex::psram_detect_size(&config.timing));
@@ -157,17 +156,32 @@ pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
     true
 }
 
+/// Brings up the controller's DLL and pads, and the PSRAM chip at `timing`, once the bus clock is
+/// set.
+#[inline(always)]
+fn start_chip(timing: &PsramTimingParams) {
+    oct_hex::enable_dll();
+    oct_hex::psram_pad_init(false); // required for DDR strobe latch
+    oct_hex::set_cs_timing();
+
+    // SoC MR init (via MSPI3 SPI direct)
+    oct_hex::init_mr_registers(timing, false);
+}
+
+#[cfg(not(code_in_psram))]
 pub(crate) fn map_psram(config: PsramConfig) -> core::ops::Range<usize> {
-    let start = EXTMEM_ORIGIN;
+    let start = super::EXTMEM_ORIGIN;
     start..start + config.size.get()
 }
 
+#[inline(always)]
 fn enable_psram_mspi() {
     HP_SYS_CLKRST::regs()
         .psram_ctrl0()
         .modify(|_, w| w.sys_clk_en().set_bit());
 }
 
+#[inline(always)]
 fn reset_psram_mspi() {
     HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| {
         w.axi_rst_en().set_bit();
@@ -305,4 +319,88 @@ fn retime_mr_registers(old_rd_dummy_bits: u8, new: &PsramTimingParams) {
         (mr0 & !(0x7 << 2)) | ((new.mr0_rl & 0x7) << 2),
         mr1,
     );
+}
+
+#[cfg(code_in_psram)]
+pub(crate) use start::*;
+
+/// The chip's parts of the start-up in [`super::code_in_psram`]. Every function here must be
+/// inlined into `code_in_psram::start`, because `.text` and `.rodata` are not in PSRAM yet.
+#[cfg(code_in_psram)]
+mod start {
+    use super::*;
+    use crate::{
+        private::panic_free::stop,
+        soc::{CACHE_MAP_L1_DCACHE, CACHE_MAP_L1_ICACHE_0, CACHE_MAP_L1_ICACHE_1},
+        system::Cpu,
+    };
+
+    /// The start-up's MPLL rate, for PSRAM at 200 MHz. `ClockConfig::mpll_clk` can change it in
+    /// `esp_hal::init`.
+    const MPLL: MpllClkConfig = MpllClkConfig::_400;
+    /// The preset for the start-up's MPLL rate.
+    const TIMING: PsramTimingParams = timing_for_mpll(MPLL);
+
+    #[inline(always)]
+    pub(crate) fn cache_writeback(addr: u32, size: u32) {
+        crate::soc::writeback_cache_addr_unprotected(addr, size);
+    }
+
+    #[inline(always)]
+    pub(crate) fn cache_invalidate(addr: u32, size: u32) {
+        crate::soc::invalidate_cache_addr_unprotected(
+            CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1 | CACHE_MAP_L1_DCACHE,
+            addr,
+            size,
+        );
+    }
+
+    /// Invalidates the instruction caches over `addr..addr + size`. The data cache lines of the
+    /// copy are already written back, so only the instruction caches can hold stale code.
+    #[inline(always)]
+    pub(crate) fn cache_invalidate_code(addr: u32, size: u32) {
+        crate::soc::invalidate_cache_addr_unprotected(
+            CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1,
+            addr,
+            size,
+        );
+    }
+
+    /// Holds core 1 in reset if the start-up runs on core 0, so that one core runs during the
+    /// start-up. The ROM can start the program on either core, see `pre_init`.
+    #[inline(always)]
+    pub(crate) fn park_other_core() {
+        if Cpu::current() == Cpu::ProCpu {
+            HP_SYS_CLKRST::regs().hpcore1_ctrl0().modify(|_, w| {
+                w.core1_cpu_clk_en().clear_bit();
+                w.core1_clic_clk_en().clear_bit();
+                w.core1_global_rst_en().set_bit()
+            });
+        }
+    }
+
+    /// Starts the MPLL and PSRAM through the clock tree, and maps PSRAM page i at window page i.
+    /// Returns the PSRAM size.
+    ///
+    /// PSRAM holds its function clock, and through it the MPLL, for the life of the program.
+    #[inline(always)]
+    pub(crate) fn start_psram() -> usize {
+        // SAFETY: one core runs, because the other core is in reset. This core's interrupts are
+        // masked, and `main` has not started, so no `ClockTree::with` is active. `clocks` does not
+        // leave this function.
+        let clocks = unsafe { ClockTree::unlocked() };
+        crate::soc::clocks::mpll_clk_early_init(clocks, MPLL);
+        enable_psram_mspi();
+        reset_psram_mspi();
+        PsramInstance::Psram.function_clock_early_init_mpll(clocks);
+        // The presets divide their MPLL rates, see `timing_for_mpll`.
+        let _ = oct_hex::set_bus_clock_from(MPLL.value() / 1_000_000, TIMING.clock);
+        super::start_chip(&TIMING);
+        let Ok(size) = oct_hex::try_psram_detect_size(&TIMING) else {
+            stop();
+        };
+        oct_hex::configure_psram_mspi(&TIMING, false);
+        oct_hex::mmu_map_psram(size);
+        size
+    }
 }

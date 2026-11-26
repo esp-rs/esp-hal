@@ -1,14 +1,15 @@
-//! A retime of a running PSRAM calls some functions here with the caches suspended. They are
-//! `inline(always)` for it, and must not panic or log.
+//! With `code-in-psram`, the start-up calls functions here before the code is in PSRAM. A retime
+//! of a running PSRAM calls some functions here with the caches suspended. Both sets are
+//! `inline(always)`, and must not panic or log.
 
 use crate::{
-    clock::ll::PsramInstance,
     pac::{generic::Reg, iomux_mspi_pin::psram_d_pin0::PSRAM_D_PIN0_SPEC},
     peripherals::{IOMUX_MSPI_PIN, MEMSPI2, MEMSPI3},
-    psram::{EXTMEM_ORIGIN, PsramTimingParams},
+    psram::PsramTimingParams,
 };
 
 /// Detect PSRAM size by reading mode register MR2 via MSPI1.
+#[cfg(not(code_in_psram))]
 pub(super) fn psram_detect_size(speed_params: &PsramTimingParams) -> usize {
     try_psram_detect_size(speed_params).unwrap_or_else(|mr2| {
         // unknown -> EV Board default
@@ -20,6 +21,7 @@ pub(super) fn psram_detect_size(speed_params: &PsramTimingParams) -> usize {
 /// Reads the PSRAM size from mode register MR2 via MSPI1.
 ///
 /// Returns `Err` with MR2 when its density field is not one of the known sizes.
+#[inline(always)]
 pub(super) fn try_psram_detect_size(speed_params: &PsramTimingParams) -> Result<usize, u8> {
     let (mr2, _mr3) = psram_mr_read(reg_dummy_bits(speed_params.rd_dummy_bits), MR_ADDR_MR2_MR3);
     match mr2 & 0x7 {
@@ -32,6 +34,7 @@ pub(super) fn try_psram_detect_size(speed_params: &PsramTimingParams) -> Result<
     }
 }
 
+#[inline(always)]
 pub(super) fn write_psram_mmu_entry(entry_id: u32, page: u16) {
     MEMSPI2::regs()
         .mmu_item_index()
@@ -55,6 +58,7 @@ pub(super) fn write_psram_mmu_entry(entry_id: u32, page: u16) {
 ///   - bit  10    : `SOC_MMU_ACCESS_PSRAM` (selects PSRAM vs flash)
 ///   - bit  11    : `SOC_MMU_PSRAM_VALID`
 ///   - bit  12    : `SOC_MMU_PSRAM_SENSITIVE` (set only when cache encryption is on)
+#[inline(always)]
 pub(super) fn mmu_map_psram(size: usize) {
     const MMU_PAGE_SIZE: usize = property!("mmu.page_size");
 
@@ -70,7 +74,16 @@ pub(super) fn mmu_map_psram(size: usize) {
     }
 
     // Invalidate the newly mapped PSRAM window.
-    unsafe { crate::soc::cache_invalidate_addr(EXTMEM_ORIGIN as u32, size as u32) };
+    let start = crate::psram::EXTMEM_ORIGIN as u32;
+    cfg_select! {
+        // The start-up runs before the code is in PSRAM, and cannot call the locked function.
+        code_in_psram => crate::soc::invalidate_cache_addr_unprotected(
+            crate::soc::CACHE_MAP_L1_DCACHE,
+            start,
+            size as u32,
+        ),
+        _ => unsafe { crate::soc::cache_invalidate_addr(start, size as u32) },
+    }
 }
 
 /// Configures PSRAM_MSPI0 (AXI cache) for (OCT or HEX)/DDR access.
@@ -142,8 +155,9 @@ pub(super) fn configure_psram_mspi(timing: &PsramTimingParams, is_hex: bool) {
 }
 
 /// Sets bus-clock divider for both PSRAM_MSPI0 and PSRAM_MSPI1.
+#[cfg(not(code_in_psram))]
 pub(super) fn set_bus_clock(clock: u32) -> bool {
-    let source_mhz = PsramInstance::Psram.function_clock_frequency() / 1_000_000;
+    let source_mhz = crate::clock::ll::PsramInstance::Psram.function_clock_frequency() / 1_000_000;
     let set = set_bus_clock_from(source_mhz, clock);
     if !set {
         error!(
@@ -280,6 +294,7 @@ pub(crate) mod low_speed {
 }
 
 /// Enables DLL timing calibration for both controllers.
+#[inline(always)]
 pub(super) fn enable_dll() {
     MEMSPI2::regs()
         .timing_cali()
@@ -293,7 +308,9 @@ pub(super) fn enable_dll() {
 ///
 /// Mirrors IDF `mspi_timing_ll_pin_drv_set(2)` +
 /// `mspi_timing_ll_enable_dqs(true)`.
+#[inline(always)]
 pub(super) fn psram_pad_init(_is_hex: bool) {
+    #[inline(always)]
     fn init_pin_drv(reg: &Reg<PSRAM_D_PIN0_SPEC>) {
         reg.modify(|_, w| unsafe { w.drv().bits(2) });
     }
@@ -340,6 +357,7 @@ pub(super) fn psram_pad_init(_is_hex: bool) {
 /// Sets PSRAM CS timing on the AXI controller's SMEM_AC register.
 /// SMEM_CS_SETUP=1, SMEM_CS_HOLD=1, setup_time=N-1,
 /// hold_time=N-1, hold_delay=N-1, split_trans_en=1.
+#[inline(always)]
 pub(super) fn set_cs_timing() {
     /// CS timing constants (matches IDF AP_OCT_PSRAM_CS_*). Independent of
     /// `SpiRamFreq` -- IDF uses the same values across all speed branches.
@@ -407,6 +425,7 @@ pub(super) fn psram_mr_write(mr_addr: u32, low: u8, high: u8) {
 /// MR0: drive_str[1:0], read_latency[4:2], lt[5]
 /// MR4: wr_latency[7:5]
 /// MR8: bl[1:0], bt[2], rbx[3], x16[6].
+#[inline(always)]
 pub(super) fn init_mr_registers(timing: &PsramTimingParams, is_hex: bool) {
     let dummy_bits = reg_dummy_bits(timing.rd_dummy_bits);
 
