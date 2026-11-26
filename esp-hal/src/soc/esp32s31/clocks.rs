@@ -13,11 +13,6 @@ use crate::{
     soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
 };
 
-/// The crystal frequency in MHz. The S31 supports only a 40 MHz crystal (`SOC_XTAL_SUPPORT_40M`).
-///
-/// Light sleep uses this constant, because `xtal_clk_frequency` does not run from RAM.
-pub(crate) const XTAL_MHZ: u32 = 40;
-
 define_clock_tree_types!();
 
 /// CPU clock speed options.
@@ -272,29 +267,54 @@ pub(crate) fn recalibrate_cpll(clocks: &ClockTree) {
 
 // MPLL_CLK
 
+/// Returns the PLL_F25M divider, the PLL_F50M divider, and the MPLL feedback divider for `mpll`.
+///
+/// PLL_F25M and PLL_F50M = MPLL / (div + 1). [`set_mpll_frequency`] gives the MPLL formula.
+#[inline(always)]
+const fn mpll_dividers(mpll: MpllClkConfig) -> (u8, u8, u8) {
+    match mpll {
+        MpllClkConfig::_400 => (15, 7, 19),
+        MpllClkConfig::_500 => (19, 9, 24),
+    }
+}
+
+/// Sets the PLL_F25M and PLL_F50M dividers for the MPLL rate `mpll`.
+#[inline(always)]
+fn set_mpll_dividers(mpll: MpllClkConfig) {
+    let (div_25m, div_50m, _) = mpll_dividers(mpll);
+    HP_SYS_CLKRST::regs()
+        .ref_25m_ctrl0()
+        .modify(|_, w| unsafe { w.clk_div_num().bits(div_25m) });
+    HP_SYS_CLKRST::regs()
+        .ref_50m_ctrl0()
+        .modify(|_, w| unsafe { w.clk_div_num().bits(div_50m) });
+    HP_SYS_CLKRST::regs()
+        .ref_500m_ctrl0()
+        .modify(|_, w| w.sel().set_bit());
+}
+
+/// Moves the running MPLL to `mpll`, and keeps PLL_F25M and PLL_F50M at 25 and 50 MHz.
+///
+/// The PSRAM retime calls this function with the caches suspended, so the function is inlined.
+#[inline(always)]
+pub(crate) fn set_mpll_rate(mpll: MpllClkConfig) {
+    set_mpll_dividers(mpll);
+    set_mpll_power(false);
+    set_mpll_power(true);
+    set_mpll_frequency(mpll);
+}
+
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
-    let mpll_mhz = en.then(|| unwrap!(clocks.mpll_clk).value() / 1_000_000);
-    if let Some(mpll_mhz) = mpll_mhz {
+    let mpll = en.then(|| unwrap!(clocks.mpll_clk));
+    if let Some(mpll) = mpll {
         psram_phy_ldo_init();
-
-        // Keep PLL_F25M and PLL_F50M at 25 and 50 MHz.
-        HP_SYS_CLKRST::regs()
-            .ref_25m_ctrl0()
-            .modify(|_, w| unsafe { w.clk_div_num().bits((mpll_mhz / 25 - 1) as u8) });
-        HP_SYS_CLKRST::regs()
-            .ref_50m_ctrl0()
-            .modify(|_, w| unsafe { w.clk_div_num().bits((mpll_mhz / 50 - 1) as u8) });
-
-        // Clock source of 25/50MHz dividers.
-        HP_SYS_CLKRST::regs()
-            .ref_500m_ctrl0()
-            .modify(|_, w| w.sel().set_bit()); // MPLL
+        set_mpll_dividers(mpll);
     }
 
     set_mpll_power(en);
 
-    if let Some(mpll_mhz) = mpll_mhz {
-        set_mpll_frequency(mpll_mhz);
+    if let Some(mpll) = mpll {
+        set_mpll_frequency(mpll);
     }
 }
 
@@ -328,7 +348,7 @@ pub(crate) fn set_mpll_power(on: bool) {
     });
 }
 
-/// Programs the MPLL to `mpll_mhz` and waits for its calibration to end.
+/// Programs the MPLL to `mpll` and waits for its calibration to end.
 ///
 /// MPLL = XTAL * (fb_div + 1) / (ref_div + 1), with ref_div 1.
 ///
@@ -336,7 +356,7 @@ pub(crate) fn set_mpll_power(on: bool) {
 ///
 /// Light sleep calls this function with the caches suspended, so the function must be inlined.
 #[inline(always)]
-pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
+pub(crate) fn set_mpll_frequency(mpll: MpllClkConfig) {
     // Analog settings IDF writes before each calibration.
     regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field(3);
     regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field(1);
@@ -351,12 +371,10 @@ pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
     HP_SYS_CLKRST::regs()
         .ana_pll_ctrl0()
         .modify(|_, w| w.mspi_cal_stop().clear_bit());
-    let ref_div = 1;
-    // The arithmetic wraps, because the overflow panic path is in flash.
-    let fb_div = (mpll_mhz.wrapping_mul(ref_div + 1) / XTAL_MHZ).wrapping_sub(1);
+    let (_, _, fb_div) = mpll_dividers(mpll);
     LP_AON_CLK_RST::regs()
         .mspi_div()
-        .modify(|_, w| unsafe { w.mspi_fb_div().bits(fb_div as u8) });
+        .modify(|_, w| unsafe { w.mspi_fb_div().bits(fb_div) });
     while HP_SYS_CLKRST::regs()
         .ana_pll_ctrl0()
         .read()
@@ -370,21 +388,42 @@ pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
         .modify(|_, w| w.mspi_cal_stop().set_bit());
 }
 
-/// Returns the MPLL frequency in MHz that the clock tree holds, or `None` if no clock uses the
-/// MPLL.
+/// Returns the MPLL rate that the clock tree holds, or `None` if no clock uses the MPLL.
 ///
 /// The rate comes from the clock tree and not from the dividers, so that a calibration cannot
 /// change it.
-pub(crate) fn requested_mpll_mhz(clocks: &ClockTree) -> Option<u32> {
-    (clocks.mpll_clk_refcount > 0).then(|| unwrap!(clocks.mpll_clk).value() / 1_000_000)
+pub(crate) fn requested_mpll(clocks: &ClockTree) -> Option<MpllClkConfig> {
+    (clocks.mpll_clk_refcount > 0).then(|| unwrap!(clocks.mpll_clk))
 }
 
+/// Returns whether PSRAM runs from the MPLL.
+fn psram_on_mpll(clocks: &ClockTree) -> bool {
+    clocks.psram_function_clock_refcount[PsramInstance::Psram as usize] > 0
+        && clocks.psram_function_clock[PsramInstance::Psram as usize]
+            == Some(PsramFunctionClockConfig::Mpll)
+}
+
+/// Changes the rate of a running MPLL. PSRAM on the MPLL moves to the timing for the new rate.
+///
+/// PLL_F25M and PLL_F50M follow the rate, and stop while the MPLL restarts. Ethernet and SDMMC set
+/// fixed dividers from the MPLL rate and do not follow a later change.
 fn configure_mpll_clk_impl(
-    _clocks: &mut ClockTree,
-    _old_config: Option<MpllClkConfig>,
-    _new_config: MpllClkConfig,
+    clocks: &mut ClockTree,
+    old_config: Option<MpllClkConfig>,
+    new_config: MpllClkConfig,
 ) {
-    // Configuration applied in enable_mpll_clk_impl
+    // A stopped MPLL takes its rate in enable_mpll_clk_impl.
+    let Some(old_config) = old_config else {
+        return;
+    };
+    if clocks.mpll_clk_refcount == 0 || old_config == new_config {
+        return;
+    }
+    if psram_on_mpll(clocks) {
+        crate::psram::implem::follow_mpll_rate(new_config);
+    } else {
+        set_mpll_rate(new_config);
+    }
 }
 
 /// Programs the PMU external LDO regulators for the MSPI PHY.
