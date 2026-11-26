@@ -278,7 +278,8 @@ pub(crate) fn recalibrate_cpll(clocks: &ClockTree) {
 
 /// Returns the PLL_F25M divider, the PLL_F50M divider, and the MPLL feedback divider for `mpll`.
 ///
-/// PLL_F25M and PLL_F50M = MPLL / (div + 1). [`set_mpll_frequency`] gives the MPLL formula.
+/// PLL_F25M and PLL_F50M = MPLL / (div + 1). [`set_mpll_frequency_unlocked`] gives the MPLL
+/// formula.
 #[inline(always)]
 const fn mpll_dividers(mpll: MpllClkConfig) -> (u8, u8, u8) {
     match mpll {
@@ -309,7 +310,7 @@ fn start_mpll(mpll: MpllClkConfig) {
     psram_phy_ldo_init();
     set_mpll_dividers(mpll);
     set_mpll_power(true);
-    set_mpll_frequency(mpll);
+    set_mpll_frequency_unlocked(mpll);
 }
 
 /// Moves the running MPLL to `mpll`, and keeps PLL_F25M and PLL_F50M at 25 and 50 MHz.
@@ -320,13 +321,13 @@ pub(crate) fn set_mpll_rate(mpll: MpllClkConfig) {
     set_mpll_dividers(mpll);
     set_mpll_power(false);
     set_mpll_power(true);
-    set_mpll_frequency(mpll);
+    set_mpll_frequency_unlocked(mpll);
 }
 
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
     if en {
         let mpll = unwrap!(clocks.mpll_clk);
-        crate::rom::regi2c::LOCK.lock(|| start_mpll(mpll));
+        crate::rom::regi2c::REGI2C_LOCK.lock(|| start_mpll(mpll));
     } else {
         set_mpll_power(false);
     }
@@ -378,15 +379,13 @@ pub(crate) fn set_mpll_power(on: bool) {
 ///
 /// MPLL = XTAL * (fb_div + 1) / (ref_div + 1), with ref_div 1.
 ///
-/// Ref: [IDF `clk_ll_mpll_set_config` (esp32s31)](https://github.com/espressif/esp-idf/blob/27506a49bc919926f546e325d5f5334ba23db316/components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h#L527-L545)
-///
-/// Callers run with the caches suspended or before the code is in PSRAM. So the function is
+/// The caller must hold [`REGI2C_LOCK`](crate::rom::regi2c::REGI2C_LOCK), or run before `main`.
+/// Some callers run with the caches suspended or before the code is in PSRAM. So the function is
 /// inlined, cannot panic, and calls only RAM code.
 ///
-/// The function does not lock the analog I2C master. The caller holds the lock, or runs with
-/// interrupts disabled and the other cores parked, as light sleep does.
+/// Ref: [IDF `clk_ll_mpll_set_config` (esp32s31)](https://github.com/espressif/esp-idf/blob/27506a49bc919926f546e325d5f5334ba23db316/components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h#L527-L545)
 #[inline(always)]
-pub(crate) fn set_mpll_frequency(mpll: MpllClkConfig) {
+pub(crate) fn set_mpll_frequency_unlocked(mpll: MpllClkConfig) {
     // Analog settings IDF writes before each calibration.
     regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field_unlocked(3);
     regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field_unlocked(1);
