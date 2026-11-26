@@ -83,7 +83,7 @@ use crate::{
     soc::{cache, is_slice_in_dram},
 };
 
-mod mmu;
+pub(crate) mod mmu;
 mod rom;
 
 /// Word size required by the read and write paths, in bytes.

@@ -28,6 +28,8 @@ name with them:
 - `esp_hal_rwtext.x` / `esp_hal_rwdata.x`: input sections that esp-hal's configuration places in
   RAM. They contain input section descriptions only.
 - `esp_hal_rwtext_sections.x`: output sections in `RWTEXT` that esp-hal defines.
+- `esp_hal_init_sections.x`: the output sections of the start-up with code in PSRAM. Without code
+  in PSRAM, it is empty.
 - `esp_hal_rwtext_radio.x` / `esp_hal_text_radio.x`: input sections of the Espressif radio blobs
   that go in RAM and in flash. They contain input section descriptions only.
 
@@ -41,6 +43,7 @@ A bootloader support crate provides `linkall.x`, which must:
   output section that holds `*(.rwtext.*)`. Derive sizes and addresses from `_rwtext_len` and from
   the crate's own sections, not from a sum of section sizes, so that new esp-hal sections need no
   change here.
+- Include `esp_hal_init_sections.x` inside `SECTIONS`, in front of `.text`.
 - The sections in `esp_hal_rwtext_sections.x` have no `AT`. A crate that copies RAM code from flash
   must give an `AT` only to the output section in front of them and not to the sections that follow.
   The load addresses then continue from that section, and one copy range from that section to the
