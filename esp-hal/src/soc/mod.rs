@@ -255,8 +255,14 @@ mod xtensa {
         static mut __stack_chk_guard: u32;
     }
 
+    // `.literal` goes to the literal pool of the *current* section. With full LTO the
+    // module assembly of all crates is one stream, so which section is current here
+    // depends on the crate order. Select `.text` explicitly so the table always lands in
+    // the bare `.literal` pool in flash, where the linker script puts it next to
+    // `__post_init`.
     global_asm!(
         "
+        .pushsection .text,\"ax\",@progbits
         .literal sym_init_persistent, {__init_persistent}
         .literal sym_xtensa_lx_rt_zero_fill, {_xtensa_lx_rt_zero_fill}
 
@@ -274,6 +280,7 @@ mod xtensa {
         .literal sym_rtc_slow_persistent_start, {_rtc_slow_persistent_start}
 
         .literal sym_esp_bootloader_init, {__esp_bootloader_init}
+        .popsection
         ",
         __init_persistent = sym __init_persistent,
         _xtensa_lx_rt_zero_fill = sym _xtensa_lx_rt_zero_fill,
