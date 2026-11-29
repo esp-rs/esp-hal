@@ -145,7 +145,7 @@ unsafe extern "C" fn ipc_handler<const CORE: usize>() {
 // registers. Without it, it turns the FPU off, so that an FPU instruction in a request traps. The
 // hardware does not change `mstatus.FS` on a trap or on `mret`.
 
-#[cfg(all(target_feature = "f", feature = "float-save-restore"))]
+#[cfg(float_save_restore)]
 macro_rules! drain_fpu_enter {
     () => {
         "
@@ -175,7 +175,7 @@ macro_rules! drain_fpu_enter {
     };
 }
 
-#[cfg(all(target_feature = "f", feature = "float-save-restore"))]
+#[cfg(float_save_restore)]
 macro_rules! drain_fpu_exit {
     () => {
         "
@@ -205,7 +205,7 @@ macro_rules! drain_fpu_exit {
     };
 }
 
-#[cfg(all(target_feature = "f", not(feature = "float-save-restore")))]
+#[cfg(fpu_disabled_in_interrupts)]
 macro_rules! drain_fpu_enter {
     () => {
         "
@@ -216,7 +216,7 @@ macro_rules! drain_fpu_enter {
     };
 }
 
-#[cfg(all(target_feature = "f", not(feature = "float-save-restore")))]
+#[cfg(fpu_disabled_in_interrupts)]
 macro_rules! drain_fpu_exit {
     () => {
         "
@@ -229,14 +229,14 @@ macro_rules! drain_fpu_exit {
     };
 }
 
-#[cfg(not(target_feature = "f"))]
+#[cfg(not(any(float_save_restore, fpu_disabled_in_interrupts)))]
 macro_rules! drain_fpu_enter {
     () => {
         ""
     };
 }
 
-#[cfg(not(target_feature = "f"))]
+#[cfg(not(any(float_save_restore, fpu_disabled_in_interrupts)))]
 macro_rules! drain_fpu_exit {
     () => {
         ""
@@ -244,11 +244,7 @@ macro_rules! drain_fpu_exit {
 }
 
 /// The stack frame of [`drain_handler`], 16-byte aligned.
-const DRAIN_FRAME_SIZE: usize = if cfg!(all(target_feature = "f", feature = "float-save-restore")) {
-    144
-} else {
-    64
-};
+const DRAIN_FRAME_SIZE: usize = if cfg!(float_save_restore) { 144 } else { 64 };
 
 /// Runs the posted requests of one CPU, then returns to [`ipc_handler`].
 ///
