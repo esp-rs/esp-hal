@@ -315,7 +315,15 @@ mod local {
     unsafe extern "C" fn stub() {
         core::arch::naked_asm!(
             "
+            .cfi_startproc
+            # A trap enters here: the interrupted code continues at `mepc` (DWARF register
+            # 0x1341), and the registers that the CFI does not name keep their values.
+            .cfi_signal_frame
+            .cfi_return_column 0x1341
+            .cfi_same_value 0x1341
             csrw mscratch, t0
+            # `mscratch` is DWARF register 0x1340.
+            .cfi_register t0, 0x1340
 
             # Clear the request before the switch, so that a request raised for the next
             # switch survives.
@@ -327,6 +335,7 @@ mod local {
             la   t0, {handler}
             lw   t0, 0(t0)
             jr   t0
+            .cfi_endproc
             ",
             request = sym REQUEST,
             handler = sym HANDLER,
