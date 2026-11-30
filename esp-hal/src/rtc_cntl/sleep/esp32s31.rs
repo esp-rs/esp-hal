@@ -735,6 +735,23 @@ impl RtcSleepConfig {
                 .apply();
         }
 
+        // JTAG needs the debug and HP core clocks. The parked core runs on its clock and then needs
+        // the bus and memory clocks as well, so keep every gate open. That costs current, so only
+        // an attached debugger keeps them.
+        let icg = if self.keep_usb_serial_jtag && crate::debugger::debugger_connected() {
+            u32::MAX
+        } else {
+            0
+        };
+        let pmu = PMU::regs();
+        pmu.hp_sleep_icg_hp_func().write(|w| unsafe { w.bits(icg) });
+        pmu.hp_sleep_icg_hp_func1()
+            .write(|w| unsafe { w.bits(icg) });
+        pmu.hp_sleep_icg_hp_apb().write(|w| unsafe { w.bits(icg) });
+        pmu.hp_sleep_icg_hp_apb1().write(|w| unsafe { w.bits(icg) });
+        pmu.hp_sleep_sysclk()
+            .modify(|_, w| w.hp_sleep_icg_sys_clock_en().bit(icg != 0));
+
         param.apply();
 
         // lp_aon_hal_inform_wakeup_type
