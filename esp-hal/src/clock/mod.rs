@@ -67,10 +67,15 @@ pub(crate) use idle::wait_for_interrupt;
 
 ## MPLL rate
 
-`configure_mpll_clk` can change the rate of the running MPLL. PSRAM on the MPLL then moves to the
-timing for the new rate. For about 2 ms, the other core is parked and this core's interrupts are
-masked. Ethernet and SDMMC set their dividers from the MPLL rate when they start. Start them after
-a change of the rate. With a started PSRAM, the change needs an optimized build. See
+`configure_mpll_clk_parked` changes the rate of the running MPLL. PSRAM on the MPLL then moves to
+the timing for the new rate. The change masks the interrupts of the current core for about 2 ms,
+and the other core must be parked.
+
+`configure_mpll_clk` does the same for a caller that holds the clock tree lock. With a started
+PSRAM, it panics if the other core runs.
+
+Ethernet and SDMMC set their dividers from the MPLL rate when they start. Start them after a change
+of the rate. With a started PSRAM, the change needs an optimized build. See
 [Optimization level](crate#optimization-level). With `code-in-psram`, PSRAM runs from the MPLL at
 400 MHz from start-up. So 500 MHz in `ClockConfig::mpll_clk` changes the running MPLL in
 `esp_hal::init`.

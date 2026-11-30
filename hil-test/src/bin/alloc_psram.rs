@@ -559,10 +559,17 @@ mod mpll {
         clock::{
             ClockConfig,
             CpuClock,
-            ll::{ClockTree, MpllClkConfig, configure_mpll_clk, mpll_clk_frequency},
+            ll::{
+                ClockTree,
+                MpllClkConfig,
+                configure_mpll_clk,
+                configure_mpll_clk_parked,
+                mpll_clk_frequency,
+            },
         },
         peripherals::{HP_SYS_CLKRST, LP_AON_CLK_RST, MEMSPI2},
         psram::{Psram, PsramConfig, PsramTimingParams},
+        system::{CpuControl, Stack},
     };
 
     fn assert_mpll_programmed(expected_hz: u32) {
@@ -637,7 +644,8 @@ mod mpll {
         assert_pattern(&psram);
     }
 
-    // Fails if the hardware keeps the old MPLL rate, or if PSRAM loses its content in the change.
+    // The APP core does not run, so the guard does not park a core. Fails if the hardware keeps the
+    // old MPLL rate, or if PSRAM loses its content in the change.
     #[test]
     fn mpll_change_after_psram_new() {
         let p = esp_hal::init(
@@ -646,12 +654,13 @@ mod mpll {
         hil_test::init_logger!(p);
         let psram = Psram::new(p.PSRAM, PsramConfig::default());
         fill_pattern(&psram);
+        let cpu_control = CpuControl::new(p.CPU_CTRL);
 
         for (mpll, hz) in [
             (MpllClkConfig::_500, 500_000_000),
             (MpllClkConfig::_400, 400_000_000),
         ] {
-            ClockTree::with(|clocks| configure_mpll_clk(clocks, mpll));
+            configure_mpll_clk_parked(mpll, &cpu_control.park_other_core());
             assert_mpll_programmed(hz);
             assert_pattern(&psram);
         }
@@ -682,10 +691,7 @@ mod mpll {
     fn mpll_change_with_app_core_running() {
         use core::sync::atomic::{AtomicU32, Ordering};
 
-        use esp_hal::{
-            system::{CpuControl, Stack},
-            time::{Duration, Instant},
-        };
+        use esp_hal::time::{Duration, Instant};
 
         /// 256 KiB of `u32` words, more than the data cache holds.
         const UNCACHED_WORDS: usize = 0x1_0000;
@@ -746,7 +752,7 @@ mod mpll {
             (MpllClkConfig::_500, 500_000_000),
             (MpllClkConfig::_400, 400_000_000),
         ] {
-            ClockTree::with(|clocks| configure_mpll_clk(clocks, mpll));
+            configure_mpll_clk_parked(mpll, &cpu_control.park_other_core());
             hil_test::assert_eq!(ClockTree::with(|clocks| clocks.mpll_clk()), Some(mpll));
             assert_mpll_programmed(hz);
             assert_psram_on_half_mpll();
@@ -757,5 +763,68 @@ mod mpll {
                 .position(|(i, &word)| word != pattern_word(seed, i));
             hil_test::assert_eq!(first_difference, None, "this core's pattern changed");
         }
+    }
+
+    // The APP core takes the clock tree lock in a critical section while the MPLL moves from 400
+    // to 500 MHz and back. A core that waits for the lock there cannot answer the park request.
+    // Fails if a change waits under the lock for the APP core to park.
+    #[test]
+    #[timeout(10)]
+    fn mpll_change_with_app_core_in_clock_tree_lock() {
+        use core::sync::atomic::{AtomicU32, Ordering};
+
+        use esp_hal::time::{Duration, Instant};
+
+        static LOCKS: AtomicU32 = AtomicU32::new(0);
+
+        let peripherals = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(peripherals);
+        let _psram = Psram::new(peripherals.PSRAM, PsramConfig::default());
+
+        let mut cpu_control = CpuControl::new(peripherals.CPU_CTRL);
+        let stack = hil_test::mk_static!(Stack<8192>, Stack::new());
+        let _guard = cpu_control
+            .start_app_core(stack, || {
+                loop {
+                    critical_section::with(|_| ClockTree::with(|clocks| clocks.mpll_clk()));
+                    LOCKS.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+            .unwrap();
+
+        let assert_app_core_locks = || {
+            let before = LOCKS.load(Ordering::Relaxed);
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while LOCKS.load(Ordering::Relaxed) == before {
+                hil_test::assert!(Instant::now() < deadline, "the APP core stopped");
+            }
+        };
+
+        assert_app_core_locks();
+        for _ in 0..50 {
+            for (mpll, hz) in [
+                (MpllClkConfig::_500, 500_000_000),
+                (MpllClkConfig::_400, 400_000_000),
+            ] {
+                configure_mpll_clk_parked(mpll, &cpu_control.park_other_core());
+                assert_mpll_programmed(hz);
+                assert_app_core_locks();
+            }
+        }
+    }
+
+    // `configure_mpll_clk` cannot park the APP core, because its caller holds the clock tree lock.
+    #[test]
+    #[should_panic]
+    fn configure_mpll_clk_panics_with_app_core_running() {
+        let peripherals = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(peripherals);
+        let _psram = Psram::new(peripherals.PSRAM, PsramConfig::default());
+
+        let mut cpu_control = CpuControl::new(peripherals.CPU_CTRL);
+        let stack = hil_test::mk_static!(Stack<8192>, Stack::new());
+        let _guard = cpu_control.start_app_core(stack, || loop {}).unwrap();
+
+        ClockTree::with(|clocks| configure_mpll_clk(clocks, MpllClkConfig::_500));
     }
 }

@@ -11,6 +11,7 @@
 use crate::{
     peripherals::{HP_ALIVE_SYS, HP_SYS, HP_SYS_CLKRST, LP_AON_CLK_RST, MODEM_LPCON, PMU},
     soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    system::multi_core::ParkGuard,
 };
 
 define_clock_tree_types!();
@@ -420,6 +421,26 @@ fn psram_on_mpll(clocks: &ClockTree) -> bool {
     clocks.psram_function_clock_refcount[PsramInstance::Psram as usize] > 0
         && clocks.psram_function_clock[PsramInstance::Psram as usize]
             == Some(PsramFunctionClockConfig::Mpll)
+}
+
+/// Changes the rate of `MPLL_CLK` while a [`ParkGuard`] keeps the other core parked.
+///
+/// PSRAM on the MPLL moves to the timing for the new rate. [`CpuControl::park_other_core`] returns
+/// the guard. The guard does not park a core if the other core does not run.
+///
+/// The function takes the clock tree lock. The park must come before that lock, because a core
+/// that waits for the lock with masked interrupts never parks.
+///
+/// # Panics
+///
+/// Panics if PSRAM runs from the MPLL and the other core runs. With PSRAM on the MPLL, the function
+/// also panics if esp-hal is built at `opt-level` 0 or 1. See
+/// [Optimization level](crate#optimization-level).
+///
+/// [`CpuControl::park_other_core`]: crate::system::CpuControl::park_other_core
+#[instability::unstable]
+pub fn configure_mpll_clk_parked(config: MpllClkConfig, _parked: &ParkGuard<'_>) {
+    ClockTree::with(|clocks| configure_mpll_clk(clocks, config));
 }
 
 /// Changes the rate of a running MPLL. PSRAM on the MPLL moves to the timing for the new rate.
