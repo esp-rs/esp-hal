@@ -6,7 +6,9 @@ use crate::{
 define_regi2c! {
     master: REGI2C_SDIO_PLL(0x62, 0) {}
     master: REGI2C_MSPI(0x63, 0) {
-        reg: I2C_MPLL_IR_CAL_RSTB(1) {}
+        reg: I2C_MPLL_IR_CAL_RSTB(1) {
+            field: I2C_MPLL_IR_CAL_EXT_CAP(1..0)
+        }
         reg: I2C_MPLL_DIV_REG_ADDR(2) {}
         reg: I2C_MPLL_DHREF(3) {
             field: I2C_MPLL_DHREF_DHREF(5..4)
@@ -95,6 +97,7 @@ const REGI2C_RTC_SLAVE_ID_SHIFT: u32 = 0;
 const REGI2C_RTC_SLAVE_ID_MASK: u32 = 0xFF;
 
 /// Selects the I2C master for the given analog block.
+#[inline(always)]
 fn regi2c_enable_block(block: u8) {
     // Enable I2C master clock
     LP_PERI::regs()
@@ -135,7 +138,7 @@ fn regi2c_enable_block(block: u8) {
 }
 
 /// Waits for I2C bus to become idle.
-#[inline]
+#[inline(always)]
 fn wait_i2c_idle() {
     while LP_I2C_ANA_MST::regs()
         .i2c0_ctrl()
@@ -148,6 +151,7 @@ fn wait_i2c_idle() {
 }
 
 /// Reads an analog I2C register.
+#[inline(always)]
 pub(crate) fn regi2c_read(block: u8, _host_id: u8, reg_add: u8) -> u8 {
     regi2c_enable_block(block);
     wait_i2c_idle();
@@ -167,6 +171,7 @@ pub(crate) fn regi2c_read(block: u8, _host_id: u8, reg_add: u8) -> u8 {
 }
 
 /// Writes an analog I2C register.
+#[inline(always)]
 pub(crate) fn regi2c_write(block: u8, _host_id: u8, reg_add: u8, data: u8) {
     regi2c_enable_block(block);
     wait_i2c_idle();

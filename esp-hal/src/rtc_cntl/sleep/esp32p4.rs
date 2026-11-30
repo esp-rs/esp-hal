@@ -3,16 +3,25 @@
 use core::ops::Not;
 
 use crate::{
-    peripherals::{HP_SYS_CLKRST, LP_AON_CLKRST, PMU, USB_DEVICE},
+    peripherals::{HP_SYS_CLKRST, LP_AON_CLKRST, LP_SYS, MEMSPI2, PMU, USB_DEVICE},
+    psram::psram_range,
     rtc_cntl::{
         Rtc,
         rtc::{HpAnalog, HpSysCntlReg, HpSysPower, LpAnalog, LpSysPower},
         sleep::{
             SleepKind,
-            pmu_common::{SleepTimeConfig, request_sleep},
+            pmu_common::{
+                SleepTimeConfig,
+                request_sleep,
+                wait_for_efuse_idle,
+                writeback_data_cache,
+            },
         },
     },
-    soc::clocks::{self, ClockTree, CpuRootClkConfig},
+    soc::{
+        clocks::{self, ClockTree},
+        regi2c,
+    },
 };
 
 // ----------------------------------------------------------------------------
@@ -925,10 +934,21 @@ impl RtcSleepConfig {
     /// [`SavedState::restore`] on the return value after [`Self::finish_sleep`].
     #[crate::ram]
     pub(crate) fn start_sleep(&self, wakeup_mask: u32, reject_mask: u32) -> SavedState {
-        let cpu_root_clk = ClockTree::with(|clocks| {
-            let old = clocks.cpu_root_clk();
-            clocks::configure_cpu_root_clk(clocks, CpuRootClkConfig::Xtal);
-            old
+        // PSRAM must slow down before the CPU moves to XTAL_CLK, because a PSRAM clock above the
+        // CPU clock lets writes overflow the MSPI FIFO. [`SavedState::restore`] restores the PSRAM
+        // speed after the CPU moves back.
+        // See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/sleep_modes.c#L1036-L1043>
+        // and <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/sleep_modes.c#L1195>.
+        let psram_slowed = !self.deep;
+        if psram_slowed {
+            crate::psram::low_speed::enter();
+        }
+
+        let mpll_mhz = ClockTree::with(|clocks| {
+            clocks::switch_cpu_clock_to_xtal(clocks);
+            // The sleep steps run with the caches suspended and cannot read the clock tree. The
+            // clock tree does not change while the chip sleeps.
+            clocks::requested_mpll_mhz(clocks)
         });
 
         let power = PowerSleepConfig::defaults(self.pd_flags);
@@ -1031,8 +1051,17 @@ impl RtcSleepConfig {
 
         SavedState {
             usj,
-            cpu_root_clk,
+            psram_slowed,
             boot_from_lp_ram,
+            // A deep sleep loses PSRAM, and the pad hold would outlast it.
+            psram_clk_src: (!self.deep && !psram_range().is_empty()).then(|| {
+                HP_SYS_CLKRST::regs()
+                    .peri_clk_ctrl00()
+                    .read()
+                    .psram_clk_src_sel()
+                    .bits()
+            }),
+            mpll_mhz: if self.deep { None } else { mpll_mhz },
         }
     }
 
@@ -1040,8 +1069,12 @@ impl RtcSleepConfig {
     ///
     /// The caller waits for the result of the request.
     #[inline(always)]
-    pub(crate) fn enter_sleep(&self, _saved: &SavedState) -> bool {
-        request_sleep()
+    pub(crate) fn enter_sleep(&self, saved: &SavedState) -> bool {
+        if self.deep {
+            request_sleep()
+        } else {
+            pmu_sleep_start(saved)
+        }
     }
 
     /// Cleans up after sleep.
@@ -1088,8 +1121,10 @@ impl RtcSleepConfig {
 #[must_use]
 pub(crate) struct SavedState {
     usj: Option<UsjPadBackup>,
-    cpu_root_clk: Option<CpuRootClkConfig>,
+    psram_slowed: bool,
     boot_from_lp_ram: bool,
+    psram_clk_src: Option<u8>,
+    mpll_mhz: Option<u32>,
 }
 
 impl SavedState {
@@ -1098,11 +1133,10 @@ impl SavedState {
         if let Some(usj) = self.usj {
             usj_pad_restore(usj);
         }
-        ClockTree::with(|clocks| {
-            if let Some(cpu_root_clk) = self.cpu_root_clk {
-                clocks::configure_cpu_root_clk(clocks, cpu_root_clk);
-            }
-        });
+        ClockTree::with(clocks::restore_cpu_clock);
+        if self.psram_slowed {
+            crate::psram::low_speed::exit();
+        }
         // The wake stub restores the vector on a real wake, so this runs only after a rejected
         // sleep. A later reset must boot from the HP ROM.
         if self.boot_from_lp_ram {
@@ -1111,15 +1145,82 @@ impl SavedState {
     }
 }
 
-/// Requests a light sleep with CPU retention.
-///
-/// esp-idf also prepares PSRAM and the MPLL around the request. This function does not do that
-/// yet.
+/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hal_mspi/esp32p4/include/hal/mspi_ll.h#L805-L822>.
 #[inline(always)]
-pub(crate) fn pmu_sleep_start(_saved: &SavedState) -> bool {
-    request_sleep()
+fn hold_psram_pins(hold: bool) {
+    // Bits 6–25 hold the PSRAM pins. Bits 0–5 hold the flash pins.
+    const PSRAM_PADS: u32 = 0x03ff_ffc0;
+    LP_SYS::regs()
+        .ded_pad_rtc_hold_ctrl()
+        .modify(|r, w| unsafe {
+            let bits = r.ded_pad_rtc_hold_ctrl().bits();
+            w.ded_pad_rtc_hold_ctrl().bits(if hold {
+                bits | PSRAM_PADS
+            } else {
+                bits & !PSRAM_PADS
+            })
+        });
 }
 
-/// Runs the wake steps after a CPU power-down. The ESP32-P4 has no wake steps yet.
+/// MSPI2 and MSPI3 share these fields. Source 0 is XTAL_CLK.
+///
+/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hal_mspi/esp32p4/include/hal/psram_ctrlr_ll.h#L378-L446>.
 #[inline(always)]
-pub(crate) fn pmu_sleep_finish(_saved: &SavedState) {}
+fn set_psram_clock(source: u8, enable: bool) {
+    let clkrst = HP_SYS_CLKRST::regs();
+    clkrst.peri_clk_ctrl00().modify(|_, w| unsafe {
+        w.psram_clk_src_sel().bits(source);
+        w.psram_core_clk_en().bit(enable);
+        w.psram_pll_clk_en().bit(enable)
+    });
+    clkrst
+        .soc_clk_ctrl0()
+        .modify(|_, w| w.psram_sys_clk_en().bit(enable));
+}
+
+/// Returns `true` if the hardware rejects the request. A wake from a CPU power-down does not
+/// return here. The retention code calls [`pmu_sleep_finish`] instead.
+///
+/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/port/esp32p4/pmu_sleep.c#L393-L478>.
+#[crate::ram(unstable(checked))]
+pub(crate) fn pmu_sleep_start(saved: &SavedState) -> bool {
+    if saved.psram_clk_src.is_some() {
+        // A transfer that the sleep cuts leaves the PSRAM controller out of step, and later writes
+        // land at the wrong address.
+        writeback_data_cache();
+        // Bits 26–31 are the six FIFO-empty bits.
+        const ALL_TRANSACTION_DONE: u32 = 0xfc00_0000;
+        while MEMSPI2::regs().smem_axi_addr_ctrl().read().bits() != ALL_TRANSACTION_DONE {}
+        hold_psram_pins(true);
+        // No REGDMA backup restores the PSRAM controller clocks, so the sleep must gate the clocks.
+        set_psram_clock(0, false);
+    }
+    if saved.mpll_mhz.is_some() {
+        clocks::set_mpll_power(false);
+    }
+
+    let rejected = request_sleep();
+    pmu_sleep_finish(saved);
+    rejected
+}
+
+/// Undoes [`pmu_sleep_start`] after the sleep.
+///
+/// This function must run before the caches resume.
+///
+/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/port/esp32p4/pmu_sleep.c#L480-L525>.
+#[crate::ram(unstable(checked))]
+pub(crate) fn pmu_sleep_finish(saved: &SavedState) {
+    wait_for_efuse_idle();
+
+    if let Some(mpll_mhz) = saved.mpll_mhz {
+        clocks::set_mpll_power(true);
+        regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field(3);
+        crate::rom::ets_delay_us(10);
+        clocks::set_mpll_frequency(mpll_mhz);
+    }
+    if let Some(source) = saved.psram_clk_src {
+        set_psram_clock(source, true);
+        hold_psram_pins(false);
+    }
+}

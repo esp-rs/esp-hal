@@ -34,6 +34,36 @@ const CACHE_MAP_L1_ICACHE_1: u32 = 1 << 1;
 const CACHE_MAP_L1_DCACHE: u32 = 1 << 4;
 const CACHE_MAP_L2_CACHE: u32 = 1 << 5;
 
+// The ROM cache function table, up to the L2 freeze functions. See `cache_internal_stub_table` in
+// ESP-IDF `esp_rom/esp32p4/include/esp32p4/rom/cache.h`.
+#[repr(C)]
+struct CacheInternalStubTable {
+    _unused: [usize; 20],
+    freeze_l2_cache_enable: unsafe extern "C" fn(mode: u32),
+    freeze_l2_cache_disable: unsafe extern "C" fn(),
+}
+
+unsafe extern "C" {
+    static rom_cache_internal_table_ptr: *const CacheInternalStubTable;
+}
+
+/// Freezes the L2 cache, which caches the external memory. An access to flash or PSRAM stalls
+/// until [`unfreeze_ext_mem_cache`].
+///
+/// The caller must run from RAM, and the other core must not run. The cores share the L1 data
+/// cache, which also caches internal RAM, and a stalled miss of the other core can block it.
+#[inline(always)]
+pub(crate) fn freeze_ext_mem_cache() {
+    // `CACHE_FREEZE_ACK_BUSY`: a cache miss stalls the requester.
+    const ACK_BUSY: u32 = 0;
+    unsafe { ((*rom_cache_internal_table_ptr).freeze_l2_cache_enable)(ACK_BUSY) };
+}
+
+#[inline(always)]
+pub(crate) fn unfreeze_ext_mem_cache() {
+    unsafe { ((*rom_cache_internal_table_ptr).freeze_l2_cache_disable)() };
+}
+
 /// Cache buses that back the value at `addr`.
 fn cache_l2_bus(addr: u32) -> u32 {
     let internal = memory_range!("DRAM").contains(&addr);

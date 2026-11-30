@@ -267,15 +267,24 @@ fn enable_pll_f240m_impl(_clocks: &mut ClockTree, en: bool) {
 // MPLL_CLK
 
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
-    PMU::regs().rf_pwc().modify(|_, w| w.mspi_phy_xpd().bit(en));
+    set_mpll_power(en);
+    if en {
+        set_mpll_frequency(unwrap!(clocks.mpll_clk).value() / 1_000_000);
+    }
+}
+
+/// Light sleep calls this function with the caches suspended, so the function must be inlined.
+#[inline(always)]
+pub(crate) fn set_mpll_power(on: bool) {
+    PMU::regs().rf_pwc().modify(|_, w| w.mspi_phy_xpd().bit(on));
     LP_AON_CLKRST::regs()
         .lp_aonclkrst_hp_clk_ctrl()
-        .modify(|_, w| w.lp_aonclkrst_hp_mpll_500m_clk_en().bit(en));
+        .modify(|_, w| w.lp_aonclkrst_hp_mpll_500m_clk_en().bit(on));
+}
 
-    if !en {
-        return;
-    }
-
+/// Light sleep calls this function with the caches suspended, so the function must be inlined.
+#[inline(always)]
+pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
     // Calibration starts before the analog configuration is written, and stops
     // after the PLL reports that calibration ended.
     // Ref: IDF clk_ll_mpll_set_config_v1 (esp32p4).
@@ -291,11 +300,8 @@ fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
 
     // div = freq_mhz/20 - 1, ref_div = 1 -> MPLL = XTAL(40) * (div+1) / (ref_div+1)
     let ref_div: u8 = 1;
-    let div: u8 = match unwrap!(clocks.mpll_clk) {
-        MpllClkConfig::_320 => 15,
-        MpllClkConfig::_400 => 19,
-        MpllClkConfig::_500 => 24,
-    };
+    // The arithmetic wraps, because the overflow panic path is in flash.
+    let div = (mpll_mhz / 20).wrapping_sub(1) as u8;
     let div_val: u8 = (div << 3) | ref_div;
     regi2c::I2C_MPLL_DIV_REG_ADDR.write_reg(div_val);
 
@@ -312,6 +318,10 @@ fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
         .modify(|_, w| w.mspi_cal_stop().set_bit());
 
     crate::rom::ets_delay_us(10);
+}
+
+pub(crate) fn requested_mpll_mhz(clocks: &ClockTree) -> Option<u32> {
+    (clocks.mpll_clk_refcount > 0).then(|| unwrap!(clocks.mpll_clk).value() / 1_000_000)
 }
 
 fn configure_mpll_clk_impl(
@@ -418,6 +428,37 @@ fn configure_apb_clk_impl(
 
     // Trigger divider update
     update_bus_clocks();
+}
+
+// Light sleep. These functions write the registers, but do not change the configuration that the
+// clock tree stores.
+// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/port/esp32p4/rtc_clk.c#L520-L526>.
+
+/// With the dividers of a CPLL configuration, the CPU clock could fall below the 20 MHz of the
+/// PSRAM low-speed mode.
+pub(crate) fn switch_cpu_clock_to_xtal(clocks: &mut ClockTree) {
+    with_single_bus_clock_update(|| {
+        configure_cpu_root_clk_impl(clocks, None, CpuRootClkConfig::Xtal);
+        configure_cpu_clk_impl(clocks, None, CpuClkConfig::new(0));
+        configure_mem_clk_impl(clocks, None, MemClkConfig::new(0));
+        configure_sys_clk_impl(clocks, None, SysClkConfig::new(0));
+        configure_apb_clk_impl(clocks, None, ApbClkConfig::new(0));
+    });
+}
+
+/// The CPLL loses its calibration in the sleep. The root clock switches last, because the bus
+/// clock update does not control it.
+pub(crate) fn restore_cpu_clock(clocks: &mut ClockTree) {
+    if clocks.cpll_clk_refcount > 0 {
+        configure_cpll_clk_impl(clocks, None, unwrap!(clocks.cpll_clk));
+    }
+    with_single_bus_clock_update(|| {
+        configure_apb_clk_impl(clocks, None, unwrap!(clocks.apb_clk()));
+        configure_sys_clk_impl(clocks, None, unwrap!(clocks.sys_clk()));
+        configure_mem_clk_impl(clocks, None, unwrap!(clocks.mem_clk()));
+        configure_cpu_clk_impl(clocks, None, unwrap!(clocks.cpu_clk()));
+    });
+    configure_cpu_root_clk_impl(clocks, None, unwrap!(clocks.cpu_root_clk()));
 }
 
 // IOMUX_FUNCTION_CLOCK
