@@ -303,21 +303,22 @@ fn set_mpll_dividers(mpll: MpllClkConfig) {
         .modify(|_, w| w.sel().set_bit());
 }
 
-/// Starts the MPLL at `mpll`. The function is inlined and cannot panic, for the code-in-PSRAM
-/// start-up.
+/// Powers the MPLL up for `mpll`, before [`set_mpll_frequency_unlocked`] sets the rate. The
+/// function is inlined and cannot panic, for the code-in-PSRAM start-up.
 #[inline(always)]
-fn start_mpll(mpll: MpllClkConfig) {
+fn power_up_mpll(mpll: MpllClkConfig) {
     psram_phy_ldo_init();
     set_mpll_dividers(mpll);
     set_mpll_power(true);
-    set_mpll_frequency_unlocked(mpll);
 }
 
 /// Moves the running MPLL to `mpll`, and keeps PLL_F25M and PLL_F50M at 25 and 50 MHz.
 ///
 /// The PSRAM retime calls this function with the caches suspended, so the function is inlined.
+///
+/// The caller must hold [`REGI2C_LOCK`](crate::rom::regi2c::REGI2C_LOCK).
 #[inline(always)]
-pub(crate) fn set_mpll_rate(mpll: MpllClkConfig) {
+pub(crate) fn set_mpll_rate_unlocked(mpll: MpllClkConfig) {
     set_mpll_dividers(mpll);
     set_mpll_power(false);
     set_mpll_power(true);
@@ -327,7 +328,8 @@ pub(crate) fn set_mpll_rate(mpll: MpllClkConfig) {
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
     if en {
         let mpll = unwrap!(clocks.mpll_clk);
-        crate::rom::regi2c::REGI2C_LOCK.lock(|| start_mpll(mpll));
+        power_up_mpll(mpll);
+        crate::rom::regi2c::REGI2C_LOCK.lock(|| set_mpll_frequency_unlocked(mpll));
     } else {
         set_mpll_power(false);
     }
@@ -341,7 +343,8 @@ fn configure_mpll_clk_early_impl(_clocks: &mut ClockTree, _config: MpllClkConfig
 #[inline(always)]
 fn enable_mpll_clk_early_impl(clocks: &mut ClockTree) {
     if let Some(config) = clocks.mpll_clk {
-        start_mpll(config);
+        power_up_mpll(config);
+        set_mpll_frequency_unlocked(config);
     }
 }
 
@@ -471,7 +474,7 @@ fn configure_mpll_clk_impl(
     if psram_on_mpll(clocks) {
         crate::psram::implem::follow_mpll_rate(new_config);
     } else {
-        set_mpll_rate(new_config);
+        crate::rom::regi2c::REGI2C_LOCK.lock(|| set_mpll_rate_unlocked(new_config));
     }
 }
 

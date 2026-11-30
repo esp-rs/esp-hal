@@ -69,7 +69,7 @@ impl RegI2cMaster {
 
     /// Writes `reg` without taking the lock.
     ///
-    /// The caller must hold [`REGI2C_LOCK`].
+    /// The caller must hold [`REGI2C_LOCK`], or run before `main`.
     #[cfg_attr(
         all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
         inline(always)
@@ -80,7 +80,7 @@ impl RegI2cMaster {
 
     /// Reads `reg` without taking the lock.
     ///
-    /// The caller must hold [`REGI2C_LOCK`].
+    /// The caller must hold [`REGI2C_LOCK`], or run before `main`.
     #[cfg_attr(
         all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
         inline(always)
