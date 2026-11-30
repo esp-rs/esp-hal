@@ -377,6 +377,8 @@ impl<'d> LowPower<'d> {
         allow_reject: bool,
         may_sleep: Option<fn() -> bool>,
     ) -> bool {
+        #[cfg(cpu_retention = "software")]
+        crate::needs_optimized_build("Sleep");
         // ESP-IDF runs `esp_light_sleep_start` inside `portENTER_CRITICAL(&light_sleep_lock)`.
         // A sleep ends when `wait_for_sleep_result` sees a wakeup or reject bit, so nothing in
         // this path needs interrupts.

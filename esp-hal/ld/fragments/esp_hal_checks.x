@@ -1,3 +1,7 @@
+/* At `opt-level` 0 or 1, the code that these checks cover can call helpers in flash. The checks
+   are then left out, and each operation that suspends the caches or changes the MSPI clocks
+   panics. See "Optimization level" in `src/lib.rs`. */
+#IF !is_debug_build
 /* Code in `.rwtext.checked` runs while flash cannot be read, for example while flash operations
    and light sleep suspend the caches. If the section refers to code or constants in flash, the
    link fails here and names the symbol. Code in `.rwtext` can call flash, so the section must not
@@ -20,4 +24,5 @@ NOCROSSREFS_TO(.rwtext .init)
 _esp_hal_init_end = ADDR(.init) + SIZEOF(.init);
 ASSERT(_start >= ADDR(.init) && _start < _esp_hal_init_end, "With code-in-psram, _start must be in .init");
 ASSERT(__pre_init >= ADDR(.init) && __pre_init < _esp_hal_init_end, "With code-in-psram, __pre_init must be in .init");
+#ENDIF
 #ENDIF

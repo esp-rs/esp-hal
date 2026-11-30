@@ -108,6 +108,7 @@ fn try_main() -> Result<(), Box<dyn Error>> {
         println!("cargo:rustc-link-search={}", out.display());
 
         let mut renderer = chip.linker_script_renderer();
+        renderer.bool("is_debug_build", is_debug_build);
         for (name, value) in cfg.iter() {
             match value {
                 Value::Bool(value) => renderer.bool(name, *value),
