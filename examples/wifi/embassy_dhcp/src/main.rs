@@ -294,7 +294,7 @@ async fn main(spawner: Spawner) -> ! {
             }
             Err(e) => log::info!("Body error: {:?}", e),
         }
-        Timer::after(Duration::from_millis(3000)).await;
+        Timer::after(Duration::from_millis(10000)).await;
     }
 }
 
