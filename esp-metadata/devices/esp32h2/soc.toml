@@ -447,6 +447,7 @@ support_status = { status = "partial", issue = 6763 }
 requires_fast_cpu = true
 
 [device.phy]
+hw_freq_hop = true
 
 [device.avc]
 support_status = "not_supported"

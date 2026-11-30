@@ -615,6 +615,7 @@ requires_fast_cpu = true
 [device.phy]
 support_status = "partial"
 combo_module = false
+hw_freq_hop = true
 
 [device.ledc]
 support_status = "not_supported"

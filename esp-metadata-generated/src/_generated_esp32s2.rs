@@ -346,6 +346,9 @@ macro_rules! property {
     ("phy.combo_module") => {
         false
     };
+    ("phy.hw_freq_hop") => {
+        false
+    };
     ("adc.controller") => {
         "rtc"
     };

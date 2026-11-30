@@ -271,3 +271,4 @@ controller = "npl"
 
 [device.phy]
 combo_module = true
+hw_freq_hop = true

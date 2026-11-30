@@ -324,6 +324,10 @@ impl PhyState {
             #[cfg(phy_backed_up_digital_register_count_is_set)]
             self.backup_digital_regs();
             power_down_rf();
+            #[cfg(phy_hw_freq_hop)]
+            unsafe {
+                sys::include::phy_wait_freq_hw_hop_done();
+            }
             #[cfg(esp32)]
             {
                 self.phy_clock_state_transition_timestamp = Instant::now();
