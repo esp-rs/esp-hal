@@ -20,7 +20,6 @@ use esp_hal::rtc_cntl::{
     regdma::{self, LinkConfig, LinkMemory, Module, PHY_ENTRY},
     sleep::WrappedSleepConfig,
 };
-use esp_phy::PhyClockGuard;
 use esp_sync::NonReentrantMutex;
 use portable_atomic::{AtomicBool, Ordering};
 
@@ -413,10 +412,6 @@ fn bursts() -> [u32; 3] {
 static MEMORY: NonReentrantMutex<Option<Box<[MaybeUninit<u32>], InternalMemory>>> =
     NonReentrantMutex::new(None);
 
-/// Keeps the front-end clocks on after the PHY turns off. Light sleep saves the front-end
-/// registers when the PHY is already off, and the modem state restores them.
-static PHY_CLOCK: NonReentrantMutex<Option<PhyClockGuard<'static>>> = NonReentrantMutex::new(None);
-
 /// Whether the PHY link turned the RF off at least once.
 static LINK_DONE: AtomicBool = AtomicBool::new(false);
 
@@ -470,7 +465,6 @@ pub(super) fn init() {
         unwrap!(regdma::attach(module));
     }
     MEMORY.with(|slot| *slot = Some(memory));
-    PHY_CLOCK.with(|slot| *slot = Some(esp_phy::enable_phy_clock()));
 
     esp_phy::set_rf_hooks(Some(esp_phy::RfHooks {
         turn_on: rf_turn_on,
@@ -499,7 +493,6 @@ pub(super) fn deinit() {
     LINK_DONE.store(false, Ordering::Relaxed);
     destroy_modules();
     drop(memory);
-    PHY_CLOCK.with(|slot| *slot = None);
 }
 
 fn destroy_modules() {
