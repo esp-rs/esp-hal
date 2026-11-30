@@ -252,33 +252,58 @@ macro_rules! interrupt_handler {
 extern "C" fn handle_interrupts_save_fpu() {
     core::arch::naked_asm! {
         "
+        .cfi_startproc
         .option push
         .option arch, +f
         addi sp, sp, -96
+        .cfi_def_cfa_offset 96
         sw ra, 0(sp)
+        .cfi_offset ra, -96
         frcsr t0
         sw t0, 4(sp)
+        # `fcsr` is CSR 0x003, DWARF register 0x1003.
+        .cfi_offset 0x1003, -92
 
         fsw ft0, 8(sp)
+        .cfi_offset ft0, -88
         fsw ft1, 12(sp)
+        .cfi_offset ft1, -84
         fsw ft2, 16(sp)
+        .cfi_offset ft2, -80
         fsw ft3, 20(sp)
+        .cfi_offset ft3, -76
         fsw ft4, 24(sp)
+        .cfi_offset ft4, -72
         fsw ft5, 28(sp)
+        .cfi_offset ft5, -68
         fsw ft6, 32(sp)
+        .cfi_offset ft6, -64
         fsw ft7, 36(sp)
+        .cfi_offset ft7, -60
         fsw ft8, 40(sp)
+        .cfi_offset ft8, -56
         fsw ft9, 44(sp)
+        .cfi_offset ft9, -52
         fsw ft10, 48(sp)
+        .cfi_offset ft10, -48
         fsw ft11, 52(sp)
+        .cfi_offset ft11, -44
         fsw fa0, 56(sp)
+        .cfi_offset fa0, -40
         fsw fa1, 60(sp)
+        .cfi_offset fa1, -36
         fsw fa2, 64(sp)
+        .cfi_offset fa2, -32
         fsw fa3, 68(sp)
+        .cfi_offset fa3, -28
         fsw fa4, 72(sp)
+        .cfi_offset fa4, -24
         fsw fa5, 76(sp)
+        .cfi_offset fa5, -20
         fsw fa6, 80(sp)
+        .cfi_offset fa6, -16
         fsw fa7, 84(sp)
+        .cfi_offset fa7, -12
 
         jal ra, handle_interrupts
 
@@ -306,9 +331,12 @@ extern "C" fn handle_interrupts_save_fpu() {
         lw t0, 4(sp)
         fscsr t0
         lw ra, 0(sp)
+        .cfi_restore ra
         addi sp, sp, 96
+        .cfi_def_cfa_offset 0
         ret
         .option pop
+        .cfi_endproc
         "
     }
 }
@@ -325,8 +353,11 @@ extern "C" fn handle_interrupts_save_fpu() {
 extern "C" fn handle_interrupts_disable_fpu() {
     core::arch::naked_asm! {
         "
+        .cfi_startproc
         addi sp, sp, -16
+        .cfi_def_cfa_offset 16
         sw ra, 0(sp)
+        .cfi_offset ra, -16
         li t0, 0x6000
         csrrc t0, mstatus, t0
         sw t0, 4(sp)
@@ -339,8 +370,11 @@ extern "C" fn handle_interrupts_disable_fpu() {
         and t0, t0, t1
         csrs mstatus, t0
         lw ra, 0(sp)
+        .cfi_restore ra
         addi sp, sp, 16
+        .cfi_def_cfa_offset 0
         ret
+        .cfi_endproc
         "
     }
 }
