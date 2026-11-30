@@ -46,16 +46,14 @@ pub struct PsramTimingParams {
 
     /// Reads dummy length in bits for sync data reads (cache path).
     ///
-    /// For `N` dummy bits, configure `reg_dummy_bits` to `N - 1`.
+    /// For `N` dummy bits, set this field to `N - 1`. The register-read dummy of the direct
+    /// command path (MSPI3) is `(rd_dummy_bits - 1) / 2` bits.
     pub rd_dummy_bits: u8,
 
     /// Writes dummy length in bits for sync data writes (cache path).
     ///
-    /// For `N` dummy bits, configure `reg_dummy_bits` to `N - 1`.
+    /// For `N` dummy bits, set this field to `N - 1`.
     pub wr_dummy_bits: u8,
-
-    /// Register-read dummy length for direct command path (MSPI3).
-    pub reg_dummy_bits: u32,
 }
 
 impl Default for PsramTimingParams {
@@ -73,7 +71,6 @@ impl PsramTimingParams {
         mr4_wl: 2,
         rd_dummy_bits: 17,
         wr_dummy_bits: 7,
-        reg_dummy_bits: 8,
     };
 
     /// Preset for 80 MHz clock speed.
@@ -84,7 +81,6 @@ impl PsramTimingParams {
         mr4_wl: 2,
         rd_dummy_bits: 17,
         wr_dummy_bits: 7,
-        reg_dummy_bits: 8,
     };
 
     /// Preset for 125 MHz clock speed.
@@ -95,7 +91,6 @@ impl PsramTimingParams {
         mr4_wl: 2,
         rd_dummy_bits: 17,
         wr_dummy_bits: 7,
-        reg_dummy_bits: 8,
     };
 
     /// Preset for 200 MHz clock speed.
@@ -106,7 +101,6 @@ impl PsramTimingParams {
         mr4_wl: 1,
         rd_dummy_bits: 25,
         wr_dummy_bits: 11,
-        reg_dummy_bits: 12,
     };
 
     /// Preset for 250 MHz clock speed.
@@ -117,7 +111,6 @@ impl PsramTimingParams {
         mr4_wl: 3,
         rd_dummy_bits: 33,
         wr_dummy_bits: 15,
-        reg_dummy_bits: 16,
     };
 }
 
