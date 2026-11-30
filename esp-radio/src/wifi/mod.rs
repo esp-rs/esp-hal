@@ -75,6 +75,22 @@
 //! authentication failures on some hardware. If connections are unreliable, lower the maximum with
 //! `WifiController::set_max_tx_power` (requires the `unstable` feature). Its unit is 0.25 dBm and
 //! the range is [8, 84], so for example 64 is 16 dBm.
+#![cfg_attr(
+    feature = "unstable",
+    doc = "## Power saving
+
+The following options are available to reduce Wi-Fi power consumption:
+
+**Power Save Mode (PSM)** -- Using [`WifiController::set_power_saving`] to activate a
+[`PowerSaveMode`] allows the modem to turn off between beacon intervals. This is also known as
+modem sleep. Applications that send packets frequently may not see any benefit from this
+however."
+)]
+#![cfg_attr(
+    all(feature = "unstable", wifi_has_wifi6),
+    doc = "**Target Wake Time (TWT)** -- On Wi-Fi 6 (802.11ax) networks using [`WifiController::itwt_setup`] to negotiate
+an individual TWT can significantly lower power consumption, even at high transmit rates."
+)]
 
 use alloc::{borrow::ToOwned, collections::vec_deque::VecDeque, str, vec::Vec};
 use core::{
@@ -142,6 +158,8 @@ unstable_module!(
     #[cfg(feature = "sniffer")]
     #[cfg_attr(docsrs, doc(cfg(feature = "sniffer")))]
     pub mod sniffer;
+    #[cfg(wifi_has_wifi6)]
+    pub mod twt;
 );
 
 pub mod scan;
@@ -1152,6 +1170,10 @@ pub enum WifiError {
 
     /// Wi-Fi is already in use, for example by an ESP-NOW or sniffer instance.
     InUse,
+
+    /// A Target Wake Time (TWT) operation failed.
+    #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
+    Twt(twt::Error),
 }
 
 impl WifiError {
@@ -1169,9 +1191,18 @@ impl WifiError {
             // are returned without any logging.
             ESP_ERR_NO_MEM => WifiError::OutOfMemory,
             ESP_ERR_INVALID_ARG => WifiError::InvalidArguments,
+            ESP_ERR_NOT_SUPPORTED => WifiError::Unsupported,
             ESP_ERR_WIFI_SSID => WifiError::InvalidSsid,
             ESP_ERR_WIFI_PASSWORD => WifiError::InvalidPassword,
             ESP_ERR_WIFI_NOT_CONNECT => WifiError::NotConnected,
+            #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
+            ESP_ERR_WIFI_TWT_FULL => WifiError::Twt(twt::Error::Full),
+            #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
+            ESP_ERR_WIFI_TWT_SETUP_TIMEOUT => WifiError::Twt(twt::Error::SetupTimeout),
+            #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
+            ESP_ERR_WIFI_TWT_SETUP_TXFAIL => WifiError::Twt(twt::Error::SetupTxFail),
+            #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
+            ESP_ERR_WIFI_TWT_SETUP_REJECT => WifiError::Twt(twt::Error::SetupRejected),
 
             // Known driver state-machine and timeout codes. These occur in
             // perfectly normal operation.
