@@ -2,6 +2,8 @@
 
 SECTIONS {
 
+  INCLUDE "esp_hal_init_sections.x"
+
   .text : ALIGN(4)
   {
     INCLUDE "text_init.x"

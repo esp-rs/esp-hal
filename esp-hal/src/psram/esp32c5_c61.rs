@@ -215,6 +215,7 @@ pub struct PsramConfig {
 /// Initializes PSRAM to be used for data.
 #[procmacros::ram]
 pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
+    crate::needs_optimized_build("Starting PSRAM");
     // The register setters keep only the bits of each field, so a value out of range must fail
     // here, before the MSPI timing changes. The start-up writes the values only when the PSRAM
     // frequency needs timing tuning.

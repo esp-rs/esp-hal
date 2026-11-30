@@ -89,7 +89,11 @@ fn write_pms_ctrl_range(base: usize, start: usize, end: usize) {
     }
 }
 
-const CACHE_MAP_L1_DCACHE: u32 = 1 << 4;
+#[cfg(code_in_psram)]
+pub(crate) const CACHE_MAP_L1_ICACHE_0: u32 = 1 << 0;
+#[cfg(code_in_psram)]
+pub(crate) const CACHE_MAP_L1_ICACHE_1: u32 = 1 << 1;
+pub(crate) const CACHE_MAP_L1_DCACHE: u32 = 1 << 4;
 
 // The ROM cache function table, up to the freeze functions. See `cache_internal_stub_table` in
 // ESP-IDF `esp_rom/esp32s31/include/esp32s31/rom/cache.h`.
@@ -140,12 +144,19 @@ pub(crate) fn unfreeze_ext_mem_cache() {
 #[doc(hidden)]
 #[crate::ram]
 pub unsafe fn cache_writeback_addr(addr: u32, size: u32) {
+    super::CACHE_SYNC_LOCK.lock(|| writeback_cache_addr_unprotected(addr, size));
+}
+
+/// Writes back the data cache over `addr..addr + size`.
+///
+/// The function takes no lock and is inlined. The code-in-PSRAM start-up can then call it before
+/// the code is in PSRAM.
+#[inline(always)]
+pub(crate) fn writeback_cache_addr_unprotected(addr: u32, size: u32) {
     unsafe extern "C" {
         fn Cache_WriteBack_Addr(map: u32, addr: u32, size: u32);
     }
-    super::CACHE_SYNC_LOCK.lock(|| unsafe {
-        Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, addr, size);
-    });
+    unsafe { Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, addr, size) };
 }
 
 /// Writes back every dirty line of the data cache.
@@ -175,10 +186,18 @@ pub(crate) fn cache_writeback_all() {
 #[doc(hidden)]
 #[crate::ram]
 pub unsafe fn cache_invalidate_addr(addr: u32, size: u32) {
+    super::CACHE_SYNC_LOCK
+        .lock(|| invalidate_cache_addr_unprotected(CACHE_MAP_L1_DCACHE, addr, size));
+}
+
+/// Invalidates the caches in `map` over `addr..addr + size`.
+///
+/// The function takes no lock and is inlined. The code-in-PSRAM start-up can then call it before
+/// the code is in PSRAM.
+#[inline(always)]
+pub(crate) fn invalidate_cache_addr_unprotected(map: u32, addr: u32, size: u32) {
     unsafe extern "C" {
         fn Cache_Invalidate_Addr(map: u32, addr: u32, size: u32);
     }
-    super::CACHE_SYNC_LOCK.lock(|| unsafe {
-        Cache_Invalidate_Addr(CACHE_MAP_L1_DCACHE, addr, size);
-    });
+    unsafe { Cache_Invalidate_Addr(map, addr, size) };
 }

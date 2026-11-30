@@ -6,7 +6,8 @@ memory layout that depend on esp-hal's configuration and features. They are temp
 `${...}` are evaluated against the chip's esp-metadata symbols, esp-hal's configuration
 (`ESP_HAL_CONFIG_*`) and esp-hal's cargo features (`CARGO_FEATURE(...)`).
 
-To add an output section in RAM code, put it in `fragments/esp_hal_rwtext_sections.x`. Top-level
+To add an output section in RAM code, put it in `fragments/esp_hal_rwtext_sections.x`. The
+start-up's output sections with code in PSRAM go in `fragments/esp_hal_init_sections.x`. Top-level
 commands, for example `NOCROSSREFS_TO`, go in `hal-defaults.x`. Input sections and archives of the
 Espressif radio blobs go in `fragments/esp_hal_rwtext_radio.x` (RAM) and
 `fragments/esp_hal_text_radio.x` (flash).

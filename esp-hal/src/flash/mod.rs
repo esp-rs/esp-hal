@@ -83,7 +83,7 @@ use crate::{
     soc::{cache, is_slice_in_dram},
 };
 
-mod mmu;
+pub(crate) mod mmu;
 mod rom;
 
 /// Word size required by the read and write paths, in bytes.
@@ -292,6 +292,11 @@ pub fn flash_mmu_drom_entries() -> core::ops::Range<u32> {
 ///
 /// Returns `None` when `index` is outside [`flash_mmu_drom_entries`], or when
 /// the entry is invalid or maps PSRAM.
+#[cfg_attr(
+    psram_supports_code_in_psram,
+    doc = "\n\nWith `code-in-psram`, the start-up unmaps flash. For entry `end - 1`, the function \
+           returns the offset of the app's first page, which the bootloader mapped."
+)]
 #[instability::unstable]
 pub fn flash_mmu_entry_offset(index: u32) -> Option<u32> {
     mmu::drom_entry_offset(index)
@@ -728,12 +733,13 @@ impl Flash<'_, Blocking> {
 
     /// Park and disable interrupts without suspending the cache.
     ///
-    /// Encrypted reads map flash through the MMU and copy with the cache on, so
-    /// neither this guard nor anything it calls has to live in RAM.
+    /// Encrypted reads map flash through the MMU and copy it, which can suspend the cache. Only
+    /// the code that runs while the cache is suspended lives in RAM.
     fn with_mmu_guard<R>(
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<R, Error>,
     ) -> Result<R, Error> {
+        crate::needs_optimized_build("A flash operation");
         let _park = ParkGuard::enter(self)?;
         free(|| f(self))
     }
@@ -765,6 +771,7 @@ impl Flash<'_, Blocking> {
         invalidate: Option<(u32, u32)>,
         f: impl FnOnce() -> Result<R, rom::RomError>,
     ) -> Result<R, Error> {
+        crate::needs_optimized_build("A flash operation");
         let _park = ParkGuard::enter(self)?;
         free(|| {
             let result = with_caches_suspended(invalidate.is_some(), f);
