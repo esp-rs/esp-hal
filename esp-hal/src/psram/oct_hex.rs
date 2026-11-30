@@ -18,7 +18,7 @@ pub(super) fn psram_detect_size(speed_params: &PsramTimingParams) -> usize {
 ///
 /// Returns `Err` with MR2 when its density field is not one of the known sizes.
 pub(super) fn try_psram_detect_size(speed_params: &PsramTimingParams) -> Result<usize, u8> {
-    let (mr2, _mr3) = psram_mr_read(speed_params, MR_ADDR_MR2_MR3);
+    let (mr2, _mr3) = psram_mr_read(reg_dummy_bits(speed_params.rd_dummy_bits), MR_ADDR_MR2_MR3);
     match mr2 & 0x7 {
         0x1 => Ok(4 * 1024 * 1024),  //  32 Mbit
         0x3 => Ok(8 * 1024 * 1024),  //  64 Mbit
@@ -364,13 +364,21 @@ const MR_ADDR_MR6_MR7: u32 = 0x6;
 /// MR8 only used in current state, MR9 is unused or reserved.
 const MR_ADDR_MR8_MR9: u32 = 0x8;
 
+/// Register reads use half the sync-read latency cycles, in the same 2 * (cycles - 1) bit length.
+/// `rd_dummy_bits` is the sync-read bit length minus 1.
+/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_psram/device/esp_psram_impl_ap_oct.c#L31-L46>.
+#[inline(always)]
+fn reg_dummy_bits(rd_dummy_bits: u8) -> u32 {
+    (rd_dummy_bits.saturating_sub(1) / 2) as u32
+}
+
 /// Reads an 8-bit mode-register pair from the AP OCT PSRAM chip.
 ///
 /// Returns `(low, high)` where:
 ///   - `low`  = the MR at `mr_addr`
 ///   - `high` = the MR at `mr_addr + 1`
-fn psram_mr_read(timing: &PsramTimingParams, mr_addr: u32) -> (u8, u8) {
-    let pair = mspi1_reg_read16(timing, mr_addr);
+fn psram_mr_read(dummy_bits: u32, mr_addr: u32) -> (u8, u8) {
+    let pair = mspi1_reg_read16(dummy_bits, mr_addr);
     ((pair & 0xFF) as u8, ((pair >> 8) & 0xFF) as u8)
 }
 
@@ -390,14 +398,16 @@ fn psram_mr_write(mr_addr: u32, low: u8, high: u8) {
 /// MR4: wr_latency[7:5]
 /// MR8: bl[1:0], bt[2], rbx[3], x16[6].
 pub(super) fn init_mr_registers(timing: &PsramTimingParams, is_hex: bool) {
+    let dummy_bits = reg_dummy_bits(timing.rd_dummy_bits);
+
     // Read+modify+write MR0 (preserve MR1 high byte).
-    let (mut mr0, mr1) = psram_mr_read(timing, MR_ADDR_MR0_MR1);
+    let (mut mr0, mr1) = psram_mr_read(dummy_bits, MR_ADDR_MR0_MR1);
     mr0 &= !(0x3 | (0x7 << 2) | (1 << 5));
     mr0 |= ((timing.mr0_rl & 0x7) << 2) | (1 << 5);
     psram_mr_write(MR_ADDR_MR0_MR1, mr0, mr1);
 
     // Read+modify+write MR4 (preserve MR5 reserved high byte).
-    let (mut mr4, mr5) = psram_mr_read(timing, MR_ADDR_MR4_MR5);
+    let (mut mr4, mr5) = psram_mr_read(dummy_bits, MR_ADDR_MR4_MR5);
     mr4 &= !(0x7 << 5);
     mr4 |= (timing.mr4_wl & 0x7) << 5;
     psram_mr_write(MR_ADDR_MR4_MR5, mr4, mr5);
@@ -405,7 +415,7 @@ pub(super) fn init_mr_registers(timing: &PsramTimingParams, is_hex: bool) {
     // do nothing for MR6 and MR7
 
     // Read+modify+write MR8 (high byte is reserved/absent — pass 0).
-    let (mut mr8, mr9) = psram_mr_read(timing, MR_ADDR_MR8_MR9); // MR9 is unused
+    let (mut mr8, mr9) = psram_mr_read(dummy_bits, MR_ADDR_MR8_MR9); // MR9 is unused
     mr8 &= !(0x3 | (1 << 2) | (1 << 3) | (1 << 6));
     mr8 |= 3 // bt = 0
         | (1 << 3); // rbx = 1
@@ -484,7 +494,7 @@ fn mspi1_kick_and_collect() -> Result<u32, ()> {
 /// 32-bit address, 16-bit MISO) through `PSRAM_MSPI1`. Setup via ROM
 /// helpers (`set_op_mode` + `cmd_config`); kick + poll done manually
 /// with a timeout (avoids ROM `cmd_start` poll-forever pitfall).
-fn mspi1_reg_read16(timing: &PsramTimingParams, addr: u32) -> u16 {
+fn mspi1_reg_read16(dummy_bits: u32, addr: u32) -> u16 {
     const REG_READ_CMD: u16 = 0x4040;
     const CMD_BITLEN: u16 = 16;
     const ADDR_BITLEN: u32 = 32;
@@ -501,7 +511,7 @@ fn mspi1_reg_read16(timing: &PsramTimingParams, addr: u32) -> u16 {
         tx_data_bit_len: 0,
         rx_data: &raw mut rx,
         rx_data_bit_len: DATA_BITLEN,
-        dummy_bit_len: timing.reg_dummy_bits,
+        dummy_bit_len: dummy_bits,
     };
 
     unsafe {
