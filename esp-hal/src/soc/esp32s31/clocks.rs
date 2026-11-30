@@ -455,8 +455,7 @@ fn psram_phy_ldo_init() {
         .modify(|_, w| w.ext_cur_lim().set_bit());
 
     // Set up for 1800mV
-    const LDO_1800_MV: (u8, u8) = ldo_voltage_to_params(1800);
-    let (dref, mul) = LDO_1800_MV;
+    let (dref, mul) = ldo_voltage_to_params(1800);
     PMU::regs().ext_ldo_ctrl().modify(|_, w| unsafe {
         w.ext_ldo_mul().bits(mul);
         w.ext_ldo_dref().bits(dref);
@@ -479,7 +478,7 @@ fn psram_phy_ldo_init() {
 }
 
 // Returns None if rail voltage is to be used.
-const fn ldo_voltage_to_params(voltage_mv: u16) -> (u8, u8) {
+fn ldo_voltage_to_params(voltage_mv: u16) -> (u8, u8) {
     // to avoid using FPU, enlarge the constants by 1000 as fixed point
     const K_1000: u32 = 1000;
     const VOS_1000: u32 = 0;

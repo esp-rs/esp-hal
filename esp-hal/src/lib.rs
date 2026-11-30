@@ -165,10 +165,13 @@ fn main() -> ! {
 //!
 //! To use these operations, build esp-hal at `opt-level` 2 or 3 in each profile. At `opt-level` 0
 //! or 1, each of these operations panics. At `opt-level` `s` or `z`, the link can fail with
-//! `prohibited cross reference from '.rwtext.checked'` and the name of a helper function. GNU ld,
-//! the default linker for the ESP32, ESP32-S2 and ESP32-S3, finds only some of these calls. The
-//! link can then pass, and the chip locks up at run time. The `Cargo.toml` of the application can
-//! set the level for esp-hal only:
+//! `prohibited cross reference from '.rwtext.checked'` and the name of a helper function.
+#![cfg_attr(
+    xtensa,
+    doc = "GNU ld, the default linker for the ESP32, ESP32-S2 and ESP32-S3, finds only some of these",
+    doc = "calls. The link can then pass, and the chip locks up at run time."
+)]
+//! The `Cargo.toml` of the application can set the level for esp-hal only:
 //!
 //! ```toml
 //! [profile.dev.package.esp-hal]
@@ -517,8 +520,6 @@ WARNING: use --release
 "}
 
 /// Panics if esp-hal is built at `opt-level` 0 or 1, because `operation` needs `opt-level` 2 or 3.
-///
-/// See [Optimization level](crate#optimization-level).
 #[inline(always)]
 #[track_caller]
 pub(crate) fn needs_optimized_build(operation: &str) {
