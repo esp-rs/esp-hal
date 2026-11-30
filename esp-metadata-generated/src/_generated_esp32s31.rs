@@ -611,7 +611,7 @@ macro_rules! property {
         false
     };
     ("sleep.keeps_jtag_clocks_for_debugger") => {
-        false
+        true
     };
     ("sleep.regdma_list_count") => {
         5
