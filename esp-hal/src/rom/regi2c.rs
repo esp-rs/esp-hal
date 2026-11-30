@@ -9,9 +9,9 @@ use crate::soc::regi2c::{regi2c_read, regi2c_write};
 /// - Code that needs both locks takes this one within
 ///   [`ClockTree::with`](crate::soc::clocks::ClockTree::with), as the PLL setup does. Code that
 ///   holds this lock does not call `ClockTree::with`.
-/// - Do not wait for another core while holding it. Light sleep and the PSRAM retime park the other
-///   core before they take the lock. The park request is an interrupt, which this lock masks, so a
-///   parked core does not hold it.
+/// - Do not wait for another core while holding it. Light sleep parks the other core before it
+///   takes the lock, and the PSRAM retime needs the other core parked before the clock tree lock.
+///   The park request is an interrupt, which this lock masks, so a parked core does not hold it.
 pub(crate) static REGI2C_LOCK: CountingLock = CountingLock::new();
 
 /// Locks the analog I2C master, for callers outside esp-hal that access it.
@@ -119,6 +119,26 @@ impl RegI2cRegister {
     #[allow(unused)]
     pub fn read(&self) -> u8 {
         self.master.read(self.reg_add)
+    }
+
+    /// Writes the register without taking the lock. See [`RegI2cMaster::write_unlocked`].
+    #[allow(unused)]
+    #[cfg_attr(
+        all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
+        inline(always)
+    )]
+    pub fn write_reg_unlocked(&self, data: u8) {
+        self.master.write_unlocked(self.reg_add, data);
+    }
+
+    /// Reads the register without taking the lock. See [`RegI2cMaster::read_unlocked`].
+    #[allow(unused)]
+    #[cfg_attr(
+        all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
+        inline(always)
+    )]
+    pub fn read_unlocked(&self) -> u8 {
+        self.master.read_unlocked(self.reg_add)
     }
 }
 
