@@ -370,6 +370,9 @@ macro_rules! property {
     ("phy.combo_module") => {
         false
     };
+    ("phy.hw_freq_hop") => {
+        true
+    };
     ("adc.controller") => {
         "digital"
     };

@@ -349,6 +349,9 @@ macro_rules! property {
     ("phy.backed_up_digital_register_count", str) => {
         stringify!(21)
     };
+    ("phy.hw_freq_hop") => {
+        true
+    };
     ("adc.controller") => {
         "digital"
     };

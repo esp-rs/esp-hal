@@ -373,6 +373,9 @@ macro_rules! property {
     ("phy.combo_module") => {
         true
     };
+    ("phy.hw_freq_hop") => {
+        false
+    };
     ("rgb_display.output_lines") => {
         24
     };

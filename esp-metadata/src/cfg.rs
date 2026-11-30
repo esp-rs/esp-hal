@@ -780,6 +780,10 @@ driver_configs![
                 combo_module: bool,
                 #[serde(default)]
                 backed_up_digital_register_count: Option<u32>,
+                /// The PHY hops frequency in hardware, and its clock must stay on until a hop is
+                /// done.
+                #[serde(default)]
+                hw_freq_hop: bool,
             }
         },
     ]
