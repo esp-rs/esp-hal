@@ -70,7 +70,6 @@ impl RegI2cMaster {
     /// Writes `reg` without taking the lock.
     ///
     /// The caller must hold [`REGI2C_LOCK`].
-    #[allow(unused)]
     #[cfg_attr(
         all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
         inline(always)
@@ -79,8 +78,9 @@ impl RegI2cMaster {
         regi2c_write(self.master, self.host_id, reg, data);
     }
 
-    /// Reads `reg` without taking the lock. See [`Self::write_unlocked`].
-    #[allow(unused)]
+    /// Reads `reg` without taking the lock.
+    ///
+    /// The caller must hold [`REGI2C_LOCK`].
     #[cfg_attr(
         all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
         inline(always)
@@ -151,7 +151,6 @@ impl RawRegI2cField {
     }
 
     /// Writes the field without taking the lock. See [`RegI2cMaster::write_unlocked`].
-    #[allow(unused)]
     #[cfg_attr(
         all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
         inline(always)
