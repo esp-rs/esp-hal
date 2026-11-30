@@ -606,8 +606,7 @@ impl HpSystemInit {
         let mut power = HpSysPower::default();
         power.dig_power.set_vdd_spi_pd_en(false);
         power.dig_power.set_wifi_pd_en(false);
-        // Light sleep enters the modem state, and it saves the CPU context only with CPU retention.
-        power.dig_power.set_cpu_pd_en(false);
+        power.dig_power.set_cpu_pd_en(true);
         power.dig_power.set_aon_pd_en(false);
         power.dig_power.set_top_pd_en(false);
         power.dig_power.set_mem_pd_en(0);
