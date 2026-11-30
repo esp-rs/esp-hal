@@ -13,8 +13,9 @@
 //! which has a `next` pointer for each entry.
 //!
 //! In the PMU modem state, the CPU sleeps while the Wi-Fi modem receives the beacons of the access
-//! point. The PMU runs `MODEM_ENTRY` from the sleep to the modem state, and entry 2 from the modem
-//! to the active state. In the modem state, the PHY link of `PHY_ENTRY` turns the RF on and off.
+//! point. The PMU runs `MODEM_ENTRY` from the sleep to the modem state, and `MODEM_ACTIVE_ENTRY`
+//! from the modem to the active state. In the modem state, the PHY link of `PHY_ENTRY` turns the RF
+//! on and off.
 //! The PHY driver runs the PHY link too, with `run_phy_link`.
 
 use core::{cell::UnsafeCell, ptr::NonNull};
@@ -34,6 +35,11 @@ pub const SLEEP_ENTRY: u32 = 1 << 0;
 #[cfg(supports_modem_state)]
 pub const MODEM_ENTRY: u32 = 1 << 1;
 
+/// The entry that the PMU runs from the modem to the active state. Only the nodes of the Wi-Fi blob
+/// belong to it.
+#[cfg(supports_modem_state)]
+const MODEM_ACTIVE_ENTRY: u32 = 1 << 2;
+
 /// The entry that software runs with [`run_extra_link`].
 #[cfg(regdma_bt_needs_pll)]
 pub const EXTRA_ENTRY: u32 = 1 << 3;
@@ -45,13 +51,12 @@ pub const EXTRA_ENTRY: u32 = 1 << 3;
 #[cfg(supports_modem_state)]
 pub const PHY_ENTRY: u32 = 1 << 4;
 
-/// The entries that [`create`] builds nodes for. With the modem state, entry 2 runs from the modem
-/// to the active state, for the nodes of the Wi-Fi blob.
+/// The entries that [`create`] builds nodes for.
 const USED_ENTRIES: u32 = cfg_select! {
     all(supports_modem_state, regdma_bt_needs_pll) => {
-        SLEEP_ENTRY | MODEM_ENTRY | 1 << 2 | EXTRA_ENTRY | PHY_ENTRY
+        SLEEP_ENTRY | MODEM_ENTRY | MODEM_ACTIVE_ENTRY | EXTRA_ENTRY | PHY_ENTRY
     }
-    supports_modem_state => SLEEP_ENTRY | MODEM_ENTRY | 1 << 2 | PHY_ENTRY,
+    supports_modem_state => SLEEP_ENTRY | MODEM_ENTRY | MODEM_ACTIVE_ENTRY | PHY_ENTRY,
     regdma_bt_needs_pll => SLEEP_ENTRY | EXTRA_ENTRY,
     _ => SLEEP_ENTRY,
 };
