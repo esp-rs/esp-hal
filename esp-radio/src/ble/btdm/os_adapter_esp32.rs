@@ -343,13 +343,13 @@ pub struct Config {
     /// The maximum number of simultaneous Bluetooth Classic (BR/EDR) ACL
     /// connections.
     ///
-    /// 0, the default, starts the controller in BLE-only mode. Set a value from 1 to 7
-    /// to use BR/EDR: the controller then starts in dual mode, and the host uses BR/EDR
-    /// and BLE through the same HCI.
+    /// 0, the default, starts the controller in BLE-only mode. A value from 1 to 7
+    /// starts the controller in dual mode, and the host uses BR/EDR and BLE through the
+    /// same HCI.
     ///
     /// With 1, the controller rejects `HCI_Create_Connection` with "Connection Limit
-    /// Exceeded", so the device can only accept connections. Use 2 or more to also
-    /// connect to other devices.
+    /// Exceeded", so the device can only accept connections. With 2 or more, the device
+    /// can also connect to other devices.
     ///
     /// BR/EDR links are sensitive to interrupt latency. If code keeps interrupts
     /// disabled for some milliseconds, for example to write log lines to a blocking
