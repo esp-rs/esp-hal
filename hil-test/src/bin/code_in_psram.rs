@@ -40,6 +40,12 @@ struct DmaBlock([u8; 4096]);
 #[esp_hal::ram(unstable(psram, zeroed))]
 static mut DMA_SOURCE: DmaBlock = DmaBlock([0; 4096]);
 
+#[esp_hal::ram(unstable(psram))]
+static mut PSRAM_DATA: [u32; 1024] = [0x5053_524D; 1024];
+
+#[esp_hal::ram(unstable(psram))]
+static mut DMA_DATA: DmaBlock = DmaBlock([0xA5; 4096]);
+
 unsafe extern "C" {
     static _psram_code_end: u8;
     static _psram_bss_end: u8;
@@ -283,6 +289,39 @@ mod tests {
         assert_psram_bss_zeroed_then_write();
     }
 
+    /// Asserts that `PSRAM_DATA` and `DMA_DATA` hold their initializers and are below
+    /// `_psram_code_end`, then overwrites them.
+    ///
+    /// The write to `PSRAM_BSS` pushes the overwritten statics out of the cache. The second test
+    /// that calls this function reads the initializers only if the start-up copied them again.
+    fn assert_psram_data_initialized_then_write() {
+        let words = unsafe { &mut *addr_of_mut!(PSRAM_DATA) };
+        let bytes = unsafe { &mut (*addr_of_mut!(DMA_DATA)).0 };
+        let code_end = addr_of!(_psram_code_end) as u32;
+        assert!(in_window(words.as_ptr() as u32));
+        assert!(in_window(bytes.as_ptr() as u32));
+        assert!(words.as_ptr_range().end as u32 <= code_end);
+        assert!(bytes.as_ptr_range().end as u32 <= code_end);
+
+        assert_eq!(words.iter().position(|&w| w != 0x5053_524D), None);
+        assert_eq!(bytes.iter().position(|&b| b != 0xA5), None);
+        words.fill(0);
+        bytes.fill(0);
+        fill_pattern(unsafe { &mut *addr_of_mut!(PSRAM_BSS) }, PATTERN);
+    }
+
+    #[test]
+    fn test_psram_static_has_its_initializer() {
+        let _peripherals = esp_hal::init(esp_hal::Config::default());
+        assert_psram_data_initialized_then_write();
+    }
+
+    #[test]
+    fn test_psram_static_has_its_initializer_again() {
+        let _peripherals = esp_hal::init(esp_hal::Config::default());
+        assert_psram_data_initialized_then_write();
+    }
+
     // The CPU writes the source through the cache just before the transfer. The DMA then reads the
     // written bytes only if the driver writes the cache back. The driver does so only for a buffer
     // that it treats as PSRAM. Outside `psram_range`, the driver rejects the buffer.
@@ -323,6 +362,15 @@ mod tests {
         for (i, &byte) in rx_buffer.iter().enumerate() {
             assert_eq!(byte, (i as u8).wrapping_mul(31).wrapping_add(7));
         }
+
+        let initialized = unsafe { &mut (*addr_of_mut!(DMA_DATA)).0 };
+        mem2mem
+            .start_transfer(rx_buffer, initialized)
+            .unwrap()
+            .wait()
+            .unwrap();
+
+        assert_eq!(rx_buffer.iter().position(|&b| b != 0xA5), None);
     }
 
     // The heap and a PSRAM static keep their content over a flash erase, a write, and a read.

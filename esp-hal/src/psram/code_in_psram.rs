@@ -21,7 +21,7 @@ use crate::{
 
 /// The PSRAM size the chip reports.
 pub(crate) static SIZE: AtomicUsize = AtomicUsize::new(0);
-/// The size in bytes of the code and read-only data at the start of PSRAM.
+/// The size in bytes of the code, read-only data, and initialized statics at the start of PSRAM.
 pub(crate) static CODE_SIZE: AtomicUsize = AtomicUsize::new(0);
 /// The flash offset of the booted app, for `flash_mmu_entry_offset`.
 pub(crate) static APP_OFFSET: AtomicU32 = AtomicU32::new(0);
@@ -30,6 +30,7 @@ const FLASH_ENTRIES: u32 = property!("mmu.entry_num");
 const FLASH_WINDOW: u32 = memory_range!("IROM").start;
 
 unsafe extern "C" {
+    pub(crate) static _psram_data_start: u8;
     pub(crate) static _psram_bss_start: u8;
     pub(crate) static _psram_bss_end: u8;
 }

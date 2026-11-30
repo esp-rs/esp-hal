@@ -16,7 +16,7 @@
 #![cfg_attr(
     psram_supports_code_in_psram,
     doc = "With `code-in-psram`, the start-up starts PSRAM and runs the code from it. \
-           `#[ram(unstable(psram, zeroed))]` places a static in PSRAM."
+           `#[ram(unstable(psram))]` places a static in PSRAM."
 )]
 #![doc = ""]
 //! ## Examples
@@ -116,15 +116,9 @@ pub(crate) fn psram_range() -> Range<usize> {
     let heap = psram_heap_range();
     cfg_select! {
         code_in_psram => {
-            let start = &raw const code_in_psram::_psram_bss_start as usize;
-            let end = &raw const code_in_psram::_psram_bss_end as usize;
-            // The compiler assumes that two statics have different addresses, so it folds `==`
-            // between their addresses to `false`. An empty section puts both symbols at one
-            // address, so the test must compare their order.
-            if end <= start {
-                heap
-            } else if heap.is_empty() {
-                start..end
+            let start = &raw const code_in_psram::_psram_data_start as usize;
+            if heap.is_empty() {
+                start..&raw const code_in_psram::_psram_bss_end as usize
             } else {
                 start..heap.end
             }

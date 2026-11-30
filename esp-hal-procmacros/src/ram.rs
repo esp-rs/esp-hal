@@ -158,14 +158,6 @@ pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
         .into_compile_error();
     }
 
-    if psram && !zeroed {
-        return syn::Error::new(
-            Span::call_site(),
-            "`psram` needs `zeroed`: the start-up does not copy initial values into PSRAM",
-        )
-        .into_compile_error();
-    }
-
     let is_fn = matches!(item, Item::Fn(_));
 
     // The memory option comes before the initialization option.
@@ -199,6 +191,7 @@ pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
         (false, ["uncached"]) => Ok(".uncached.data"),
         (false, ["uncached", "zeroed"]) => Ok(".uncached.bss"),
 
+        (false, ["psram"]) => Ok(".psram.data"),
         // The compiler emits a static as NOBITS only when the section name starts with `.bss`.
         (false, ["psram", "zeroed"]) => Ok(".bss.psram"),
 
@@ -948,14 +941,14 @@ mod tests {
     }
 
     #[test]
-    fn test_psram_needs_zeroed() {
+    fn test_psram() {
         let result = ram(
             quote::quote! {
                 unstable(psram)
             }
             .into(),
             quote::quote! {
-                static mut FOO: [u8; 4] = [0; 4];
+                static mut FOO: [u8; 4] = [1; 4];
             }
             .into(),
         );
@@ -963,7 +956,9 @@ mod tests {
         assert_eq!(
             result.to_string(),
             quote::quote! {
-                ::core::compile_error!{ "`psram` needs `zeroed`: the start-up does not copy initial values into PSRAM" }
+                #[unsafe(link_section = ::core::concat!(".psram.data.", ::core::module_path!(), ".", "FOO"))]
+                static mut FOO: [u8; 4] = [1; 4];
+                const _: () = crate::__macro_implementation::assert_psram_available();
             }
             .to_string()
         );
@@ -973,7 +968,7 @@ mod tests {
     fn test_psram_persistent() {
         let result = ram(
             quote::quote! {
-                unstable(psram, persistent, zeroed)
+                unstable(psram, persistent)
             }
             .into(),
             quote::quote! {
@@ -995,7 +990,7 @@ mod tests {
     fn test_psram_fn() {
         let result = ram(
             quote::quote! {
-                unstable(psram, zeroed)
+                unstable(psram)
             }
             .into(),
             quote::quote! {

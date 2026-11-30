@@ -680,8 +680,8 @@ pub mod __macro_implementation {
 
     pub const fn assert_is_uninit<T: super::Uninit>() {}
 
-    // `.bss.psram` needs the code-in-PSRAM start-up, which maps PSRAM before `main` and zeroes the
-    // section.
+    // A PSRAM static needs the code-in-PSRAM start-up, which maps PSRAM before `main`, then copies
+    // or zeroes the static.
     #[instability::unstable]
     pub const fn assert_psram_available() {
         if !cfg!(code_in_psram) {
