@@ -122,7 +122,8 @@ impl DeepSleep {
 /// the scheduler on the other cores, then it enables interrupts and falls back to `WFI`.
 ///
 /// A wakeup source can refuse the sleep. The hook then falls back to `WFI`, as it does when a
-/// check above fails. A wakeup source can also bound the sleep. The driver clamps the wake timer
+/// check above fails. With more than one core, the hook makes no new attempt until the scheduler
+/// runs again. A wakeup source can also bound the sleep. The driver clamps the wake timer
 /// inside the sleep call, after this hook has armed the next scheduler wakeup. The sooner of the
 /// two wins.
 ///
@@ -178,6 +179,9 @@ extern "C" fn auto_light_sleep_hook() -> ! {
 
             #[cfg(multi_core)]
             {
+                if scheduler.light_sleep_refused {
+                    return false;
+                }
                 if scheduler.run_queue.has_ready_tasks() {
                     return false;
                 }
@@ -223,6 +227,11 @@ extern "C" fn auto_light_sleep_hook() -> ! {
                 .sleep_light_if(RtcSleepConfig::default(), may_sleep);
 
             SCHEDULER.with(|scheduler| {
+                #[cfg(multi_core)]
+                {
+                    scheduler.light_sleep_refused = result == LightSleep::Refused;
+                }
+
                 let Some(time_driver) = scheduler.time_driver.as_mut() else {
                     return;
                 };
