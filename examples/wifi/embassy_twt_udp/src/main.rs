@@ -52,7 +52,7 @@ use esp_radio::wifi::{
     WifiController,
     WifiError,
     sta::StationConfig,
-    twt::{FlowId, ITwtConfig, ITwtSetupError, TwtConfig, TwtSetupCommand},
+    twt::{self, FlowId, ITwtConfig, ITwtSetupError, SetupCommand},
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -132,7 +132,7 @@ enum TwtSetup {
 /// Requests an iTWT agreement. If the AP answers with its own parameters, retries once with them.
 async fn setup_twt(controller: &WifiController<'_>) -> TwtSetup {
     let request = ITwtConfig::default()
-        .with_setup_cmd(TwtSetupCommand::Suggest)
+        .with_setup_cmd(SetupCommand::Suggest)
         .with_wake_interval(esp_hal::time::Duration::from_millis(FRAME_INTERVAL_MS))
         .with_min_wake_duration(esp_hal::time::Duration::from_micros(2048));
 
@@ -156,8 +156,8 @@ async fn setup_twt(controller: &WifiController<'_>) -> TwtSetup {
 
     // The AP may counter-propose. Accept its parameters once.
     let setup_cmd = match response.setup_cmd() {
-        TwtSetupCommand::Alternate => TwtSetupCommand::Suggest,
-        TwtSetupCommand::Dictate => TwtSetupCommand::Demand,
+        SetupCommand::Alternate => SetupCommand::Suggest,
+        SetupCommand::Dictate => SetupCommand::Demand,
         cmd => {
             log::info!("iTWT setup rejected by the AP ({cmd:?}): {:?}", response);
             return TwtSetup::Unavailable;
@@ -304,7 +304,7 @@ async fn main(spawner: Spawner) -> ! {
         }
 
         if let Err(e) = controller.twt_config(
-            &TwtConfig::default()
+            &twt::Config::default()
                 .with_post_wakeup_event(true)
                 .with_enable_keep_alive(true),
         ) {

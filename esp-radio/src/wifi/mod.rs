@@ -1173,7 +1173,7 @@ pub enum WifiError {
 
     /// A Target Wake Time (TWT) operation failed.
     #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
-    Twt(twt::TwtError),
+    Twt(twt::Error),
 }
 
 impl WifiError {
@@ -1196,13 +1196,13 @@ impl WifiError {
             ESP_ERR_WIFI_PASSWORD => WifiError::InvalidPassword,
             ESP_ERR_WIFI_NOT_CONNECT => WifiError::NotConnected,
             #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
-            ESP_ERR_WIFI_TWT_FULL => WifiError::Twt(twt::TwtError::Full),
+            ESP_ERR_WIFI_TWT_FULL => WifiError::Twt(twt::Error::Full),
             #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
-            ESP_ERR_WIFI_TWT_SETUP_TIMEOUT => WifiError::Twt(twt::TwtError::SetupTimeout),
+            ESP_ERR_WIFI_TWT_SETUP_TIMEOUT => WifiError::Twt(twt::Error::SetupTimeout),
             #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
-            ESP_ERR_WIFI_TWT_SETUP_TXFAIL => WifiError::Twt(twt::TwtError::SetupTxFail),
+            ESP_ERR_WIFI_TWT_SETUP_TXFAIL => WifiError::Twt(twt::Error::SetupTxFail),
             #[cfg(all(wifi_has_wifi6, feature = "unstable"))]
-            ESP_ERR_WIFI_TWT_SETUP_REJECT => WifiError::Twt(twt::TwtError::SetupRejected),
+            ESP_ERR_WIFI_TWT_SETUP_REJECT => WifiError::Twt(twt::Error::SetupRejected),
 
             // Known driver state-machine and timeout codes. These occur in
             // perfectly normal operation.

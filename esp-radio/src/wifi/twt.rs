@@ -1,34 +1,35 @@
 //! Target Wake Time (TWT) types and configuration.
 //!
-//! TWT is a Wi-Fi 6 (802.11ax) feature that allows a station to negotiate
-//! wake intervals with an access point, enabling significant power savings.
+//! TWT is a Wi-Fi 6 (802.11ax) feature that lets a station negotiate wake
+//! intervals with an access point (AP). This can save much power.
 //!
-//! This module provides types for configuring individual TWT (iTWT) agreements.
+//! This module provides types to configure individual TWT (iTWT) agreements.
 //!
-//! # Packet buffering
+//! ## Packet Buffering
 //!
-//! When TWT is active, WiFi firmware buffers outgoing packets and only transmits
-//! them during TWT wake windows. Sending packets outside a wake window does
-//! **not** immediately wake up the modem -- the packet is held until the next
+//! When TWT is active, the Wi-Fi firmware buffers outgoing packets and transmits
+//! them only during TWT wake windows. A packet sent outside a wake window does
+//! **not** wake up the modem. The firmware holds the packet until the next
 //! scheduled window.
 //!
-//! For best latency, send packets in response to
-//! [`WifiController::wait_for_next_twt_wakeup`] events. An independent timer can desync from TWT
-//! wakeups, causing packets to miss their window.
+//! For the lowest latency, send packets when
+//! [`WifiController::wait_for_next_twt_wakeup`] returns. An independent timer
+//! can drift from the TWT wakeups, and packets then miss their window.
 //!
-//! # Event subscribers
+//! ## Event Subscribers
 //!
-//! The async TWT methods on [`WifiController`] wait for driver events. Each pending call holds one
-//! event channel subscriber and needs queue capacity in the event channel. Concurrent
-//! waiters (or other tasks listening for events) require increasing the
-//! `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS` and
-//! `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options; running out
-//! of subscribers panics. The calls do not apply timeouts of their own.
+//! The async TWT methods on [`WifiController`] wait for driver events. Each
+//! pending call holds one event channel subscriber and needs queue capacity in
+//! the event channel. For concurrent calls, or other tasks that wait for
+//! events, increase the `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS` and
+//! `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options. The calls
+//! panic when no subscriber is available. The calls apply no timeouts.
 //!
-//! # Multiple flows
+//! ## Multiple Flows
 //!
-//! Up to 8 simultaneous iTWT flows (flow IDs 0–7) can be active.
-//! Whenever any flow's wake window opens, **all** buffered packets are flushed.
+//! Up to eight iTWT flows (flow IDs 0–7) can be active at the same time. When
+//! the wake window of any flow opens, the firmware sends **all** buffered
+//! packets.
 
 use core::fmt;
 
@@ -70,7 +71,7 @@ use crate::sys::include::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
-pub enum TwtSetupCommand {
+pub enum SetupCommand {
     /// Station requests a TWT agreement.
     Request   = 0,
     /// Station suggests TWT parameters.
@@ -89,7 +90,7 @@ pub enum TwtSetupCommand {
     Reject    = 7,
 }
 
-impl TwtSetupCommand {
+impl SetupCommand {
     #[allow(non_upper_case_globals)]
     fn from_raw(val: wifi_twt_setup_cmds_t) -> Self {
         match val {
@@ -112,29 +113,92 @@ impl TwtSetupCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
-pub enum TwtFlowType {
+pub enum FlowType {
     /// The station sends a trigger frame to the AP when it wakes up.
     Announced   = 0,
     /// The station does not need to announce its wakeup.
     Unannounced = 1,
 }
 
-/// Unit for the minimum wake duration field.
+/// The on-air encoding of the TWT wake interval.
+///
+/// The interval is `mantissa * 2^exponent` microseconds. One interval can have
+/// several encodings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
-pub enum TwtWakeDurationUnit {
-    /// 256 microseconds per unit.
-    Us256 = 0,
-    /// 1 TU (1024 microseconds) per unit.
-    Tu    = 1,
+pub struct RawWakeInterval {
+    exponent: u8,
+    mantissa: u16,
 }
 
-/// A TWT flow identifier (0-7).
+impl RawWakeInterval {
+    /// Creates a new encoding of `mantissa * 2^exponent` microseconds.
+    ///
+    /// `exponent` must be at most 31, and `mantissa` must be nonzero.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, panics if `exponent` is greater than 31 or `mantissa` is 0.
+    #[instability::unstable]
+    pub fn new(exponent: u8, mantissa: u16) -> Self {
+        debug_assert!(exponent <= 31, "wake interval exponent must be <= 31");
+        debug_assert!(mantissa >= 1, "wake interval mantissa must be > 0");
+        Self { exponent, mantissa }
+    }
+
+    /// Returns the exponent of the encoding.
+    #[instability::unstable]
+    pub fn exponent(&self) -> u8 {
+        self.exponent
+    }
+
+    /// Returns the mantissa of the encoding.
+    #[instability::unstable]
+    pub fn mantissa(&self) -> u16 {
+        self.mantissa
+    }
+
+    /// The wake interval in microseconds.
+    fn as_micros(&self) -> u64 {
+        (self.mantissa as u64) << self.exponent
+    }
+}
+
+/// The on-air encoding of the nominal minimum TWT wake duration.
 ///
-/// Each individual TWT agreement is identified by a flow ID in the range 0-7.
-/// A [`FlowId`] always refers to exactly one flow; use [`FlowTarget`] to
-/// address "all flows" in requests.
+/// Each variant holds the number of units. The number must be nonzero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub enum RawWakeDuration {
+    /// A number of 256 µs units.
+    Us256(u8),
+    /// A number of time units (TU). One TU is 1024 µs.
+    Tu(u8),
+}
+
+impl RawWakeDuration {
+    /// The wake duration in microseconds.
+    fn as_micros(&self) -> u64 {
+        match *self {
+            Self::Us256(units) => units as u64 * 256,
+            Self::Tu(units) => units as u64 * 1024,
+        }
+    }
+
+    fn units(&self) -> u8 {
+        match *self {
+            Self::Us256(units) | Self::Tu(units) => units,
+        }
+    }
+}
+
+/// A TWT flow identifier (0–7).
+///
+/// A flow ID in the range 0–7 identifies each individual TWT agreement.
+/// A [`FlowId`] always refers to exactly one flow. To address all flows in a
+/// request, use [`FlowTarget::All`].
 #[derive(Debug, EnumSetType, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
@@ -159,7 +223,7 @@ pub enum FlowId {
 }
 
 impl FlowId {
-    /// Return the numeric flow ID (0-7).
+    /// Returns the numeric flow ID (0–7).
     #[instability::unstable]
     pub fn as_u8(self) -> u8 {
         self as u8
@@ -212,8 +276,8 @@ impl FlowTarget {
 #[procmacros::doc_replace]
 /// Configuration for an individual TWT (iTWT) setup.
 ///
-/// The recommended way to create a configuration is to start from
-/// [`ITwtConfig::default`] and use the builder methods:
+/// To create a configuration, start from [`ITwtConfig::default`] and use the
+/// builder methods:
 ///
 /// ```rust,no_run
 /// # {before_snippet}
@@ -221,9 +285,9 @@ impl FlowTarget {
 /// # use esp_hal::time::Duration;
 /// # use esp_radio::wifi::twt::*;
 /// let config = ITwtConfig::default()
-///     .with_setup_cmd(TwtSetupCommand::Request)
+///     .with_setup_cmd(SetupCommand::Request)
 ///     .with_trigger(true)
-///     .with_flow_type(TwtFlowType::Announced)
+///     .with_flow_type(FlowType::Announced)
 ///     .with_wake_interval(Duration::from_millis(20))
 ///     .with_min_wake_duration(Duration::from_micros(2048))
 ///     .with_timeout(Duration::from_secs(5));
@@ -233,31 +297,35 @@ impl FlowTarget {
 #[instability::unstable]
 pub struct ITwtConfig {
     /// The type of TWT command.
-    setup_cmd: TwtSetupCommand,
+    setup_cmd: SetupCommand,
+
     /// Whether this is a trigger-enabled TWT.
     trigger: bool,
+
     /// The flow type (announced or unannounced).
-    flow_type: TwtFlowType,
+    flow_type: FlowType,
+
     /// The flow ID.
     ///
-    /// In a setup request this is typically ignored; the AP assigns the flow ID,
-    /// which can be read from the negotiated configuration in the response.
+    /// The AP assigns the flow ID and usually ignores the value in a setup
+    /// request. Read the assigned flow ID from the negotiated configuration.
     #[builder_lite(skip_setter)]
     flow_id: FlowId,
-    /// Internal correlation ID used to match setup responses to requests.
+
+    /// Internal correlation ID that matches setup responses to requests.
     ///
-    /// Automatically assigned by
-    /// [`WifiController::itwt_setup`](crate::wifi::WifiController::itwt_setup).
+    /// [`WifiController::itwt_setup`] assigns it.
     #[builder_lite(skip_setter, skip_getter)]
     twt_id: u16,
+
+    /// How often the station wakes up.
     #[builder_lite(skip_setter, skip_getter)]
-    wake_interval_exponent: u8,
+    wake_interval: RawWakeInterval,
+
+    /// The nominal minimum time the station stays awake in each service period.
     #[builder_lite(skip_setter, skip_getter)]
-    wake_duration_unit: TwtWakeDurationUnit,
-    #[builder_lite(skip_setter, skip_getter)]
-    min_wake_duration: u8,
-    #[builder_lite(skip_setter, skip_getter)]
-    wake_interval_mantissa: u16,
+    min_wake_duration: RawWakeDuration,
+
     /// Timeout for receiving the setup action frame response.
     timeout: Duration,
 }
@@ -265,15 +333,13 @@ pub struct ITwtConfig {
 impl Default for ITwtConfig {
     fn default() -> Self {
         Self {
-            setup_cmd: TwtSetupCommand::Request,
+            setup_cmd: SetupCommand::Request,
             trigger: true,
-            flow_type: TwtFlowType::Announced,
+            flow_type: FlowType::Announced,
             flow_id: FlowId::Flow0,
             twt_id: 0,
-            wake_interval_exponent: 0,
-            wake_duration_unit: TwtWakeDurationUnit::Us256,
-            min_wake_duration: 1,
-            wake_interval_mantissa: 1,
+            wake_interval: RawWakeInterval::new(0, 1),
+            min_wake_duration: RawWakeDuration::Us256(1),
             timeout: Duration::from_millis(5000),
         }
     }
@@ -314,62 +380,60 @@ impl defmt::Format for ITwtConfig {
 }
 
 impl ITwtConfig {
-    /// Set the raw wake interval as `mantissa * 2^exponent` microseconds.
+    /// Sets the on-air encoding of the wake interval.
     ///
-    /// Prefer [`with_wake_interval`](Self::with_wake_interval). This is an escape
-    /// hatch to work around AP bugs: a given interval can have several raw
-    /// encodings, and some APs only handle particular ones.
-    ///
-    /// `exponent` must be at most 31 and `mantissa` must be nonzero.
+    /// Prefer [`with_wake_interval`](Self::with_wake_interval). Use this method
+    /// only to work around AP bugs. One interval can have several encodings, and
+    /// some APs handle only some of them.
     #[instability::unstable]
-    pub fn with_raw_wake_interval(mut self, exponent: u8, mantissa: u16) -> Self {
-        debug_assert!(exponent <= 31, "wake interval exponent must be <= 31");
-        debug_assert!(mantissa >= 1, "wake interval mantissa must be > 0");
-        self.wake_interval_exponent = exponent;
-        self.wake_interval_mantissa = mantissa;
+    pub fn with_raw_wake_interval(mut self, interval: RawWakeInterval) -> Self {
+        self.wake_interval = interval;
         self
     }
 
-    /// Set the raw nominal minimum wake duration as `value` times `unit`.
+    /// Sets the on-air encoding of the nominal minimum wake duration.
     ///
-    /// Prefer [`with_min_wake_duration`](Self::with_min_wake_duration). This is an
-    /// escape hatch to work around AP bugs, for example APs that mangle the unit.
+    /// Prefer [`with_min_wake_duration`](Self::with_min_wake_duration). Use this
+    /// method only to work around AP bugs, for example APs that change the unit.
     ///
-    /// `value` must be nonzero.
+    /// # Panics
+    ///
+    /// In debug builds, panics if the number of units is 0.
     #[instability::unstable]
-    pub fn with_raw_min_wake_duration(mut self, unit: TwtWakeDurationUnit, value: u8) -> Self {
-        debug_assert!(value >= 1, "wake duration must be > 0");
-        self.wake_duration_unit = unit;
-        self.min_wake_duration = value;
+    pub fn with_raw_min_wake_duration(mut self, duration: RawWakeDuration) -> Self {
+        debug_assert!(duration.units() >= 1, "wake duration must be > 0");
+        self.min_wake_duration = duration;
         self
     }
 
-    /// The raw wake interval as `(exponent, mantissa)`; the interval is
-    /// `mantissa * 2^exponent` microseconds.
+    /// Returns the on-air encoding of the wake interval.
     #[instability::unstable]
-    pub fn raw_wake_interval(&self) -> (u8, u16) {
-        (self.wake_interval_exponent, self.wake_interval_mantissa)
+    pub fn raw_wake_interval(&self) -> RawWakeInterval {
+        self.wake_interval
     }
 
-    /// The raw nominal minimum wake duration as `(unit, value)`.
+    /// Returns the on-air encoding of the nominal minimum wake duration.
     #[instability::unstable]
-    pub fn raw_min_wake_duration(&self) -> (TwtWakeDurationUnit, u8) {
-        (self.wake_duration_unit, self.min_wake_duration)
+    pub fn raw_min_wake_duration(&self) -> RawWakeDuration {
+        self.min_wake_duration
     }
 
     pub(crate) fn twt_id(&self) -> u16 {
         self.twt_id
     }
 
-    /// Set the TWT wake interval.
+    /// Sets the TWT wake interval.
     ///
-    /// This is how often the station wakes up. The protocol encodes this as
-    /// `mantissa * 2^exponent` microseconds; this method picks the optimal
-    /// encoding automatically.
+    /// The wake interval is how often the station wakes up. The protocol encodes
+    /// it as `mantissa * 2^exponent` microseconds. This method selects the
+    /// encoding.
     ///
-    /// The interval must be nonzero. Furthermore, very small or large values
-    /// are rejected by the firmware as well.
-    /// Some APs have also been found to silently mangle very large (hours) values.
+    /// The interval must be nonzero. The firmware rejects very small and very
+    /// large values. Some APs silently change very large values (hours).
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, panics if `interval` is zero.
     #[instability::unstable]
     pub fn with_wake_interval(mut self, interval: Duration) -> Self {
         let us = interval.as_micros();
@@ -382,21 +446,24 @@ impl ITwtConfig {
             mantissa = us >> exponent;
         }
 
-        self.wake_interval_mantissa = mantissa as u16;
-        self.wake_interval_exponent = exponent;
+        self.wake_interval = RawWakeInterval::new(exponent, mantissa as u16);
         self
     }
 
-    /// Set the nominal minimum wake duration.
+    /// Sets the nominal minimum wake duration.
     ///
-    /// This is the minimum time the station stays awake during each TWT
-    /// service period. The protocol encodes this in 256µs or 1024µs units;
-    /// this method picks the best unit automatically.
+    /// The wake duration is the minimum time the station stays awake in each
+    /// TWT service period. The protocol encodes it in 256 µs or 1024 µs units.
+    /// This method selects the unit.
     ///
-    /// The duration must be nonzero. Furthermore, very small or large values
-    /// are rejected by the firmware as well.
-    /// Some APs have also been found to silently mangle the unit, effectively limiting
-    /// this to a maximum duration of approximately 65ms.
+    /// The duration must be nonzero. The firmware rejects very small and very
+    /// large values. Some APs silently change the unit, which limits the
+    /// duration to approximately 65 ms.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, panics if `duration` is zero or longer than 255 TU
+    /// (261,120 µs).
     #[instability::unstable]
     pub fn with_min_wake_duration(mut self, duration: Duration) -> Self {
         let us = duration.as_micros();
@@ -404,43 +471,40 @@ impl ITwtConfig {
 
         // Try 256µs units first (finer granularity)
         let units_256 = us.div_ceil(256);
-        if units_256 <= 255 {
-            self.wake_duration_unit = TwtWakeDurationUnit::Us256;
-            self.min_wake_duration = units_256 as u8;
+        self.min_wake_duration = if units_256 <= 255 {
+            RawWakeDuration::Us256(units_256 as u8)
         } else {
             // Fall back to TU (1024µs) units
             let units_tu = us.div_ceil(1024);
-            self.wake_duration_unit = TwtWakeDurationUnit::Tu;
             debug_assert!(
                 units_tu <= 255,
                 "wake duration exceeds maximum possible value"
             );
-            self.min_wake_duration = units_tu.min(255) as u8;
-        }
+            RawWakeDuration::Tu(units_tu.min(255) as u8)
+        };
         self
     }
 
-    /// The negotiated wake interval as a [`Duration`].
+    /// Returns the wake interval as a [`Duration`].
     #[instability::unstable]
     pub fn wake_interval(&self) -> Duration {
-        let us = (self.wake_interval_mantissa as u64) << self.wake_interval_exponent;
-        Duration::from_micros(us)
+        Duration::from_micros(self.wake_interval.as_micros())
     }
 
-    /// The nominal minimum wake duration as a [`Duration`].
+    /// Returns the nominal minimum wake duration as a [`Duration`].
     #[instability::unstable]
     pub fn wake_duration(&self) -> Duration {
-        let us = match self.wake_duration_unit {
-            TwtWakeDurationUnit::Us256 => self.min_wake_duration as u64 * 256,
-            TwtWakeDurationUnit::Tu => self.min_wake_duration as u64 * 1024,
-        };
-        Duration::from_micros(us)
+        Duration::from_micros(self.min_wake_duration.as_micros())
     }
 
     pub(crate) fn to_raw(self) -> wifi_twt_setup_config_t {
-        debug_assert!(self.wake_interval_exponent <= 31);
-        debug_assert!(self.min_wake_duration >= 1);
-        debug_assert!(self.wake_interval_mantissa >= 1);
+        debug_assert!(self.wake_interval.exponent <= 31);
+        debug_assert!(self.wake_interval.mantissa >= 1);
+        debug_assert!(self.min_wake_duration.units() >= 1);
+        let wake_duration_unit = match self.min_wake_duration {
+            RawWakeDuration::Us256(_) => 0,
+            RawWakeDuration::Tu(_) => 1,
+        };
         let raw = wifi_twt_setup_config_t {
             setup_cmd: self.setup_cmd as wifi_twt_setup_cmds_t,
             _bitfield_align_1: Default::default(),
@@ -448,12 +512,12 @@ impl ITwtConfig {
                 self.trigger as u16,
                 self.flow_type as u16,
                 self.flow_id.as_u8() as u16,
-                self.wake_interval_exponent as u16,
-                self.wake_duration_unit as u16,
+                self.wake_interval.exponent as u16,
+                wake_duration_unit,
                 0, // reserved
             ),
-            min_wake_dura: self.min_wake_duration,
-            wake_invl_mant: self.wake_interval_mantissa,
+            min_wake_dura: self.min_wake_duration.units(),
+            wake_invl_mant: self.wake_interval.mantissa,
             twt_id: self.twt_id,
             timeout_time_ms: self.timeout.as_millis() as u16,
         };
@@ -488,23 +552,24 @@ impl ITwtConfig {
             raw.timeout_time_ms
         );
         Self {
-            setup_cmd: TwtSetupCommand::from_raw(raw.setup_cmd),
+            setup_cmd: SetupCommand::from_raw(raw.setup_cmd),
             trigger: raw.trigger() != 0,
             flow_type: if raw.flow_type() != 0 {
-                TwtFlowType::Unannounced
+                FlowType::Unannounced
             } else {
-                TwtFlowType::Announced
+                FlowType::Announced
             },
             flow_id: FlowId::from_raw(raw.flow_id() as u8),
             twt_id: raw.twt_id,
-            wake_interval_exponent: raw.wake_invl_expn() as u8,
-            wake_duration_unit: if raw.wake_duration_unit() != 0 {
-                TwtWakeDurationUnit::Tu
-            } else {
-                TwtWakeDurationUnit::Us256
+            wake_interval: RawWakeInterval {
+                exponent: raw.wake_invl_expn() as u8,
+                mantissa: raw.wake_invl_mant,
             },
-            min_wake_duration: raw.min_wake_dura,
-            wake_interval_mantissa: raw.wake_invl_mant,
+            min_wake_duration: if raw.wake_duration_unit() != 0 {
+                RawWakeDuration::Tu(raw.min_wake_dura)
+            } else {
+                RawWakeDuration::Us256(raw.min_wake_dura)
+            },
             timeout: Duration::from_millis(raw.timeout_time_ms as u64),
         }
     }
@@ -567,7 +632,7 @@ impl ITwtProbeStatus {
 fn teardown_result(status: ITwtTeardownStatus) -> Result<(), WifiError> {
     match status {
         ITwtTeardownStatus::Success => Ok(()),
-        ITwtTeardownStatus::Fail => Err(WifiError::Twt(TwtError::TeardownFailed)),
+        ITwtTeardownStatus::Fail => Err(WifiError::Twt(Error::TeardownFailed)),
     }
 }
 
@@ -575,8 +640,8 @@ fn teardown_result(status: ITwtTeardownStatus) -> Result<(), WifiError> {
 fn probe_result(status: ITwtProbeStatus) -> Result<(), WifiError> {
     match status {
         ITwtProbeStatus::Success => Ok(()),
-        ITwtProbeStatus::Fail => Err(WifiError::Twt(TwtError::ProbeFailed)),
-        ITwtProbeStatus::Timeout => Err(WifiError::Twt(TwtError::ProbeTimeout)),
+        ITwtProbeStatus::Fail => Err(WifiError::Twt(Error::ProbeFailed)),
+        ITwtProbeStatus::Timeout => Err(WifiError::Twt(Error::ProbeTimeout)),
         ITwtProbeStatus::Disconnected => Err(WifiError::NotConnected),
     }
 }
@@ -586,7 +651,7 @@ fn probe_result(status: ITwtProbeStatus) -> Result<(), WifiError> {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
 #[instability::unstable]
-pub enum TwtError {
+pub enum Error {
     /// All TWT flow IDs are in use.
     Full,
     /// TWT setup action frame response timed out.
@@ -605,20 +670,20 @@ pub enum TwtError {
     ProbeTimeout,
 }
 
-impl core::error::Error for TwtError {}
+impl core::error::Error for Error {}
 
-/// TWT type (individual or broadcast).
+/// TWT kind (individual or broadcast).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
-pub enum TwtType {
+pub enum Kind {
     /// Individual TWT agreement.
     Individual = 0,
     /// Broadcast TWT agreement.
     Broadcast  = 1,
 }
 
-impl TwtType {
+impl Kind {
     #[allow(non_upper_case_globals)]
     pub(crate) fn from_raw(val: wifi_twt_type_t) -> Self {
         match val {
@@ -633,14 +698,14 @@ impl TwtType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, BuilderLite)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
-pub struct TwtConfig {
+pub struct Config {
     /// Whether to post a wakeup event when TWT wakes up.
     post_wakeup_event: bool,
     /// Whether to send QoS Null frames to keep the connection alive.
     enable_keep_alive: bool,
 }
 
-impl TwtConfig {
+impl Config {
     pub(crate) fn to_raw(self) -> wifi_twt_config_t {
         wifi_twt_config_t {
             post_wakeup_event: self.post_wakeup_event,
@@ -653,19 +718,18 @@ impl TwtConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
-pub struct TwtWakeupInfo {
+pub struct WakeupInfo {
     /// The TWT type (individual or broadcast).
-    pub twt_type: TwtType,
+    pub twt_type: Kind,
     /// The flow ID that woke up.
     pub flow_id: FlowId,
 }
 
-/// Error returned by
-/// [`WifiController::wait_for_next_twt_wakeup`](crate::wifi::WifiController::wait_for_next_twt_wakeup).
+/// Error returned by [`WifiController::wait_for_next_twt_wakeup`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
-pub enum TwtWaitError {
+pub enum WaitError {
     /// An active TWT flow was torn down (by the station or the AP).
     FlowTornDown {
         /// The flow that was torn down.
@@ -677,7 +741,7 @@ pub enum TwtWaitError {
     Disconnected,
 }
 
-impl fmt::Display for TwtWaitError {
+impl fmt::Display for WaitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::FlowTornDown { flow_id, .. } => {
@@ -688,7 +752,7 @@ impl fmt::Display for TwtWaitError {
     }
 }
 
-impl core::error::Error for TwtWaitError {}
+impl core::error::Error for WaitError {}
 
 /// Information about a successfully negotiated iTWT agreement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -744,28 +808,22 @@ impl core::error::Error for ITwtSetupError {}
 #[cfg(feature = "unstable")]
 impl WifiController<'_> {
     #[procmacros::doc_replace]
-    /// Negotiate an individual TWT (Target Wake Time) agreement with the AP.
+    /// Negotiates an individual Target Wake Time (iTWT) agreement with the AP.
     ///
-    /// The AP may accept, modify, or reject the requested parameters. On
-    /// success, returns [`ITwtSetupInfo`] with the negotiated configuration.
-    /// Up to 8 simultaneous agreements are supported.
+    /// The AP can accept, change, or reject the requested parameters. On
+    /// success, the returned [`ITwtSetupInfo`] holds the negotiated
+    /// configuration. Up to eight agreements can be active at the same time.
     ///
-    /// Each call is assigned a unique `twt_id` for correlating the response.
-    /// The call completes with [`ITwtSetupError::Rejected`] if the AP
-    /// rejects the request and with [`WifiError::NotConnected`] (wrapped in
-    /// [`ITwtSetupError::Wifi`]) if the station is or becomes
-    /// disconnected while waiting. There is no timeout on the driver side.
+    /// Each call gets a unique `twt_id` that matches the response to the
+    /// request. The driver applies no timeout.
     ///
-    /// # Event subscribers
-    ///
-    /// Each pending call holds one event channel subscriber and relies on the
-    /// event channel having enough queue capacity. Running several TWT calls
-    /// concurrently (or alongside other tasks that wait for events) requires
-    /// increasing the `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS` and
+    /// Each pending call holds one event channel subscriber and needs queue
+    /// capacity in the event channel. To run several TWT calls at the same
+    /// time, or next to other tasks that wait for events, increase the
+    /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS` and
     /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options.
-    /// Running out of subscribers panics.
     ///
-    /// ## Example
+    /// # Examples
     ///
     /// ```rust,no_run
     /// # {before_snippet}
@@ -785,6 +843,22 @@ impl WifiController<'_> {
     /// );
     /// # {after_snippet}
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if no event channel subscriber is available.
+    ///
+    /// # Errors
+    ///
+    /// - [`ITwtSetupError::Rejected`] when the AP rejects the request.
+    /// - [`ITwtSetupError::Wifi`] with [`WifiError::NotConnected`] when the station is not
+    ///   connected or disconnects while the call waits.
+    /// - [`ITwtSetupError::Wifi`] with another [`WifiError`] when the driver rejects the request.
+    ///
+    /// # Cancellation Safety
+    ///
+    /// Dropping the future stops the wait, but it does not cancel the setup request. The AP can
+    /// still accept the agreement.
     #[instability::unstable]
     pub async fn itwt_setup(
         &self,
@@ -848,33 +922,24 @@ impl WifiController<'_> {
     }
 
     #[procmacros::doc_replace]
-    /// Tear down an individual TWT agreement.
+    /// Tears down an individual TWT agreement.
     ///
-    /// Use [`FlowTarget::All`] to tear down all active agreements.
+    /// To tear down all active agreements, use [`FlowTarget::All`].
     ///
-    /// Returns `Ok(())` once the teardown completed and
-    /// [`WifiError::Twt`]`(`[`TwtError::TeardownFailed`]`)` if the station
-    /// failed to send the teardown frame. Returns
-    /// [`WifiError::NotConnected`] if the station is or becomes disconnected.
+    /// The call completes on the first teardown event that covers the flow. A
+    /// teardown of the same flow by the AP also completes the call. A
+    /// [`FlowTarget::All`] request completes on an event that covers all flows.
+    /// The driver applies no timeout.
     ///
-    /// The call completes on the first teardown event covering the flow, so it
-    /// may also complete because of an AP-initiated teardown of the same flow.
-    /// A [`FlowTarget::All`] request completes on an event covering all
-    /// flows. There is no timeout on the driver side.
+    /// Concurrent calls must use different flow IDs. Otherwise, the results can
+    /// be incorrect.
     ///
-    /// Concurrent calls must use different flow IDs. Otherwise incorrect
-    /// results may be returned.
+    /// Each pending call holds one event channel subscriber and needs queue
+    /// capacity in the event channel. For concurrent calls, or other tasks that
+    /// wait for events, increase the `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS`
+    /// and `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options.
     ///
-    /// # Event subscribers
-    ///
-    /// Each pending call holds one event channel subscriber and relies on the
-    /// event channel having enough queue capacity. Concurrent callers (or
-    /// other tasks waiting for events) require increasing the
-    /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS` and
-    /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options.
-    /// Running out of subscribers panics.
-    ///
-    /// ## Example
+    /// # Examples
     ///
     /// ```rust,no_run
     /// # {before_snippet}
@@ -884,6 +949,21 @@ impl WifiController<'_> {
     /// controller.itwt_teardown(FlowId::Flow0).await?;
     /// # {after_snippet}
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if no event channel subscriber is available.
+    ///
+    /// # Errors
+    ///
+    /// - [`WifiError::Twt`] with [`Error::TeardownFailed`] when the station cannot send the
+    ///   teardown frame.
+    /// - [`WifiError::NotConnected`] when the station is not connected or disconnects while the
+    ///   call waits.
+    ///
+    /// # Cancellation Safety
+    ///
+    /// Dropping the future stops the wait, but it does not cancel the teardown request.
     #[instability::unstable]
     pub async fn itwt_teardown(&self, target: impl Into<FlowTarget>) -> Result<(), WifiError> {
         self.itwt_teardown_internal(target.into()).await
@@ -932,30 +1012,24 @@ impl WifiController<'_> {
     }
 
     #[procmacros::doc_replace]
-    /// Suspend an individual TWT agreement for the given duration.
+    /// Suspends an individual TWT agreement for the given duration.
     ///
-    /// The station temporarily stops following the TWT schedule, then
-    /// automatically resumes.
-    /// Use [`FlowTarget::All`] to suspend all active agreements.
+    /// The station stops following the TWT schedule for `suspend_time`, then
+    /// resumes it. To suspend all active agreements, use [`FlowTarget::All`].
     ///
-    /// Returns [`WifiError::NotConnected`] if the station is or becomes
-    /// disconnected. The call completes on the first suspend event covering
-    /// the flow, so it may also complete because of an AP-initiated suspend of
-    /// the same flow. There is no timeout on the driver side.
+    /// The call completes on the first suspend event that covers the flow. A
+    /// suspend of the same flow by the AP also completes the call. The driver
+    /// applies no timeout.
     ///
-    /// Concurrent calls must use different flow IDs. Otherwise incorrect
-    /// results may be returned.
+    /// Concurrent calls must use different flow IDs. Otherwise, the results can
+    /// be incorrect.
     ///
-    /// # Event subscribers
+    /// Each pending call holds one event channel subscriber and needs queue
+    /// capacity in the event channel. For concurrent calls, or other tasks that
+    /// wait for events, increase the `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS`
+    /// and `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options.
     ///
-    /// Each pending call holds one event channel subscriber and relies on the
-    /// event channel having enough queue capacity. Concurrent callers (or
-    /// other tasks waiting for events) require increasing the
-    /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS` and
-    /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options.
-    /// Running out of subscribers panics.
-    ///
-    /// ## Example
+    /// # Examples
     ///
     /// ```rust,no_run
     /// # {before_snippet}
@@ -969,6 +1043,20 @@ impl WifiController<'_> {
     ///     .await?;
     /// # {after_snippet}
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if no event channel subscriber is available.
+    ///
+    /// # Errors
+    ///
+    /// - [`WifiError::Twt`] with [`Error::SuspendFailed`] when the driver reports a failed suspend.
+    /// - [`WifiError::NotConnected`] when the station is not connected or disconnects while the
+    ///   call waits.
+    ///
+    /// # Cancellation Safety
+    ///
+    /// Dropping the future stops the wait, but it does not cancel the suspend request.
     #[instability::unstable]
     pub async fn itwt_suspend(
         &self,
@@ -1020,7 +1108,7 @@ impl WifiController<'_> {
                     if status == 0 {
                         break Ok(());
                     } else {
-                        break Err(WifiError::Twt(TwtError::SuspendFailed));
+                        break Err(WifiError::Twt(Error::SuspendFailed));
                     }
                 }
                 event::EventInfo::StationDisconnected { .. } => {
@@ -1032,42 +1120,52 @@ impl WifiController<'_> {
     }
 
     #[procmacros::doc_replace]
-    /// Send a probe request to resynchronize the station's TSF clock with the
-    /// AP.
+    /// Sends a probe request to synchronize the timing synchronization function
+    /// (TSF) clock of the station with the AP.
     ///
-    /// During iTWT the station misses beacons while sleeping, causing its
-    /// local clock to drift. Periodic probes keep the clocks aligned and
-    /// prevent the AP from tearing down the agreement.
+    /// During iTWT, the station misses beacons while it sleeps, so its local
+    /// clock drifts. Periodic probes keep the clocks aligned, and they prevent
+    /// the AP from tearing down the agreement.
     ///
-    /// Returns [`TwtError::ProbeTimeout`] or [`TwtError::ProbeFailed`]
-    /// (wrapped in [`WifiError::Twt`]) if the probe did not succeed, and
-    /// [`WifiError::NotConnected`] if the station disconnected.
+    /// `timeout` is the estimated time to send the probe request and receive the
+    /// probe response. The driver applies no other timeout.
     ///
-    /// Probe events carry no identifier, so only one probe should be in flight
-    /// at a time. There is no additional timeout on the driver side.
+    /// Probe events carry no identifier. Do not send a probe while another
+    /// probe is in progress.
     ///
-    /// # Event subscribers
+    /// Each pending call holds one event channel subscriber and needs queue
+    /// capacity in the event channel. For concurrent calls, or other tasks that
+    /// wait for events, increase the `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS`
+    /// and `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options.
     ///
-    /// Each pending call holds one event channel subscriber and relies on the
-    /// event channel having enough queue capacity. Concurrent callers (or
-    /// other tasks waiting for events) require increasing the
-    /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS` and
-    /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options.
-    /// Running out of subscribers panics.
-    ///
-    /// ## Example
+    /// # Examples
     ///
     /// ```rust,no_run
     /// # {before_snippet}
     /// # use esp_hal::time::Duration;
     /// # let controller =
     /// #   esp_radio::wifi::WifiController::new(peripherals.WIFI, Default::default())?;
-    /// // Send a probe with a 50ms timeout
+    /// // Send a probe with a 50 ms timeout
     /// controller
     ///     .itwt_send_probe(Duration::from_millis(50))
     ///     .await?;
     /// # {after_snippet}
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if no event channel subscriber is available.
+    ///
+    /// # Errors
+    ///
+    /// - [`WifiError::Twt`] with [`Error::ProbeTimeout`] or [`Error::ProbeFailed`] when the probe
+    ///   does not succeed.
+    /// - [`WifiError::NotConnected`] when the station is not connected or disconnects while the
+    ///   call waits.
+    ///
+    /// # Cancellation Safety
+    ///
+    /// Dropping the future stops the wait, but it does not cancel the probe.
     #[instability::unstable]
     pub async fn itwt_send_probe(&self, timeout: Duration) -> Result<(), WifiError> {
         event::enable_wifi_events(
@@ -1100,32 +1198,25 @@ impl WifiController<'_> {
     }
 
     #[procmacros::doc_replace]
-    /// Wait for the next TWT wakeup event on the given flow(s).
+    /// Waits for the next TWT wakeup event on one of the given flows.
     ///
-    /// Returns when the station wakes up for a TWT service period on one
-    /// of the specified flows, or returns an error if a watched flow is
-    /// torn down or the station disconnects.
+    /// The call completes when the station wakes up for a TWT service period on
+    /// one of the given flows. The driver generates wakeup events only when
+    /// [`Config::post_wakeup_event`] is `true`.
     ///
-    /// [`TwtConfig::post_wakeup_event`](TwtConfig::post_wakeup_event)
-    /// must be `true` for wakeup events to be generated.
+    /// For latency-sensitive applications, send outgoing packets when this event
+    /// occurs, not on an independent timer. The Wi-Fi firmware buffers transmit
+    /// packets until the next wake window. A packet queued just after a window
+    /// closes waits for the next window.
     ///
-    /// For latency-sensitive applications, send outgoing packets in
-    /// response to this event rather than on an independent timer. The
-    /// WiFi firmware buffers TX until the next wake window, so a packet
-    /// queued just after a window closes must wait for the next one.
+    /// Each concurrent caller receives every wakeup event.
     ///
-    /// Multiple concurrent callers will each receive every wakeup event.
+    /// Each pending call holds one event channel subscriber and needs queue
+    /// capacity in the event channel. For concurrent calls, or other tasks that
+    /// wait for events, increase the `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS`
+    /// and `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options.
     ///
-    /// # Event subscribers
-    ///
-    /// Each pending call holds one event channel subscriber and relies on the
-    /// event channel having enough queue capacity. Concurrent callers (or
-    /// other tasks waiting for events) require increasing the
-    /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS` and
-    /// `ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY` configuration options.
-    /// Running out of subscribers panics.
-    ///
-    /// ## Example
+    /// # Examples
     ///
     /// ```rust,no_run
     /// # {before_snippet}
@@ -1149,17 +1240,35 @@ impl WifiController<'_> {
     /// }
     /// # {after_snippet}
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if `flows` is empty or if no event channel subscriber is available.
+    ///
+    /// # Errors
+    ///
+    /// - [`WaitError::FlowTornDown`] when none of the given flows is active, or when one of them is
+    ///   torn down while the call waits.
+    /// - [`WaitError::Disconnected`] when the station is not connected or disconnects while the
+    ///   call waits.
+    ///
+    /// # Cancellation Safety
+    ///
+    /// This function is cancellation safe. Dropping the future loses no wakeup event for other
+    /// callers.
     #[instability::unstable]
     pub async fn wait_for_next_twt_wakeup(
         &self,
         flows: impl Into<EnumSet<FlowId>>,
-    ) -> Result<TwtWakeupInfo, TwtWaitError> {
+    ) -> Result<WakeupInfo, WaitError> {
         self.wait_for_next_twt_wakeup_internal(flows.into()).await
     }
     async fn wait_for_next_twt_wakeup_internal(
         &self,
         flows: EnumSet<FlowId>,
-    ) -> Result<TwtWakeupInfo, TwtWaitError> {
+    ) -> Result<WakeupInfo, WaitError> {
+        assert!(!flows.is_empty(), "no TWT flow to wait for");
+
         event::enable_wifi_events(
             WifiEvent::TargetWakeTimeWakeup
                 | WifiEvent::IndividualTargetWakeTimeTeardown
@@ -1171,13 +1280,13 @@ impl WifiController<'_> {
             .expect("Unable to subscribe to events - consider increasing ESP_RADIO_CONFIG_EVENT_CHANNEL_SUBSCRIBERS (esp-radio config option `event_channel_subscribers`)");
 
         if !self.is_connected() {
-            return Err(TwtWaitError::Disconnected);
+            return Err(WaitError::Disconnected);
         }
 
         if let Ok(active) = self.itwt_flow_id_status()
             && active.intersection(flows).is_empty()
         {
-            return Err(TwtWaitError::FlowTornDown {
+            return Err(WaitError::FlowTornDown {
                 flow_id: flows.iter().next().unwrap(),
                 status: ITwtTeardownStatus::Success,
             });
@@ -1189,20 +1298,20 @@ impl WifiController<'_> {
                 event::EventInfo::TargetWakeTimeWakeup { twt_type, flow_id }
                     if flows.contains(flow_id) =>
                 {
-                    break Ok(TwtWakeupInfo { twt_type, flow_id });
+                    break Ok(WakeupInfo { twt_type, flow_id });
                 }
                 event::EventInfo::IndividualTargetWakeTimeTeardown {
                     flows: torn_down,
                     status,
                 } if !torn_down.is_disjoint(flows) => {
-                    break Err(TwtWaitError::FlowTornDown {
+                    break Err(WaitError::FlowTornDown {
                         // Not empty, checked by the guard above.
                         flow_id: (torn_down & flows).iter().next().unwrap(),
                         status,
                     });
                 }
                 event::EventInfo::StationDisconnected { .. } => {
-                    break Err(TwtWaitError::Disconnected);
+                    break Err(WaitError::Disconnected);
                 }
                 _ => {}
             }
@@ -1210,9 +1319,9 @@ impl WifiController<'_> {
     }
 
     #[procmacros::doc_replace]
-    /// Get the set of active iTWT flow IDs.
+    /// Returns the set of active iTWT flow IDs.
     ///
-    /// ## Example
+    /// # Examples
     ///
     /// ```rust,no_run
     /// # {before_snippet}
@@ -1231,7 +1340,15 @@ impl WifiController<'_> {
         Ok(EnumSet::from_repr(bitmap as u8))
     }
 
-    /// Adjust the wake-up time relative to the negotiated target wake time.
+    /// Sets the target wake time offset for later iTWT setup requests.
+    ///
+    /// The offset is relative to the target beacon transmission time (TBTT). It
+    /// applies to the target wake time field of each later setup request, not to
+    /// active agreements. The valid range is 0–102400 µs.
+    ///
+    /// # Errors
+    ///
+    /// [`WifiError::InvalidArguments`] when `offset_us` is out of range.
     #[instability::unstable]
     pub fn itwt_set_target_wake_time_offset(&self, offset_us: u32) -> Result<(), WifiError> {
         esp_wifi_result!(unsafe {
@@ -1240,20 +1357,20 @@ impl WifiController<'_> {
     }
 
     #[procmacros::doc_replace]
-    /// Apply general TWT configuration.
+    /// Applies the general TWT configuration.
     ///
-    /// ## Example
+    /// # Examples
     ///
     /// ```rust,no_run
     /// # {before_snippet}
-    /// # use esp_radio::wifi::twt::TwtConfig;
+    /// # use esp_radio::wifi::twt::Config;
     /// # let controller =
     /// #   esp_radio::wifi::WifiController::new(peripherals.WIFI, Default::default())?;
-    /// controller.twt_config(&TwtConfig::default().with_post_wakeup_event(true))?;
+    /// controller.twt_config(&Config::default().with_post_wakeup_event(true))?;
     /// # {after_snippet}
     /// ```
     #[instability::unstable]
-    pub fn twt_config(&self, config: &TwtConfig) -> Result<(), WifiError> {
+    pub fn twt_config(&self, config: &Config) -> Result<(), WifiError> {
         let mut raw = config.to_raw();
         esp_wifi_result!(unsafe { crate::sys::include::esp_wifi_sta_twt_config(&mut raw) })
     }

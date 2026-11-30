@@ -222,20 +222,26 @@ impl_wifi_event!(
     wifi_event_ap_wps_rg_pin_t
 );
 impl_wifi_event!(AccessPointWifiProtectedStatusRegistrarPushButtonConfigurationOverlap);
+#[cfg(wifi_has_wifi6)]
 impl_wifi_event!(IndividualTargetWakeTimeSetup, wifi_event_sta_itwt_setup_t);
+#[cfg(wifi_has_wifi6)]
 impl_wifi_event!(
     IndividualTargetWakeTimeTeardown,
     wifi_event_sta_itwt_teardown_t
 );
+#[cfg(wifi_has_wifi6)]
 impl_wifi_event!(IndividualTargetWakeTimeProbe, wifi_event_sta_itwt_probe_t);
+#[cfg(wifi_has_wifi6)]
 impl_wifi_event!(
     IndividualTargetWakeTimeSuspend,
     wifi_event_sta_itwt_suspend_t
 );
+#[cfg(wifi_has_wifi6)]
 impl_wifi_event!(TargetWakeTimeWakeup, wifi_event_sta_twt_wakeup_t);
 impl_wifi_event!(BroadcastTargetWakeTimeSetup);
 impl_wifi_event!(BroadcastTargetWakeTimeTeardown);
 
+#[cfg(wifi_has_wifi6)]
 impl IndividualTargetWakeTimeSetup<'_> {
     /// Get the setup status. 1 indicates success, other values indicate failure.
     pub fn status(&self) -> i32 {
@@ -253,12 +259,12 @@ impl IndividualTargetWakeTimeSetup<'_> {
     }
 
     /// Get the negotiated iTWT setup configuration.
-    #[cfg(wifi_has_wifi6)]
     pub fn config(&self) -> crate::wifi::twt::ITwtConfig {
         crate::wifi::twt::ITwtConfig::from_raw(&self.0.config)
     }
 }
 
+#[cfg(wifi_has_wifi6)]
 impl IndividualTargetWakeTimeTeardown<'_> {
     /// Get the flow ID that was torn down.
     pub fn flow_id(&self) -> u8 {
@@ -266,15 +272,14 @@ impl IndividualTargetWakeTimeTeardown<'_> {
     }
 
     /// Get the teardown status.
-    #[cfg(wifi_has_wifi6)]
     pub fn status(&self) -> crate::wifi::twt::ITwtTeardownStatus {
         crate::wifi::twt::ITwtTeardownStatus::from_raw(self.0.status)
     }
 }
 
+#[cfg(wifi_has_wifi6)]
 impl IndividualTargetWakeTimeProbe<'_> {
     /// Get the probe status.
-    #[cfg(wifi_has_wifi6)]
     pub fn status(&self) -> crate::wifi::twt::ITwtProbeStatus {
         crate::wifi::twt::ITwtProbeStatus::from_raw(self.0.status)
     }
@@ -285,6 +290,7 @@ impl IndividualTargetWakeTimeProbe<'_> {
     }
 }
 
+#[cfg(wifi_has_wifi6)]
 impl IndividualTargetWakeTimeSuspend<'_> {
     /// Get the suspend status. 0 (`ESP_OK`) indicates success.
     pub fn status(&self) -> i32 {
@@ -302,11 +308,11 @@ impl IndividualTargetWakeTimeSuspend<'_> {
     }
 }
 
+#[cfg(wifi_has_wifi6)]
 impl TargetWakeTimeWakeup<'_> {
     /// Get the TWT type (individual or broadcast).
-    #[cfg(wifi_has_wifi6)]
-    pub fn twt_type(&self) -> crate::wifi::twt::TwtType {
-        crate::wifi::twt::TwtType::from_raw(self.0.twt_type)
+    pub fn twt_type(&self) -> crate::wifi::twt::Kind {
+        crate::wifi::twt::Kind::from_raw(self.0.twt_type)
     }
 
     /// Get the flow ID.
@@ -1151,7 +1157,7 @@ pub enum EventInfo {
     #[cfg(wifi_has_wifi6)]
     TargetWakeTimeWakeup {
         /// TWT type (individual or broadcast).
-        twt_type: crate::wifi::twt::TwtType,
+        twt_type: crate::wifi::twt::Kind,
         /// Flow ID.
         flow_id: crate::wifi::twt::FlowId,
     },
@@ -1418,7 +1424,7 @@ impl EventInfo {
             WifiEvent::TargetWakeTimeWakeup => {
                 let ev = unsafe { TargetWakeTimeWakeup::from_raw_event_data(payload) };
                 let twt_type = ev.twt_type();
-                if twt_type == crate::wifi::twt::TwtType::Broadcast {
+                if twt_type == crate::wifi::twt::Kind::Broadcast {
                     // Broadcast TWT flow IDs may exceed 7. Only iTWT is supported.
                     debug!("Ignoring broadcast TWT wakeup (flow {})", ev.flow_id());
                     return None;
