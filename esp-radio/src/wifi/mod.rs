@@ -2925,7 +2925,7 @@ impl Drop for WifiRefGuard {
 pub struct WifiController<'d> {
     _guard: WifiRefGuard,
     _phantom: PhantomData<&'d ()>,
-    max_tx_power: i8,
+    max_tx_power: Option<i8>,
 }
 
 impl<'d> WifiController<'d> {
@@ -3060,7 +3060,7 @@ impl<'d> WifiController<'d> {
                 _radio_guard: radio_guard,
             },
             _phantom: Default::default(),
-            max_tx_power: 20,
+            max_tx_power: None,
         };
 
         controller.set_country_info(&config.country_info)?;
@@ -3406,7 +3406,9 @@ impl WifiController<'_> {
             esp_wifi_result!(unsafe { esp_wifi_start() })?;
 
             // Requires a started interface.
-            esp_wifi_result!(unsafe { esp_wifi_set_max_tx_power(self.max_tx_power) })?;
+            if let Some(power) = self.max_tx_power {
+                esp_wifi_result!(unsafe { esp_wifi_set_max_tx_power(power) })?;
+            }
 
             // Default for all scans, including connect scans. Requires a started station.
             // `wifi_start_scan` only overrides the active or passive time for a single scan and
@@ -3557,7 +3559,7 @@ ignored."
         if self.mode()? != WifiMode::None {
             esp_wifi_result!(unsafe { esp_wifi_set_max_tx_power(power) })?;
         }
-        self.max_tx_power = power;
+        self.max_tx_power = Some(power);
         Ok(())
     }
 

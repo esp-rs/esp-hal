@@ -58,9 +58,10 @@ mod tests {
         controller.set_channel(1, SecondaryChannel::None).unwrap();
         drop(sniffer);
         controller.set_config(&station).unwrap();
-        assert_eq!(max_tx_power(), 20);
-        controller.set_max_tx_power(8).unwrap();
-        assert!(max_tx_power() < 20);
+        let default_power = max_tx_power();
+        controller.set_config(&Config::None).unwrap();
+        controller.set_config(&station).unwrap();
+        assert_eq!(max_tx_power(), default_power);
         controller.set_config(&Config::None).unwrap();
         assert_eq!(controller.rssi(), Err(WifiError::Unsupported));
         controller.set_max_tx_power(44).unwrap();
