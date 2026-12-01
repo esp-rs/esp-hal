@@ -3,6 +3,15 @@ use esp_sync::CountingLock;
 use crate::soc::regi2c::{regi2c_read, regi2c_write};
 
 /// Serializes accesses to the analog I2C master, which esp-hal shares with the PHY library.
+///
+/// The lock masks interrupts, and on multi-core chips it spins while another core holds it. So
+/// that two cores cannot wait for each other:
+/// - Code that needs both locks takes this one within
+///   [`ClockTree::with`](crate::soc::clocks::ClockTree::with), as the PLL setup does. Code that
+///   holds this lock does not call `ClockTree::with`.
+/// - Do not wait for another core while holding it. Light sleep and the PSRAM retime park the other
+///   core before they take the lock. The park request is an interrupt, which this lock masks, so a
+///   parked core does not hold it.
 pub(crate) static REGI2C_LOCK: CountingLock = CountingLock::new();
 
 /// Locks the analog I2C master, for callers outside esp-hal that access it.
