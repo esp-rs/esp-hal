@@ -20,8 +20,10 @@ MEMORY
   vectors_seg ( RX )     : ORIGIN = 0x40370000 + RESERVE_ICACHE, len = VECTORS_SIZE
   iram_seg ( RX )        : ORIGIN = 0x40370000 + RESERVE_ICACHE + VECTORS_SIZE, len = 328k - VECTORS_SIZE - RESERVE_ICACHE
 
-  /* memory available after the 2nd stage bootloader is finished */
-  dram2_seg ( RW )       : ORIGIN = 0x3FCDB700, len = 0x3FCED710 - 0x3FCDB700
+  /* memory available after the 2nd stage bootloader is finished.
+     See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32s3/bootloader.memory.ld.in#L13-L16>.
+  */
+  dram2_seg ( RW )       : ORIGIN = 0x3FCDB700, len = 0x3FCEB710 - 0x3FCDB700
   dram_seg ( RW )        : ORIGIN = 0x3FC88000 , len = ORIGIN(dram2_seg) - 0x3FC88000
 
   dcache_reclaimed_seg ( RW ) : ORIGIN = 0x3FCF0000, len = 0x3FD00000 - 0x3FCF0000 - RESERVE_DCACHE

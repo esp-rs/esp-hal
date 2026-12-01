@@ -7720,7 +7720,7 @@ impl Chip {
                         (
                             "dram2_uninit",
                             MemoryRegion {
-                                address_range: 0x4FFADFC0..0x4FFBEFC0,
+                                address_range: 0x4FFADFC0..0x4FFBCFC0,
                             },
                         ),
                         (
@@ -9584,7 +9584,7 @@ impl Chip {
                         (
                             "dram2_uninit",
                             MemoryRegion {
-                                address_range: 0x3FCDB700..0x3FCED710,
+                                address_range: 0x3FCDB700..0x3FCEB710,
                             },
                         ),
                         (
