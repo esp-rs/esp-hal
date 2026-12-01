@@ -17,12 +17,6 @@ use esp_hal::{
     system::Cpu,
 };
 
-/// Bytes in `.dram2_uninit` for the selected chip.
-pub const DRAM2_UNINIT_SIZE: usize = {
-    let range: core::ops::Range<usize> = esp_metadata_generated::memory_range!("DRAM2_UNINIT");
-    range.end - range.start
-};
-
 /// Returns whether the build places code in PSRAM. On some chips, flash and PSRAM share one
 /// address range, so the address of the code does not show it.
 pub fn code_in_psram() -> bool {

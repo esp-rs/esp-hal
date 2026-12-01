@@ -507,7 +507,6 @@ impl Chip {
                     "soc_has_clock_node_i2s_mclk",
                     "soc_clock_node_i2s_mclk_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -811,7 +810,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_i2s_mclk",
                     "cargo:rustc-cfg=soc_clock_node_i2s_mclk_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -821,12 +819,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x3FFAE000..0x40000000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x3FFE7E30..0x40000000,
                             },
                         ),
                         (
@@ -1219,7 +1211,6 @@ impl Chip {
                     "soc_clock_node_spi_function_clock_is_configurable",
                     "soc_has_clock_node_adc_function_clock",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -1453,7 +1444,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_clock_node_spi_function_clock_is_configurable",
                     "cargo:rustc-cfg=soc_has_clock_node_adc_function_clock",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -1463,12 +1453,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x3FCA0000..0x3FCE0000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x3FCCE800..0x3FCDEB70,
                             },
                         ),
                         (
@@ -1883,7 +1867,6 @@ impl Chip {
                     "soc_has_clock_node_i2s_mclk_out",
                     "soc_clock_node_i2s_mclk_out_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -2195,7 +2178,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_i2s_mclk_out",
                     "cargo:rustc-cfg=soc_clock_node_i2s_mclk_out_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -2205,12 +2187,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x3FC80000..0x3FCE0000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x3FCCE400..0x3FCDE710,
                             },
                         ),
                         (
@@ -2720,7 +2696,6 @@ impl Chip {
                     "soc_has_clock_node_adc_function_clock",
                     "soc_clock_node_adc_function_clock_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -3123,7 +3098,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_adc_function_clock",
                     "cargo:rustc-cfg=soc_clock_node_adc_function_clock_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -3133,12 +3107,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x40800000..0x40860000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x4084E5A0..0x4085E5A0,
                             },
                         ),
                         (
@@ -3680,7 +3648,6 @@ impl Chip {
                     "soc_has_clock_node_adc_function_clock",
                     "soc_clock_node_adc_function_clock_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -4087,7 +4054,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_adc_function_clock",
                     "cargo:rustc-cfg=soc_clock_node_adc_function_clock_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -4097,12 +4063,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x40800000..0x40880000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x4086E610..0x4087E610,
                             },
                         ),
                         (
@@ -4565,7 +4525,6 @@ impl Chip {
                     "soc_has_clock_node_i2s_mclk_out",
                     "soc_clock_node_i2s_mclk_out_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -4885,7 +4844,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_i2s_mclk_out",
                     "cargo:rustc-cfg=soc_clock_node_i2s_mclk_out_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -4895,12 +4853,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x40800000..0x40850000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x4083E670..0x4084E670,
                             },
                         ),
                         (
@@ -5410,7 +5362,6 @@ impl Chip {
                     "soc_has_clock_node_adc_function_clock",
                     "soc_clock_node_adc_function_clock_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -5781,7 +5732,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_adc_function_clock",
                     "cargo:rustc-cfg=soc_clock_node_adc_function_clock_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -5791,12 +5741,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x40800000..0x40850000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x4083EFD0..0x4084FEE0,
                             },
                         ),
                         (
@@ -6263,7 +6207,6 @@ impl Chip {
                     "soc_has_clock_node_timg_wdt_clock",
                     "soc_clock_node_timg_wdt_clock_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -6627,7 +6570,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_timg_wdt_clock",
                     "cargo:rustc-cfg=soc_clock_node_timg_wdt_clock_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -6637,12 +6579,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x40810000..0x4084F350,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x4084F350..0x4085D350,
                             },
                         ),
                         (
@@ -7265,7 +7201,6 @@ impl Chip {
                     "soc_has_clock_node_mipi_dsi_phy_cfg_clk",
                     "soc_clock_node_mipi_dsi_phy_cfg_clk_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -7709,7 +7644,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_mipi_dsi_phy_cfg_clk",
                     "cargo:rustc-cfg=soc_clock_node_mipi_dsi_phy_cfg_clk_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -7719,12 +7653,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x4FF40000..0x4FFADFC0,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x4FFADFC0..0x4FFBCFC0,
                             },
                         ),
                         (
@@ -8279,7 +8207,6 @@ impl Chip {
                     "soc_has_clock_node_i2s_mclk",
                     "soc_clock_node_i2s_mclk_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -8595,7 +8522,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_i2s_mclk",
                     "cargo:rustc-cfg=soc_clock_node_i2s_mclk_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -8605,12 +8531,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x3FFB0000..0x40000000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x3FFDE000..0x40000000,
                             },
                         ),
                         (
@@ -9187,7 +9107,6 @@ impl Chip {
                     "soc_has_clock_node_i2s_mclk_out",
                     "soc_clock_node_i2s_mclk_out_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -9573,7 +9492,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_i2s_mclk_out",
                     "cargo:rustc-cfg=soc_clock_node_i2s_mclk_out_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -9583,12 +9501,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x3FC88000..0x3FD00000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x3FCDB700..0x3FCEB710,
                             },
                         ),
                         (
@@ -10259,7 +10171,6 @@ impl Chip {
                     "soc_has_clock_node_lcd_cam_cam_clock",
                     "soc_clock_node_lcd_cam_cam_clock_is_configurable",
                     "has_dram_region",
-                    "has_dram2_uninit_region",
                     "has_irom_region",
                     "has_drom_region",
                 ],
@@ -10731,7 +10642,6 @@ impl Chip {
                     "cargo:rustc-cfg=soc_has_clock_node_lcd_cam_cam_clock",
                     "cargo:rustc-cfg=soc_clock_node_lcd_cam_cam_clock_is_configurable",
                     "cargo:rustc-cfg=has_dram_region",
-                    "cargo:rustc-cfg=has_dram2_uninit_region",
                     "cargo:rustc-cfg=has_irom_region",
                     "cargo:rustc-cfg=has_drom_region",
                 ],
@@ -10741,12 +10651,6 @@ impl Chip {
                             "dram",
                             MemoryRegion {
                                 address_range: 0x2F000000..0x2F080000,
-                            },
-                        ),
-                        (
-                            "dram2_uninit",
-                            MemoryRegion {
-                                address_range: 0x2F06CFB0..0x2F07CFB0,
                             },
                         ),
                         (
@@ -11268,7 +11172,6 @@ impl Chip {
             "soc_has_clock_node_i2s_mclk",
             "soc_clock_node_i2s_mclk_is_configurable",
             "has_dram_region",
-            "has_dram2_uninit_region",
             "has_irom_region",
             "has_drom_region",
             "esp32c2",

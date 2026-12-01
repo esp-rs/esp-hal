@@ -55,12 +55,6 @@ use reqwless::{
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-// Full `.dram2_uninit` region for this chip.
-const DRAM2_UNINIT_SIZE: usize = {
-    let range: core::ops::Range<usize> = esp_metadata_generated::memory_range!("DRAM2_UNINIT");
-    range.end - range.start
-};
-
 #[cfg(feature = "alloc-hooks")]
 use enumset::EnumSet;
 #[cfg(feature = "alloc-hooks")]
@@ -197,7 +191,7 @@ async fn main(spawner: Spawner) -> ! {
 
     esp_log::init_uart!(peripherals);
 
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: DRAM2_UNINIT_SIZE - RETENTION_RAM);
+    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE - RETENTION_RAM);
     esp_alloc::heap_allocator!(size: 36 * 1024 + RETENTION_RAM);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);

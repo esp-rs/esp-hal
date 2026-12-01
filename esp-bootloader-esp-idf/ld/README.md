@@ -4,7 +4,10 @@ The memory layout depends on how the application gets started, so it is owned by
 support crate rather than by esp-hal. These scripts describe the layout the ESP-IDF 2nd-stage
 bootloader expects. `build.rs` renders them into `OUT_DIR` and puts that directory on the linker
 search path; the application passes `-Tlinkall.x` as usual. The renderer evaluates `#IF` and
-`${...}` against the chip's esp-metadata symbols.
+`${...}` against the chip's esp-metadata symbols. `${DRAM_START}` is the start of the `dram`
+memory range in esp-metadata. `${RECLAIMED_MEMORY_START}` and
+`${RECLAIMED_MEMORY_END}` are the bounds of the memory that the application can reclaim from the
+bootloader. `reclaimed_memory()` in `build.rs` defines them for each chip.
 
 - `<chip>/`: `memory.x`, `<chip>.x` and `linkall.x`, the entry point of the scripts.
 - `sections/`: output sections shared by all chips.

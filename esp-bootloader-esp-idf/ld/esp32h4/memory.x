@@ -13,18 +13,11 @@ MEMORY
         [0x600FE000, 0x60100000, "MEM_INTERNAL2"],
     ] */
 
-    /* 320K of on soc RAM, shared instruction and data memory. It starts at
-       SOC_IRAM_LOW, see esp-idf components/soc/esp32h4/include/soc/soc.h
-       0x4084f350 = 2nd stage bootloader iram_loader_seg start address
-       see esp-idf components/esp_system/ld/esp32h4/memory.ld.in
-    */
-    RAM : ORIGIN = 0x40810000, LENGTH = 0x3F350
+    /* 320K of on soc RAM, shared instruction and data memory. */
+    RAM : ORIGIN = ${DRAM_START}, LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
 
-    /* memory available after the 2nd stage bootloader is finished.
-       Upper bound is SOC_ROM_STACK_START = 0x4085d350 (pro cpu ROM stack).
-       see esp-idf components/soc/esp32h4/include/soc/soc.h
-    */
-    dram2_seg ( RW )       : ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x4085d350 - (ORIGIN(RAM) + LENGTH(RAM))
+    /* memory available after the 2nd stage bootloader is finished */
+    dram2_seg ( RW )       : ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 
     /* External flash
 

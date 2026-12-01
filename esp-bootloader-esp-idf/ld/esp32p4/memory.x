@@ -16,17 +16,19 @@
 
 RESERVED_L2_CACHE = ESP_HAL_L2_CACHE_SIZE;
 
+/* Start of the L2MEM (SOC_DRAM_LOW in ESP-IDF). */
+L2MEM_START = 0x4FF00000;
+L2_RAM_START = L2MEM_START + RESERVED_L2_CACHE;
+
 MEMORY
 {
-    RAM : ORIGIN = 0x4FF00000 + RESERVED_L2_CACHE, LENGTH = 0xADFC0 - RESERVED_L2_CACHE
+    RAM : ORIGIN = L2_RAM_START, LENGTH = ${RECLAIMED_MEMORY_START} - L2_RAM_START
 
     /* L1-bypass alias of RAM. The address is the RAM address + 0x40000000. */
-    UNCACHE (RW) : ORIGIN = 0x8FF00000 + RESERVED_L2_CACHE, LENGTH = 0xADFC0 - RESERVED_L2_CACHE
+    UNCACHE (RW) : ORIGIN = L2_RAM_START + 0x40000000, LENGTH = LENGTH(RAM)
 
-    /* Memory available after the 2nd stage bootloader finishes.
-       See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32p4/bootloader.memory.ld.in#L66-L84>.
-    */
-    dram2_seg ( RW ): ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x4ffbcfc0 - (ORIGIN(RAM) + LENGTH(RAM))
+    /* Memory available after the 2nd stage bootloader finishes. */
+    dram2_seg ( RW ): ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 
     /* External flash (XIP via cache); +0x20 skips the IDF app image header.
        The MMU maps up to 1024 pages of 64 KB of NOR flash, 64 MB from 0x40000000.

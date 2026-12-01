@@ -9,17 +9,11 @@ MEMORY
         [0x2E000000, 0x2E008000, "LP RAM (RTC)"],
     ] */
 
-    /* HP SRAM shared instruction/data memory.
-       0x2F06CFB0 = 2nd stage bootloader iram_loader_seg start address.
-       Source: esp-idf components/bootloader/subproject/main/ld/esp32s31/bootloader.memory.ld.in
-    */
-    RAM : ORIGIN = 0x2F000000, LENGTH = 0x6CFB0
+    /* HP SRAM shared instruction/data memory. */
+    RAM : ORIGIN = ${DRAM_START}, LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
 
-    /* Memory available after the 2nd stage bootloader finishes.
-       Upper bound is SOC_ROM_STACK_START = 0x2f07cfb0 (pro cpu ROM stack).
-       Source: esp-idf components/soc/esp32s31/include/soc/soc.h
-    */
-    dram2_seg ( RW )       : ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x2f07cfb0 - (ORIGIN(RAM) + LENGTH(RAM))
+    /* Memory available after the 2nd stage bootloader finishes. */
+    dram2_seg ( RW )       : ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 
     /* External flash (XIP via cache).
        The 0x20 offset is a convenience for app binary image generation.

@@ -18,10 +18,10 @@ MEMORY
   vectors_seg ( RX )     : ORIGIN = 0x40020000 + RESERVE_CACHES, len = VECTORS_SIZE
   iram_seg ( RX )        : ORIGIN = 0x40020000 + RESERVE_CACHES + VECTORS_SIZE, len = 184k - RESERVE_CACHES - VECTORS_SIZE
 
-  dram_seg ( RW )        : ORIGIN = 0x3FFB0000 + RESERVE_CACHES + VECTORS_SIZE, len = 184k - RESERVE_CACHES - VECTORS_SIZE
+  dram_seg ( RW )        : ORIGIN = ${DRAM_START} + RESERVE_CACHES + VECTORS_SIZE, len = ${RECLAIMED_MEMORY_START} - ${DRAM_START} - RESERVE_CACHES - VECTORS_SIZE
 
   /* memory available after the 2nd stage bootloader is finished */
-  dram2_seg ( RW )       : ORIGIN = ORIGIN(dram_seg) + LENGTH(dram_seg), len = 136K
+  dram2_seg ( RW )       : ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 
   /* external flash
      The 0x20 offset is a convenience for the app binary image generation.
