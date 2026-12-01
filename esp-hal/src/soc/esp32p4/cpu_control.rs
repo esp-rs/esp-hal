@@ -69,6 +69,9 @@ pub(crate) fn pre_system_reset() {
 /// run that survived a software reset (HP_SYS_CLKRST registers are not
 /// cleared by software-triggered resets, only by a power-on or EN-pin reset).
 /// Mirrors IDF's single-core-mode disable sequence for ESP32-P4.
+///
+/// A caller runs before `.text` is in PSRAM, so the function is inlined.
+#[inline(always)]
 pub(crate) fn disable_core1() {
     HP_SYS_CLKRST::regs()
         .soc_clk_ctrl0()

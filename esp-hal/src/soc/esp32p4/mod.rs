@@ -12,9 +12,7 @@ pub(crate) use esp32p4 as pac;
 #[cfg(feature = "rt")]
 pub(crate) fn riscv_preinit() {
     // workaround: this shouldn't be needed - done by the 2nd stage bootloader
-    unsafe {
-        cache_invalidate_addr(0x40000000, 64 * 1024 * 1024);
-    }
+    invalidate_cache_addr_unprotected(CACHE_MAP_L1_DCACHE, 0x40000000, 64 * 1024 * 1024);
 }
 
 pub(crate) fn pre_init() {
@@ -29,9 +27,9 @@ pub(crate) fn pre_init() {
     }
 }
 
-const CACHE_MAP_L1_ICACHE_0: u32 = 1 << 0;
-const CACHE_MAP_L1_ICACHE_1: u32 = 1 << 1;
-const CACHE_MAP_L1_DCACHE: u32 = 1 << 4;
+pub(crate) const CACHE_MAP_L1_ICACHE_0: u32 = 1 << 0;
+pub(crate) const CACHE_MAP_L1_ICACHE_1: u32 = 1 << 1;
+pub(crate) const CACHE_MAP_L1_DCACHE: u32 = 1 << 4;
 const CACHE_MAP_L2_CACHE: u32 = 1 << 5;
 
 // The ROM cache function table, up to the L2 freeze functions. See `cache_internal_stub_table` in
@@ -65,6 +63,7 @@ pub(crate) fn unfreeze_ext_mem_cache() {
 }
 
 /// Cache buses that back the value at `addr`.
+#[inline(always)]
 fn cache_l2_bus(addr: u32) -> u32 {
     let internal = memory_range!("DRAM").contains(&addr);
     if internal { 0 } else { CACHE_MAP_L2_CACHE }
@@ -76,13 +75,19 @@ pub(crate) unsafe fn cache_writeback_addr(addr: u32, size: u32) {
         return;
     }
 
+    super::CACHE_SYNC_LOCK.lock(|| writeback_cache_addr_unprotected(addr, size));
+}
+
+/// Writes back the data caches over `addr..addr + size`.
+///
+/// The function takes no lock and is inlined. The code-in-PSRAM start-up can then call it before
+/// the code is in PSRAM.
+#[inline(always)]
+pub(crate) fn writeback_cache_addr_unprotected(addr: u32, size: u32) {
     unsafe extern "C" {
         fn Cache_WriteBack_Addr(bus: u32, addr: u32, size: u32);
     }
-
-    super::CACHE_SYNC_LOCK.lock(|| unsafe {
-        Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE | cache_l2_bus(addr), addr, size);
-    });
+    unsafe { Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE | cache_l2_bus(addr), addr, size) };
 }
 
 /// Invalidate a specific range of data in the cache.
@@ -91,25 +96,25 @@ pub(crate) unsafe fn cache_invalidate_addr(addr: u32, size: u32) {
         return;
     }
 
-    unsafe extern "C" {
-        fn Cache_Invalidate_Addr(bus: u32, addr: u32, size: u32);
-    }
-
-    super::CACHE_SYNC_LOCK.lock(|| unsafe {
-        Cache_Invalidate_Addr(CACHE_MAP_L1_DCACHE | cache_l2_bus(addr), addr, size);
-    });
+    super::CACHE_SYNC_LOCK
+        .lock(|| invalidate_cache_addr_unprotected(CACHE_MAP_L1_DCACHE, addr, size));
 }
 
 pub(crate) unsafe fn cache_invalidate_icache_addr(addr: u32, size: u32) {
+    super::CACHE_SYNC_LOCK.lock(|| {
+        invalidate_cache_addr_unprotected(CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1, addr, size)
+    });
+}
+
+/// Invalidates the L1 caches in `map` over `addr..addr + size`, and the L2 cache if it backs
+/// `addr`.
+///
+/// The function takes no lock and is inlined. The code-in-PSRAM start-up can then call it before
+/// the code is in PSRAM.
+#[inline(always)]
+pub(crate) fn invalidate_cache_addr_unprotected(map: u32, addr: u32, size: u32) {
     unsafe extern "C" {
         fn Cache_Invalidate_Addr(bus: u32, addr: u32, size: u32);
     }
-
-    super::CACHE_SYNC_LOCK.lock(|| unsafe {
-        Cache_Invalidate_Addr(
-            CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1 | cache_l2_bus(addr),
-            addr,
-            size,
-        );
-    });
+    unsafe { Cache_Invalidate_Addr(map | cache_l2_bus(addr), addr, size) };
 }

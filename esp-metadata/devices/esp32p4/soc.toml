@@ -586,6 +586,7 @@ hex_spi = true
 octal_spi = true
 separate_window = true
 has_timing_tuning = true
+supports_code_in_psram = true
 
 [device.rsa]
 version = 3

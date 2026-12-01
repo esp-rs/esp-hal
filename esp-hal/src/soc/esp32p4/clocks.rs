@@ -273,10 +273,31 @@ fn enable_pll_f240m_impl(_clocks: &mut ClockTree, en: bool) {
 // MPLL_CLK
 
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
-    set_mpll_power(en);
     if en {
-        set_mpll_frequency(unwrap!(clocks.mpll_clk).value() / 1_000_000);
+        start_mpll(unwrap!(clocks.mpll_clk));
+    } else {
+        set_mpll_power(false);
     }
+}
+
+#[inline(always)]
+fn configure_mpll_clk_early_impl(_clocks: &mut ClockTree, _config: MpllClkConfig) {
+    // Configuration applied in enable_mpll_clk_early_impl
+}
+
+#[inline(always)]
+fn enable_mpll_clk_early_impl(clocks: &mut ClockTree) {
+    if let Some(config) = clocks.mpll_clk {
+        start_mpll(config);
+    }
+}
+
+/// Starts the MPLL at `mpll`. The function is inlined and cannot panic, for the code-in-PSRAM
+/// start-up.
+#[inline(always)]
+fn start_mpll(mpll: MpllClkConfig) {
+    set_mpll_power(true);
+    set_mpll_frequency(mpll.value() / 1_000_000);
 }
 
 /// Light sleep calls this function with the caches suspended, so the function must be inlined.
@@ -330,12 +351,17 @@ pub(crate) fn requested_mpll_mhz(clocks: &ClockTree) -> Option<u32> {
     (clocks.mpll_clk_refcount > 0).then(|| unwrap!(clocks.mpll_clk).value() / 1_000_000)
 }
 
+/// A stopped MPLL takes its rate in `enable_mpll_clk_impl`. The P4 cannot change the rate of the
+/// running MPLL: PSRAM runs from the MPLL.
 fn configure_mpll_clk_impl(
-    _clocks: &mut ClockTree,
-    _old_config: Option<MpllClkConfig>,
-    _new_config: MpllClkConfig,
+    clocks: &mut ClockTree,
+    old_config: Option<MpllClkConfig>,
+    new_config: MpllClkConfig,
 ) {
-    // Configuration applied in enable_mpll_clk_impl
+    assert!(
+        clocks.mpll_clk_refcount == 0 || old_config == Some(new_config),
+        "The MPLL rate cannot change while the MPLL runs"
+    );
 }
 
 // CPU_ROOT_CLK (mux: XTAL / CPLL / RC_FAST)
@@ -902,10 +928,7 @@ impl PsramInstance {
     // PSRAM_FUNCTION_CLOCK
 
     fn enable_function_clock_impl(self, _clocks: &mut ClockTree, en: bool) {
-        HP_SYS_CLKRST::regs().peri_clk_ctrl00().modify(|_, w| {
-            w.psram_pll_clk_en().bit(en);
-            w.psram_core_clk_en().bit(en)
-        });
+        gate_psram_clock(en);
     }
 
     fn configure_function_clock_impl(
@@ -914,15 +937,42 @@ impl PsramInstance {
         _old_config: Option<PsramFunctionClockConfig>,
         new_config: PsramFunctionClockConfig,
     ) {
-        HP_SYS_CLKRST::regs()
-            .peri_clk_ctrl00()
-            .modify(|_, w| unsafe {
-                w.psram_clk_src_sel().bits(match new_config {
-                    PsramFunctionClockConfig::Xtal => 0,
-                    PsramFunctionClockConfig::Mpll => 1,
-                    PsramFunctionClockConfig::Spll => 2,
-                    PsramFunctionClockConfig::Cpll => 3,
-                })
-            });
+        select_psram_clock(new_config);
     }
+
+    #[inline(always)]
+    fn enable_function_clock_early_impl(self, _clocks: &mut ClockTree) {
+        gate_psram_clock(true);
+    }
+
+    #[inline(always)]
+    fn configure_function_clock_early_impl(
+        self,
+        _clocks: &mut ClockTree,
+        config: PsramFunctionClockConfig,
+    ) {
+        select_psram_clock(config);
+    }
+}
+
+#[inline(always)]
+fn gate_psram_clock(en: bool) {
+    HP_SYS_CLKRST::regs().peri_clk_ctrl00().modify(|_, w| {
+        w.psram_pll_clk_en().bit(en);
+        w.psram_core_clk_en().bit(en)
+    });
+}
+
+#[inline(always)]
+fn select_psram_clock(config: PsramFunctionClockConfig) {
+    HP_SYS_CLKRST::regs()
+        .peri_clk_ctrl00()
+        .modify(|_, w| unsafe {
+            w.psram_clk_src_sel().bits(match config {
+                PsramFunctionClockConfig::Xtal => 0,
+                PsramFunctionClockConfig::Mpll => 1,
+                PsramFunctionClockConfig::Spll => 2,
+                PsramFunctionClockConfig::Cpll => 3,
+            })
+        });
 }
