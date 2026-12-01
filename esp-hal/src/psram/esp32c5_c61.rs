@@ -96,7 +96,13 @@ mod chip {
         80
     }
 
+    // The clock tree sets the core clock.
+    #[cfg(soc_has_clock_node_mspi_function_clock)]
+    #[inline(always)]
+    pub(crate) fn mspi_timing_ll_set_core_clock(_core_clk_mhz: u32) {}
+
     /// Sets MSPI_FAST_CLK's high-speed divider (valid when SOC_ROOT clock source is PLL).
+    #[cfg(not(soc_has_clock_node_mspi_function_clock))]
     #[inline(always)]
     pub(crate) fn mspi_timing_ll_set_core_clock(core_clk_mhz: u32) {
         let divider = match core_clk_mhz {
@@ -184,6 +190,8 @@ mod chip {
 
 pub use chip::{FlashFreq, SpiRamFreq};
 use chip::{core_clock_for_mode, enable_cache_buses, mspi_timing_ll_set_core_clock};
+#[cfg(soc_has_clock_node_mspi_function_clock)]
+pub(crate) use clock_tree::set_core_clock;
 #[cfg(psram_has_timing_tuning)]
 pub use tuning::MspiTimingTuningParam;
 
@@ -244,6 +252,9 @@ pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
         config.ram_frequency.mhz(),
         MspiTimingSpeedMode::MspiTimingSpeedModeNormalPerf,
     );
+    #[cfg(soc_has_clock_node_mspi_function_clock)]
+    clock_tree::request_core_clock();
+
     match quad::psram_init(config, low_speed, flash, psram) {
         quad::ChipId::NotRead => {}
         quad::ChipId::Unknown(id) => {
@@ -318,6 +329,55 @@ pub(crate) fn map_psram(config: PsramConfig) -> Range<usize> {
     enable_cache_buses();
 
     start as usize..start as usize + config.size.get()
+}
+
+/// The MSPI core clock in the clock tree.
+#[cfg(soc_has_clock_node_mspi_function_clock)]
+mod clock_tree {
+    use procmacros::ram;
+
+    use crate::{
+        peripherals::PCR,
+        soc::{
+            cache::CacheGuard,
+            clocks::{ClockTree, MspiFunctionClockConfig, MspiFunctionClockSclk, MspiInstance},
+        },
+    };
+
+    /// Configures the MSPI core clock in the clock tree and requests it. PSRAM holds the clock for
+    /// the life of the program. The request selects the PLL if the bootloader did not.
+    pub(crate) fn request_core_clock() {
+        ClockTree::with(|clocks| {
+            let mspi = MspiInstance::Spi0;
+            let config = MspiFunctionClockConfig::new(MspiFunctionClockSclk::PllF480m, 5);
+            mspi.configure_function_clock(clocks, config);
+            mspi.request_function_clock(clocks);
+        });
+    }
+
+    pub(crate) fn set_core_clock(config: MspiFunctionClockConfig) {
+        crate::needs_optimized_build("Changing the MSPI clock");
+        let sel = match config.sclk() {
+            MspiFunctionClockSclk::Xtal => 0,
+            MspiFunctionClockSclk::RcFast => 1,
+            MspiFunctionClockSclk::PllF480m => 2,
+        };
+        write_core_clock(sel, config.div_num() as u8);
+    }
+
+    // Flash and PSRAM run from this clock, so a change suspends the caches.
+    #[ram(unstable(checked))]
+    fn write_core_clock(sel: u8, div_num: u8) {
+        let conf = PCR::regs().mspi_clk_conf().read();
+        if conf.mspi_func_clk_sel().bits() == sel && conf.mspi_fast_div_num().bits() == div_num {
+            return;
+        }
+        let _caches = CacheGuard::suspend();
+        PCR::regs().mspi_clk_conf().modify(|_, w| unsafe {
+            w.mspi_func_clk_sel().bits(sel);
+            w.mspi_fast_div_num().bits(div_num)
+        });
+    }
 }
 
 mod ctrlr_ll {

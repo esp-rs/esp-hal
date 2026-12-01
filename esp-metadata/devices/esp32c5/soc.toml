@@ -109,7 +109,7 @@ peripherals = [
     { name = "SHA", interrupts = { peri = "SHA" } },
     { name = "SLC" },
     # { name = "SLCHOST" }, TODO: add PAC manually later
-    { name = "SPI0" },
+    { name = "SPI0", clock_group = "MSPI" },
     { name = "SPI1" },
     { name = "SPI2", interrupts = { peri = "SPI2" }, stable = true, clock_group = "SPI" },
     { name = "SYSTEM", pac = "PCR" },

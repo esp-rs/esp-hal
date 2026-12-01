@@ -186,6 +186,15 @@ system_clocks = { clock_tree = [
             { name = "PLL_F80M", outputs = "PLL_F80M", default = true },
         ] },
     ] },
+    # Flash and PSRAM share the MSPI controller and its clocks.
+    { group = "MSPI", clocks = [
+        # PCR_MSPI_CLK_CONF: MSPI_FUNC_CLK_SEL, then MSPI_FAST_DIV_NUM
+        { name = "FUNCTION_CLOCK", type = "generic", output = "sclk / (div_num + 1)", params = { sclk = [
+            { name = "XTAL",      outputs = "XTAL_CLK", default = true },
+            { name = "RC_FAST",   outputs = "RC_FAST_CLK" },
+            { name = "PLL_F480M", outputs = "PLL_CLK" },
+        ], div_num = "0 .. 0x100" } },
+    ] },
     { group = "ADC", clocks = [
         { name = "FUNCTION_CLOCK", type = "mux", variants = [
             { name = "XTAL",     outputs = "XTAL_CLK" },

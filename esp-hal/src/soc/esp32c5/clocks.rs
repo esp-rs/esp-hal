@@ -738,6 +738,29 @@ impl TimgInstance {
     }
 }
 
+impl MspiInstance {
+    // MSPI_FUNCTION_CLOCK
+
+    fn enable_function_clock_impl(self, clocks: &mut ClockTree, en: bool) {
+        // Flash runs from this clock, so a release does not turn it off. The register changes only
+        // while the node is requested, because a request starts the new source first.
+        if en {
+            crate::psram::set_core_clock(unwrap!(clocks.mspi_function_clock[self as usize]));
+        }
+    }
+
+    fn configure_function_clock_impl(
+        self,
+        clocks: &mut ClockTree,
+        _old_config: Option<MspiFunctionClockConfig>,
+        new_config: MspiFunctionClockConfig,
+    ) {
+        if clocks.mspi_function_clock_refcount[self as usize] > 0 {
+            crate::psram::set_core_clock(new_config);
+        }
+    }
+}
+
 impl TwaiInstance {
     // TWAI_FUNCTION_CLOCK
 
