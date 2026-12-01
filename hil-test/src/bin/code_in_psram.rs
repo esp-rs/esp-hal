@@ -2,7 +2,7 @@
 
 //% CHIP_FILTER: psram_supports_code_in_psram
 //% ENV: ESP_HAL_CONFIG_CODE_IN_PSRAM=true
-//% FEATURES: unstable
+//% FEATURES: unstable esp-alloc
 
 #![no_std]
 #![no_main]
@@ -94,10 +94,11 @@ fn booted_image(
     (app, app_len, offset)
 }
 
+const BLOCK: u32 = 0x1_0000;
+
 /// Returns the flash offset of a random 64 KiB block after the image in the booted partition. A
 /// random block spreads the wear of the tests over the partition.
 fn scratch_block(flash: &mut esp_hal::flash::Flash<'_, esp_hal::Blocking>) -> u32 {
-    const BLOCK: u32 = 0x1_0000;
     // The checksum and the hash after the last segment fit in the next block.
     let (app, app_len, end) = booted_image(flash, |_, _, _, _| {});
     let first = (end + BLOCK).div_ceil(BLOCK);
@@ -376,8 +377,6 @@ mod tests {
     // The heap and a PSRAM static keep their content over a flash erase, a write, and a read.
     #[test]
     fn test_psram_survives_flash_operations() {
-        const BLOCK: u32 = 0x1_0000;
-
         let peripherals = esp_hal::init(esp_hal::Config::default());
         hil_test::init_logger!(peripherals);
         let psram = Psram::new(peripherals.PSRAM, PsramConfig::default());
@@ -594,5 +593,65 @@ mod tests {
         assert_eq!(mpll_clk_frequency(), before);
         assert_eq!(mpll_in_hardware(), before);
         assert_eq!(in_text(), 0x5053_524D);
+    }
+}
+
+/// Flash operations with code in PSRAM.
+#[embedded_test::tests(default_timeout = 30)]
+mod flash_operations {
+    use allocator_api2::boxed::Box;
+    use esp_alloc::ExternalMemory;
+    use esp_hal::flash::{Config, Error, Flash};
+
+    use super::*;
+
+    /// Asserts that no MMU entry maps flash, as after the start-up. On the ESP32-S31, this MMU maps
+    /// only flash.
+    fn assert_no_flash_mapped(after: &str) {
+        let spi0 = esp_hal::peripherals::SPI0::regs();
+        let mapped = (0..property!("mmu.entry_num")).find(|&i| {
+            spi0.mmu_item_index().write(|w| unsafe { w.bits(i) });
+            spi0.mmu_item_content().read().valid().bit_is_set()
+        });
+        assert_eq!(mapped, None, "an entry maps flash after {after}");
+    }
+
+    // Fails if a page stays mapped, or its cache lines stay: the second `read_encrypted` returns
+    // the old words.
+    #[test]
+    fn test_read_encrypted_sees_new_data() {
+        let p = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(p);
+        let mut flash = Flash::new(p.FLASH, Config::default()).unwrap();
+        let block = scratch_block(&mut flash);
+        let mut plain = [0u32; 256];
+        let mut through_mmu = [0u32; 256];
+
+        flash.read(block, &mut plain).unwrap();
+        flash.read_encrypted(block, &mut through_mmu).unwrap();
+        assert_no_flash_mapped("the first read_encrypted");
+        assert_eq!(plain, through_mmu);
+
+        let data = plain.map(|word| !word);
+        // SAFETY: the block is in the booted partition, after the image.
+        unsafe {
+            flash.erase(block, block + BLOCK).unwrap();
+            flash.write(block, &data).unwrap();
+        }
+        flash.read_encrypted(block, &mut through_mmu).unwrap();
+        assert_no_flash_mapped("the second read_encrypted");
+        assert_eq!(through_mmu, data);
+    }
+
+    #[test]
+    fn test_read_into_psram_is_refused() {
+        let p = esp_hal::init(esp_hal::Config::default());
+        esp_alloc::psram_allocator!(p.PSRAM, esp_hal::psram);
+        let mut flash = Flash::new(p.FLASH, Config::default()).unwrap();
+        let mut buffer = Box::new_in([0u32; 4], ExternalMemory);
+        assert_eq!(
+            flash.read(0x1_0000, &mut buffer[..]),
+            Err(Error::NotSupported)
+        );
     }
 }

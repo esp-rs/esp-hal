@@ -43,11 +43,16 @@
 //! - Between sleeps, the core reads, checks, and writes back part of the kept PSRAM, so that cache
 //!   lines are dirty when a sleep starts.
 //! - About every 100 ms, a core that is not sleeping erases, writes, and reads back one flash
-//!   sector of the free space after the image. The sector must read back what was written. On a
-//!   chip with two cores, each flash operation first parks the other core, which masks its
-//!   interrupts and waits in RAM until the operation ends. A core that wakes while an operation
-//!   waits for it joins that park before its sleep call returns. So a sleep or a wait during a
-//!   flash cycle does not get an upper bound.
+//!   sector of the free space after the image. After the erase, every word of the sector must read
+//!   `0xFFFF_FFFF`. After the write, the sector must read back what was written. A flash operation
+//!   can delay the end of a sleep or a wait. So a sleep or a wait during a flash cycle does not get
+//!   an upper bound.
+//! - Without code in PSRAM, a flash operation masks its core's interrupts and parks the other core.
+//!   So no sleep is requested during one.
+//! - With code in PSRAM, a light sleep can happen during a flash operation. The report counts the
+//!   light sleeps during an erase, a write, and a read. A phase in which that can happen fails when
+//!   all three counts are zero.
+//! - No wakeup source of the program refuses a sleep, so a refused sleep fails the phase.
 //! - Every [`REPORT_EVERY`], core 0 prints the counts. The logger masks the interrupts of core 0
 //!   until the UART sends the line, about 12 ms. The interrupt that ends a wait runs on core 0, so
 //!   a wait on the other core stays blocked for that time. A sleep or a wait during a report does
@@ -55,6 +60,8 @@
 //! - On a chip with two cores, a random core requests each sleep while the other core works. The
 //!   working core must return from the park, and with CPU retention from the rendezvous, with its
 //!   state intact. A core that makes no progress for [`STALL_REPORTS`] reports fails the phase.
+//!
+//! Set `ESP_HAL_CONFIG_CODE_IN_PSRAM=true` to build with code in PSRAM.
 //!
 //! Each phase ends with `PASS <phase>` or `FAIL <phase>: <reason>`. When a check fails, the
 //! program prints the wrong value at once, on a line that starts with `core <n>:`. To repeat a
@@ -99,7 +106,7 @@ use esp_hal::{
 };
 use esp_rtos::{CurrentThreadHandle, thread::ThreadSpawner};
 use portable_atomic::{AtomicBool, AtomicU32, Ordering};
-use qa_test::{Progress, ProgressWord, free_flash, report};
+use qa_test::{Progress, ProgressWord, code_in_psram, free_flash, report};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -397,7 +404,9 @@ struct Counts {
     sleeps: AtomicU32,
     short: AtomicU32,
     long: AtomicU32,
-    refused: AtomicU32,
+    /// The sleeps during which an erase, a write, or a read of a flash cycle ran, in the order of
+    /// [`STEP_GEN`]. A sleep during two steps counts in both.
+    during_step: [AtomicU32; STEPS],
     /// The long sleeps that ended within their bounds.
     long_slept: AtomicU32,
     not_slept: AtomicU32,
@@ -423,7 +432,7 @@ static COUNTS: Counts = Counts {
     short: AtomicU32::new(0),
     long: AtomicU32::new(0),
     long_slept: AtomicU32::new(0),
-    refused: AtomicU32::new(0),
+    during_step: [const { AtomicU32::new(0) }; STEPS],
     not_slept: AtomicU32::new(0),
     waits: AtomicU32::new(0),
     timer_waits: AtomicU32::new(0),
@@ -472,12 +481,31 @@ static mut SCRATCH: Option<Scratch> = None;
 /// because a flash operation can delay its end.
 static FLASH_GEN: AtomicU32 = AtomicU32::new(0);
 
+/// The steps of a flash cycle: erase, write, and read.
+const STEPS: usize = 3;
+const ERASE: usize = 0;
+const WRITE: usize = 1;
+const READ: usize = 2;
+
+/// The same as [`FLASH_GEN`], for each step of a flash cycle. The value is odd while the step's
+/// flash operation runs.
+static STEP_GEN: [AtomicU32; STEPS] = [const { AtomicU32::new(0) }; STEPS];
+
+/// Runs the flash operation `f` as one step of a flash cycle.
+fn step<R>(step: usize, f: impl FnOnce() -> R) -> R {
+    STEP_GEN[step].fetch_add(1, Ordering::AcqRel);
+    let result = f();
+    STEP_GEN[step].fetch_add(1, Ordering::AcqRel);
+    result
+}
+
 /// The same as [`FLASH_GEN`], for a report. A report on core 0 and a flash cycle on core 1 can
 /// overlap.
 static REPORT_GEN: AtomicU32 = AtomicU32::new(0);
 
-/// Erases, writes, and verifies the next sector of the free space. A cycle runs when
-/// [`FLASH_PERIOD`] has passed since the last one and the other core is not in a cycle.
+/// Erases the next sector of the free space, checks that it reads erased, then writes and verifies
+/// it. A cycle runs when [`FLASH_PERIOD`] has passed since the last one and the other core is not
+/// in a cycle.
 fn flash_cycle(core: usize) {
     if FLASH_BUSY.swap(true, Ordering::Acquire) {
         return;
@@ -495,12 +523,21 @@ fn flash_cycle(core: usize) {
         s.read.fill(0);
         FLASH_GEN.fetch_add(1, Ordering::AcqRel);
         // SAFETY: the sector is in the booted partition, after the image.
-        let written = unsafe {
-            s.flash.erase(sector, sector + SECTOR).is_ok() && s.flash.write(sector, &s.data).is_ok()
+        let erased = step(ERASE, || {
+            unsafe { s.flash.erase(sector, sector + SECTOR) }.is_ok()
+        }) && step(READ, || s.flash.read(sector, &mut s.read).is_ok())
+            && s.read.iter().all(|&word| word == u32::MAX);
+        let verified = erased && {
+            s.read.fill(0);
+            // SAFETY: as above.
+            step(WRITE, || unsafe { s.flash.write(sector, &s.data) }.is_ok())
+                && step(READ, || s.flash.read(sector, &mut s.read).is_ok())
+                && s.read == s.data
         };
-        let verified = written && s.flash.read(sector, &mut s.read).is_ok() && s.read == s.data;
         FLASH_GEN.fetch_add(1, Ordering::AcqRel);
-        if !verified {
+        if !erased {
+            problem!("core {core}: flash sector {sector:#x} did not read erased after the erase");
+        } else if !verified {
             problem!("core {core}: flash sector {sector:#x} did not read back what was written");
         }
         s.cycle += 1;
@@ -577,10 +614,11 @@ fn busy_wait(length: Duration) {
     while Instant::now() < end {}
 }
 
-/// The values of [`FLASH_GEN`] and [`REPORT_GEN`] before a sleep or a wait.
+/// The values of [`FLASH_GEN`], [`STEP_GEN`], and [`REPORT_GEN`] before a sleep or a wait.
 #[derive(Clone, Copy)]
 struct Stalls {
     flash: u32,
+    steps: [u32; STEPS],
     report: u32,
 }
 
@@ -588,6 +626,7 @@ impl Stalls {
     fn now() -> Self {
         Self {
             flash: FLASH_GEN.load(Ordering::Acquire),
+            steps: core::array::from_fn(|step| STEP_GEN[step].load(Ordering::Acquire)),
             report: REPORT_GEN.load(Ordering::Acquire),
         }
     }
@@ -599,6 +638,12 @@ impl Stalls {
             before % 2 == 1 || counter.load(Ordering::Acquire) != before
         };
         ran(self.flash, &FLASH_GEN) || ran(self.report, &REPORT_GEN)
+    }
+
+    /// Returns whether the flash operation of `step` was active when [`Stalls::now`] read the
+    /// counts, or started after that.
+    fn step_ran(self, step: usize) -> bool {
+        self.steps[step] % 2 == 1 || STEP_GEN[step].load(Ordering::Acquire) != self.steps[step]
     }
 }
 
@@ -663,7 +708,14 @@ fn sleep_round(core: usize, lpwr: &mut LowPower<'_>, rng: &mut Rng, retention: b
     let slept = Instant::now() - before;
     let n = count(&COUNTS.sleeps);
     if result == LightSleep::Refused {
-        count(&COUNTS.refused);
+        // `sleep_light` has no condition, and no wakeup source of this program refuses a sleep.
+        problem!("core {core}: sleep {n} was refused");
+    } else {
+        for step in 0..STEPS {
+            if stalls.step_ran(step) {
+                count(&COUNTS.during_step[step]);
+            }
+        }
     }
 
     if result == LightSleep::Ended && length >= LONG_SLEEP {
@@ -771,13 +823,15 @@ impl Controller {
         let c = &COUNTS;
         REPORT_GEN.fetch_add(1, Ordering::AcqRel);
         report!(
-            "stress: {} s, sleeps {}, short {}, long {}, long slept {}, refused {}, not slept {}, waits {}, timer waits {}, work passes {}, flash cycles {}",
+            "stress: {} s, sleeps {}, short {}, long {}, long slept {}, during erase {}, write {}, read {}, not slept {}, waits {}, timer waits {}, work passes {}, flash cycles {}",
             (Instant::now() - self.started).as_secs(),
             c.sleeps.load(Ordering::Relaxed),
             c.short.load(Ordering::Relaxed),
             c.long.load(Ordering::Relaxed),
             c.long_slept.load(Ordering::Relaxed),
-            c.refused.load(Ordering::Relaxed),
+            c.during_step[ERASE].load(Ordering::Relaxed),
+            c.during_step[WRITE].load(Ordering::Relaxed),
+            c.during_step[READ].load(Ordering::Relaxed),
             c.not_slept.load(Ordering::Relaxed),
             c.waits.load(Ordering::Relaxed),
             c.timer_waits.load(Ordering::Relaxed),
@@ -831,6 +885,14 @@ impl Controller {
                 if c.not_slept.load(Ordering::Relaxed) > c.long_slept.load(Ordering::Relaxed) =>
             {
                 Some("more long sleeps returned without a sleep than ended within their bounds")
+            }
+            // On one core, the main loop never requests a sleep during its own flash operation.
+            Caller::Bare | Caller::Thread
+                if code_in_psram()
+                    && (phase.caller == Caller::Thread || CORES == 2)
+                    && !c.during_step.iter().any(made) =>
+            {
+                Some("no light sleep happened during a flash operation")
             }
             _ => None,
         };
