@@ -101,7 +101,7 @@ where
             break secret;
         }
     };
-    bytes.as_mut_slice().zeroize();
+    bytes.zeroize();
 
     let point = secret.public_key().to_encoded_point(false);
     let (Some(x), Some(y)) = (point.x(), point.y()) else {
@@ -115,7 +115,7 @@ where
         write_reversed(public_key.add(len), y);
         write_reversed(private_key, &private);
     }
-    private.as_mut_slice().zeroize();
+    private.zeroize();
     0
 }
 
@@ -151,7 +151,7 @@ where
     let mut bytes = FieldBytes::<C>::default();
     unsafe { read_reversed(&mut bytes, private_key) };
     let secret = SecretKey::<C>::from_bytes(&bytes);
-    bytes.as_mut_slice().zeroize();
+    bytes.zeroize();
     let Ok(secret) = secret else {
         return -1;
     };
@@ -159,7 +159,7 @@ where
     let shared = (peer.to_projective() * *secret.to_nonzero_scalar()).to_affine();
     let mut x = shared.x();
     unsafe { write_reversed(dhkey, &x) };
-    x.as_mut_slice().zeroize();
+    x.zeroize();
     0
 }
 

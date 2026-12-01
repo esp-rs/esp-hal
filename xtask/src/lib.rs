@@ -1275,6 +1275,16 @@ mod tests {
 
     /// Whether the per-chip dependency of `chip` should receive `forwarded_feature`.
     fn chip_expects_feature(chip: &str, forwarded_feature: &str) -> bool {
+        // The ESP32 runs BR/EDR from ROM. Only the `btdm2` controllers link a BR/EDR library.
+        if forwarded_feature == "bredr" {
+            let chip = chip
+                .parse::<Chip>()
+                .unwrap_or_else(|_| panic!("unknown chip `{chip}`"));
+            let config = Config::for_chip(&chip);
+            return config.symbols.iter().any(|s| s == "bt_bredr")
+                && config.kv_values.get("bt_controller").map(String::as_str) == Some("btdm2");
+        }
+
         let symbol = format!("{}_driver_supported", forwarded_feature.replace('-', "_"));
         if !Chip::all_symbols().contains(&symbol) {
             return true;
@@ -1326,6 +1336,9 @@ mod tests {
         assert!(chip_expects_feature("esp32h2", "bt"));
         assert!(!chip_expects_feature("esp32s2", "bt"));
         assert!(chip_expects_feature("esp32s2", "defmt"));
+        assert!(chip_expects_feature("esp32s31", "bredr"));
+        assert!(!chip_expects_feature("esp32", "bredr"));
+        assert!(!chip_expects_feature("esp32h4", "bredr"));
     }
 
     #[test]

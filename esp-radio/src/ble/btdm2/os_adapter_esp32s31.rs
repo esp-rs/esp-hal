@@ -134,8 +134,8 @@ pub struct Config {
     /// starts the controller in dual mode, and the host uses BR/EDR and BLE through the
     /// same HCI. Dual mode does not support [`Config::with_modem_sleep`], and it raises the
     /// controller task stack to at least 8 KiB, because the task runs the pairing crypto.
-    /// The BR/EDR controller takes its memory pool (1 KiB per connection, plus 2 KiB) and its
-    /// buffers from the heap, too.
+    /// The BR/EDR controller takes its memory pool (1 KiB per connection, plus 3 KiB for one
+    /// connection or 4 KiB for more) and its buffers from the heap, too.
     ///
     /// BR/EDR links are sensitive to interrupt latency. If code keeps interrupts
     /// disabled for some milliseconds, for example to write log lines to a blocking

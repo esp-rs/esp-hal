@@ -142,8 +142,8 @@ unsafe extern "C" fn cca_set(param: *mut CcaSetParams) {
 // IDF uses TLSF here; the allocator's control structure sits at the start of the pool, as it does
 // with IDF's `tlsf_create_with_pool`.
 
-/// Covers blocks up to `rlsf::GRANULARITY << 10` (16 KiB), more than the largest pool
-/// (`1024 * (7 + 2)` bytes).
+/// Covers blocks up to `rlsf::GRANULARITY << 10` (16 KiB), more than the largest pool (11 KiB for
+/// 7 links).
 type Pool = rlsf::Tlsf<'static, u16, u8, 10, 8>;
 
 const POOL_ALIGN: usize = 8;
@@ -239,7 +239,11 @@ pub(super) fn stack_init(cfg: *mut esp_bt_controller_config_t) -> i32 {
         bredr_register_ext_dep_callback(ext_dep_callback);
 
         let bredr = &raw mut (*cfg).bredr;
-        (*bredr).mempool_size = 1024 * (u32::from((*bredr).max_acl_conn) + 2);
+        // A smaller pool runs out.
+        // See https://github.com/espressif/esp-idf/commit/38a277c8a71762d1f1649a37151f4767ef8a82a7.
+        let links = u32::from((*bredr).max_acl_conn);
+        let shared = if links > 1 { 4 * 1024 } else { 3 * 1024 };
+        (*bredr).mempool_size = shared + 1024 * links;
         (*bredr).mempool_ops = (&raw const MEMPOOL_OPS).cast_mut();
 
         let res = bredr_controller_init(bredr);

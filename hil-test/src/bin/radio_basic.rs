@@ -2,7 +2,7 @@
 //% CHIP_FILTER(no_ble):       wifi_driver_supported && !bt_driver_supported
 //% CHIP_FILTER(no_radio):     !wifi_driver_supported && !bt_driver_supported
 //% CHIP_FILTER(stable_wifi):  wifi_driver_supported
-//% CHIP_FILTER(has_wifi_ble): wifi_driver_supported && bt_driver_supported && !bt_bredr
+//% CHIP_FILTER(has_wifi_ble): wifi_driver_supported && bt_driver_supported
 //% CHIP_FILTER(has_wifi_bredr): wifi_driver_supported && bt_bredr
 
 //% FEATURES: unstable esp-alloc embassy
