@@ -715,6 +715,10 @@ pub mod dma {
             self.aes_dma.channel.rx.stop_transfer();
             self.aes_dma.channel.tx.stop_transfer();
 
+            // Reset the AES block to clear the key, as `release` does. `finish_transform` writes
+            // AES registers, so it runs before `aes_dma` drops and turns the AES clock off.
+            self.aes_dma.finish_transform();
+
             // SAFETY: This is Drop, we know that self.aes_dma and self.buf_view
             // won't be touched again.
             unsafe {
