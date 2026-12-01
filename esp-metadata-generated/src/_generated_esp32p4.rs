@@ -6500,6 +6500,10 @@ macro_rules! implement_peripheral_clocks {
             MipiDsi,
             /// PARL_IO peripheral clock signal
             ParlIo,
+            /// PARL_IO_RX peripheral clock signal
+            ParlIoRx,
+            /// PARL_IO_TX peripheral clock signal
+            ParlIoTx,
             /// PCNT peripheral clock signal
             Pcnt,
             /// PPA peripheral clock signal
@@ -6587,6 +6591,8 @@ macro_rules! implement_peripheral_clocks {
                 Self::Mcpwm1,
                 Self::MipiDsi,
                 Self::ParlIo,
+                Self::ParlIoRx,
+                Self::ParlIoTx,
                 Self::Pcnt,
                 Self::Ppa,
                 Self::Rmt,
@@ -6739,6 +6745,12 @@ macro_rules! implement_peripheral_clocks {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .soc_clk_ctrl2()
                         .modify(|_, w| w.parlio_apb_clk_en().bit(enable));
+                }
+                Peripheral::ParlIoRx => {
+                    let _ = enable;
+                }
+                Peripheral::ParlIoTx => {
+                    let _ = enable;
                 }
                 Peripheral::Pcnt => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -7033,6 +7045,16 @@ macro_rules! implement_peripheral_clocks {
                                 .rst_en_parlio_tx()
                                 .bit(reset)
                         });
+                }
+                Peripheral::ParlIoRx => {
+                    crate::peripherals::HP_SYS_CLKRST::regs()
+                        .hp_rst_en2()
+                        .modify(|_, w| w.rst_en_parlio_rx().bit(reset));
+                }
+                Peripheral::ParlIoTx => {
+                    crate::peripherals::HP_SYS_CLKRST::regs()
+                        .hp_rst_en2()
+                        .modify(|_, w| w.rst_en_parlio_tx().bit(reset));
                 }
                 Peripheral::Pcnt => {
                     crate::peripherals::HP_SYS_CLKRST::regs()

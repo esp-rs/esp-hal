@@ -1,6 +1,7 @@
 use super::PAD_CLK_SEL;
 use crate::{
     peripherals::{HP_SYS_CLKRST, LP_AON_CLKRST},
+    system::{Peripheral, PeripheralClockControl},
     time::Rate,
 };
 
@@ -73,11 +74,10 @@ pub(super) fn set_clock_enabled(tx: bool, enabled: bool) {
 }
 
 pub(super) fn set_reset(tx: bool, reset: bool) {
-    HP_SYS_CLKRST::regs().hp_rst_en2().modify(|_, w| {
-        if tx {
-            w.rst_en_parlio_tx().bit(reset)
-        } else {
-            w.rst_en_parlio_rx().bit(reset)
-        }
-    });
+    let peripheral = if tx {
+        Peripheral::ParlIoTx
+    } else {
+        Peripheral::ParlIoRx
+    };
+    PeripheralClockControl::set_reset(peripheral, reset);
 }
