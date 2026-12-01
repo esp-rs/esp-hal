@@ -2060,8 +2060,6 @@ macro_rules! define_clock_tree_types {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[cfg_attr(feature = "defmt", derive(defmt::Format))]
         pub enum XtalClkConfig {
-            /// 40 MHz
-            _40,
             /// 48 MHz
             _48,
         }
@@ -2069,7 +2067,6 @@ macro_rules! define_clock_tree_types {
             #[inline(always)]
             pub fn value(&self) -> u32 {
                 match self {
-                    XtalClkConfig::_40 => 40000000,
                     XtalClkConfig::_48 => 48000000,
                 }
             }
