@@ -85,9 +85,14 @@ mod unified_main;
 /// - `reclaimed`: Memory reclaimed from the esp-idf bootloader.
 /// - `uncached`: Use internal SRAM through the L1-bypass address range. The CPU does not cache this
 ///   memory. Only available on ESP32-P4.
+/// - `psram`: Use PSRAM. The start-up copies the initializer of the `static` into PSRAM, or zeroes
+///   the `static` with `zeroed`. Needs the `code-in-psram` option of esp-hal, and a chip whose
+///   PSRAM has its own address window, such as the ESP32-S31. If the statics do not fit in PSRAM,
+///   the start-up stops.
 ///
 /// Using both `rtc_fast` and `rtc_slow`, or `persistent` and `zeroed`, together is an error.
-/// `checked` on a `static`, or with `rtc_fast` or `rtc_slow`, is also an error.
+/// `checked` on a `static`, or with `rtc_fast` or `rtc_slow`, is also an error. `psram` with
+/// another memory option, `persistent`, or `checked`, is also an error.
 ///
 /// ## `persistent`
 ///
@@ -124,6 +129,12 @@ mod unified_main;
 ///
 /// #[ram(unstable(uncached, zeroed))]
 /// static mut UNCACHE_BSS: [u8; 8] = [0; 8];
+///
+/// #[ram(unstable(psram))]
+/// static mut PSRAM_DATA: [u8; 4] = [0x11, 0x22, 0x33, 0x44];
+///
+/// #[ram(unstable(psram, zeroed))]
+/// static mut PSRAM_BSS: [u8; 0x4000] = [0; 0x4000];
 /// ```
 ///
 /// See the `ram` example in `examples/qa` of the esp-hal repository for a full usage example.

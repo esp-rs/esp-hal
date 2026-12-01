@@ -21,13 +21,19 @@ use crate::{
 
 /// The PSRAM size the chip reports.
 pub(crate) static SIZE: AtomicUsize = AtomicUsize::new(0);
-/// The size in bytes of the code and read-only data at the start of PSRAM.
+/// The size in bytes of the code, read-only data, and initialized statics at the start of PSRAM.
 pub(crate) static CODE_SIZE: AtomicUsize = AtomicUsize::new(0);
 /// The flash offset of the booted app, for `flash_mmu_entry_offset`.
 pub(crate) static APP_OFFSET: AtomicU32 = AtomicU32::new(0);
 
 const FLASH_ENTRIES: u32 = property!("mmu.entry_num");
 const FLASH_WINDOW: u32 = memory_range!("IROM").start;
+
+unsafe extern "C" {
+    pub(crate) static _psram_data_start: u8;
+    pub(crate) static _psram_bss_start: u8;
+    pub(crate) static _psram_bss_end: u8;
+}
 
 /// Copies `len` bytes, a multiple of 4, from `src` to `dst`, both mapped and word-aligned.
 ///
@@ -299,4 +305,19 @@ fn copy_segments(flash: &mut FlashReader<'_>, app: u32, size: u32) {
     chip::cache_writeback(start, copied);
     chip::cache_invalidate_code(start, copied);
     CODE_SIZE.store(copied as usize, Ordering::Relaxed);
+
+    // User code must not see a PSRAM static that is not zeroed.
+    let bss_start = &raw const _psram_bss_start as u32;
+    let bss_end = &raw const _psram_bss_end as u32;
+    if bss_start < bss_end {
+        if bss_end > end {
+            stop();
+        }
+        let mut addr = bss_start;
+        while addr < bss_end {
+            unsafe { store_word(addr as *mut u32, 0) };
+            addr = add(addr, 4);
+        }
+        chip::cache_writeback(bss_start, sub(bss_end, bss_start));
+    }
 }

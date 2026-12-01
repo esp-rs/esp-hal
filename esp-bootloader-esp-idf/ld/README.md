@@ -70,6 +70,11 @@ A bootloader support crate provides `linkall.x`, which must:
   memory) and `_uncached_*` (ESP32-P4).
 - Place the input sections esp-hal and the runtime crates emit, including `.trap*`, `.rwtext*`,
   `.rtc_fast.*` / `.rtc_slow.*`, `.dram2_uninit*`, `.uncached.*` and `.espressif.metadata`.
+- With code in PSRAM, define `_psram_data_start`, `_psram_bss_start`, and `_psram_bss_end`. Place
+  `.psram.data*` after `.text`, in the same image segment. Place `.bss.psram*` after the code and
+  `.psram.data*`, in the window that the code runs from, before `.bss`. Without code in PSRAM,
+  `.psram.data*` and `.bss.psram*` must be empty. If the crate does not support code in PSRAM,
+  fail the link when `ESP_HAL_CODE_IN_PSRAM` is 1.
 - Respect the memory protection esp-hal sets up from these symbols (below).
 
 ### Memory protection

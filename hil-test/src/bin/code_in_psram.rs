@@ -25,6 +25,32 @@ static SWINT: Mutex<RefCell<Option<SoftwareInterrupt<'static, 2>>>> =
     Mutex::new(RefCell::new(None));
 static INTERRUPTS: AtomicU32 = AtomicU32::new(0);
 
+// 256 KiB, so the static spans several MMU pages.
+#[esp_hal::ram(unstable(psram, zeroed))]
+static mut PSRAM_BSS: [u32; 0x1_0000] = [0; 0x1_0000];
+
+// Not `mut`: the attribute accepts a static with interior mutability.
+#[esp_hal::ram(unstable(psram, zeroed))]
+static PSRAM_ATOMIC: AtomicU32 = AtomicU32::new(0);
+
+#[derive(bytemuck::Zeroable)]
+#[repr(C, align(64))]
+struct DmaBlock([u8; 4096]);
+
+#[esp_hal::ram(unstable(psram, zeroed))]
+static mut DMA_SOURCE: DmaBlock = DmaBlock([0; 4096]);
+
+#[esp_hal::ram(unstable(psram))]
+static mut PSRAM_DATA: [u32; 1024] = [0x5053_524D; 1024];
+
+#[esp_hal::ram(unstable(psram))]
+static mut DMA_DATA: DmaBlock = DmaBlock([0xA5; 4096]);
+
+unsafe extern "C" {
+    static _psram_code_end: u8;
+    static _psram_bss_end: u8;
+}
+
 #[inline(never)]
 fn in_text() -> u32 {
     unsafe { core::ptr::read_volatile(&RODATA[0]) }
@@ -70,7 +96,6 @@ fn booted_image(
 
 /// Returns the flash offset of a random 64 KiB block after the image in the booted partition. A
 /// random block spreads the wear of the tests over the partition.
-#[cfg(esp32s31)]
 fn scratch_block(flash: &mut esp_hal::flash::Flash<'_, esp_hal::Blocking>) -> u32 {
     const BLOCK: u32 = 0x1_0000;
     // The checksum and the hash after the last segment fit in the next block.
@@ -118,7 +143,7 @@ fn assert_pattern(words: &[u32], seed: u32, what: &str) {
 
 #[embedded_test::tests(default_timeout = 5)]
 mod tests {
-    use core::ptr::addr_of;
+    use core::ptr::{addr_of, addr_of_mut};
 
     #[cfg(esp32s31)]
     use esp_hal::{
@@ -172,10 +197,6 @@ mod tests {
         );
     }
 
-    fn booted_app_offset(flash: &mut Flash<'_, esp_hal::Blocking>) -> u32 {
-        booted_image(flash, |_, _, _, _| {}).0
-    }
-
     #[test]
     fn test_code_and_rodata_in_psram() {
         let _peripherals = esp_hal::init(esp_hal::Config::default());
@@ -220,8 +241,12 @@ mod tests {
         let psram = Psram::new(peripherals.PSRAM, PsramConfig::default());
 
         let (start, size) = psram.raw_parts();
-        assert!(start as u32 > in_text as *const () as u32);
-        assert!(start as u32 > addr_of!(RODATA) as u32);
+        // The heap starts at the page after the code and the statics, as the linker placed them.
+        let used = (addr_of!(_psram_code_end) as u32).max(addr_of!(_psram_bss_end) as u32);
+        assert_eq!(
+            start as u32,
+            used.next_multiple_of(property!("mmu.page_size"))
+        );
         // `Psram::size` is the whole chip.
         assert!(psram.size().is_power_of_two());
 
@@ -233,24 +258,149 @@ mod tests {
         assert_eq!(heap[words - 1], PATTERN);
     }
 
-    // Fails if a flash read changes PSRAM content that the data cache does not hold.
+    /// Asserts that `PSRAM_BSS` is all zero and above the code, then writes a pattern over all of
+    /// it.
+    ///
+    /// PSRAM keeps its content across the reset between two tests. The static is larger than the
+    /// cache, so most of the pattern is in PSRAM at the reset. The second test that calls this
+    /// function reads zeros only if the start-up zeroed the static.
+    fn assert_psram_bss_zeroed_then_write() {
+        let start = addr_of!(PSRAM_BSS) as u32;
+        assert!(in_window(start));
+        assert!(start >= addr_of!(_psram_code_end) as u32);
+
+        let words = unsafe { &mut *addr_of_mut!(PSRAM_BSS) };
+        assert_eq!(words.iter().position(|&w| w != 0), None);
+        fill_pattern(words, PATTERN);
+    }
+
     #[test]
-    fn test_heap_survives_flash_read() {
+    fn test_psram_static_is_zeroed_above_the_code() {
+        let _peripherals = esp_hal::init(esp_hal::Config::default());
+        assert_psram_bss_zeroed_then_write();
+        assert_eq!(PSRAM_ATOMIC.load(Ordering::Relaxed), 0);
+        PSRAM_ATOMIC.store(0x5053_524D, Ordering::Relaxed);
+        assert_eq!(PSRAM_ATOMIC.load(Ordering::Relaxed), 0x5053_524D);
+    }
+
+    #[test]
+    fn test_psram_static_is_zeroed_again() {
+        let _peripherals = esp_hal::init(esp_hal::Config::default());
+        assert_psram_bss_zeroed_then_write();
+    }
+
+    /// Asserts that `PSRAM_DATA` and `DMA_DATA` hold their initializers and are below
+    /// `_psram_code_end`, then overwrites them.
+    ///
+    /// The write to `PSRAM_BSS` pushes the overwritten statics out of the cache. The second test
+    /// that calls this function reads the initializers only if the start-up copied them again.
+    fn assert_psram_data_initialized_then_write() {
+        let words = unsafe { &mut *addr_of_mut!(PSRAM_DATA) };
+        let bytes = unsafe { &mut (*addr_of_mut!(DMA_DATA)).0 };
+        let code_end = addr_of!(_psram_code_end) as u32;
+        assert!(in_window(words.as_ptr() as u32));
+        assert!(in_window(bytes.as_ptr() as u32));
+        assert!(words.as_ptr_range().end as u32 <= code_end);
+        assert!(bytes.as_ptr_range().end as u32 <= code_end);
+
+        assert_eq!(words.iter().position(|&w| w != 0x5053_524D), None);
+        assert_eq!(bytes.iter().position(|&b| b != 0xA5), None);
+        words.fill(0);
+        bytes.fill(0);
+        fill_pattern(unsafe { &mut *addr_of_mut!(PSRAM_BSS) }, PATTERN);
+    }
+
+    #[test]
+    fn test_psram_static_has_its_initializer() {
+        let _peripherals = esp_hal::init(esp_hal::Config::default());
+        assert_psram_data_initialized_then_write();
+    }
+
+    #[test]
+    fn test_psram_static_has_its_initializer_again() {
+        let _peripherals = esp_hal::init(esp_hal::Config::default());
+        assert_psram_data_initialized_then_write();
+    }
+
+    // The CPU writes the source through the cache just before the transfer. The DMA then reads the
+    // written bytes only if the driver writes the cache back. The driver does so only for a buffer
+    // that it treats as PSRAM. Outside `psram_range`, the driver rejects the buffer.
+    #[cfg(all(dma_can_access_psram, dma_supports_mem2mem))]
+    #[test]
+    fn test_dma_reads_psram_static() {
+        use esp_hal::dma::{BurstConfig, ExternalBurstConfig, Mem2Mem};
+
+        let peripherals = esp_hal::init(esp_hal::Config::default());
+        let mem2mem = cfg_select! {
+            esp32s31 => Mem2Mem::new(peripherals.DMA_AXI_CH1),
+            _ => Mem2Mem::new(peripherals.DMA_CH0),
+        };
+        let (rx_buffer, rx_descriptors, _, tx_descriptors) = esp_hal::dma_buffers!(4096);
+        let mut mem2mem = mem2mem
+            .with_descriptors(
+                rx_descriptors,
+                tx_descriptors,
+                BurstConfig {
+                    external_memory: ExternalBurstConfig::Size64,
+                    internal_memory: Default::default(),
+                },
+            )
+            .unwrap();
+
+        let source = unsafe { &mut (*addr_of_mut!(DMA_SOURCE)).0 };
+        assert!(in_window(source.as_ptr() as u32));
+        for (i, byte) in source.iter_mut().enumerate() {
+            *byte = (i as u8).wrapping_mul(31).wrapping_add(7);
+        }
+
+        mem2mem
+            .start_transfer(rx_buffer, source)
+            .unwrap()
+            .wait()
+            .unwrap();
+
+        for (i, &byte) in rx_buffer.iter().enumerate() {
+            assert_eq!(byte, (i as u8).wrapping_mul(31).wrapping_add(7));
+        }
+
+        let initialized = unsafe { &mut (*addr_of_mut!(DMA_DATA)).0 };
+        mem2mem
+            .start_transfer(rx_buffer, initialized)
+            .unwrap()
+            .wait()
+            .unwrap();
+
+        assert_eq!(rx_buffer.iter().position(|&b| b != 0xA5), None);
+    }
+
+    // The heap and a PSRAM static keep their content over a flash erase, a write, and a read.
+    #[test]
+    fn test_psram_survives_flash_operations() {
+        const BLOCK: u32 = 0x1_0000;
+
         let peripherals = esp_hal::init(esp_hal::Config::default());
         hil_test::init_logger!(peripherals);
         let psram = Psram::new(peripherals.PSRAM, PsramConfig::default());
         let mut flash = Flash::new(peripherals.FLASH, Config::default()).unwrap();
-        let app = booted_app_offset(&mut flash);
+        let block = scratch_block(&mut flash);
 
         let (start, _) = psram.raw_parts();
         let heap = unsafe { core::slice::from_raw_parts_mut(start as *mut u32, UNCACHED_WORDS) };
         let seed = fresh_seed();
         fill_pattern(heap, seed);
+        let words = unsafe { &mut *addr_of_mut!(PSRAM_BSS) };
+        fill_pattern(words, PATTERN);
 
+        let data = [PATTERN; 64];
+        unsafe {
+            flash.erase(block, block + BLOCK).unwrap();
+            flash.write(block, &data).unwrap();
+        }
         let mut buffer = [0u32; 4096];
-        flash.read(app, &mut buffer).unwrap();
+        flash.read(block, &mut buffer).unwrap();
 
-        assert_pattern(heap, seed, "the heap after a flash read");
+        assert_pattern(heap, seed, "the heap after the flash operations");
+        assert_pattern(words, PATTERN, "PSRAM_BSS after the flash operations");
     }
 
     #[test]

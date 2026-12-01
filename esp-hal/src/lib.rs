@@ -680,6 +680,15 @@ pub mod __macro_implementation {
 
     pub const fn assert_is_uninit<T: super::Uninit>() {}
 
+    // A PSRAM static needs the code-in-PSRAM start-up, which maps PSRAM before `main`, then copies
+    // or zeroes the static.
+    #[instability::unstable]
+    pub const fn assert_psram_available() {
+        if !cfg!(code_in_psram) {
+            core::panic!("`ram(unstable(psram))` needs the `code-in-psram` option");
+        }
+    }
+
     #[cfg(feature = "rt")]
     #[cfg(riscv)]
     pub use esp_riscv_rt::entry as __entry;

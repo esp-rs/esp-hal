@@ -13,6 +13,12 @@
         `esp-hal` will try to automatically detect the best option, but manual configuration is also possible and more reliable.")
 )]
 #![doc = ""]
+#![cfg_attr(
+    psram_supports_code_in_psram,
+    doc = "With `code-in-psram`, the start-up starts PSRAM and runs the code from it. \
+           `#[ram(unstable(psram))]` places a static in PSRAM."
+)]
+#![doc = ""]
 //! ## Examples
 //!
 //! ### PSRAM as heap memory
@@ -95,15 +101,34 @@ const EXTMEM_ORIGIN: usize = property!("psram.extmem_origin");
 static MAPPED_PSRAM_START: AtomicUsize = AtomicUsize::new(0);
 static MAPPED_PSRAM_END: AtomicUsize = AtomicUsize::new(0);
 
+/// Returns the range that `Psram::raw_parts` gives: the PSRAM after the code and the PSRAM statics.
 #[inline(always)]
-pub(crate) fn psram_range() -> Range<usize> {
+pub(crate) fn psram_heap_range() -> Range<usize> {
     let end = MAPPED_PSRAM_END.load(Ordering::Acquire);
     let start = MAPPED_PSRAM_START.load(Ordering::Relaxed);
     if end < start { 0..0 } else { start..end }
 }
 
+/// Returns the addresses that hold data in PSRAM: the heap, and with code in PSRAM the PSRAM
+/// statics before it. DMA treats a buffer in this range as PSRAM.
+#[inline(always)]
+pub(crate) fn psram_range() -> Range<usize> {
+    let heap = psram_heap_range();
+    cfg_select! {
+        code_in_psram => {
+            let start = &raw const code_in_psram::_psram_data_start as usize;
+            if heap.is_empty() {
+                start..&raw const code_in_psram::_psram_bss_end as usize
+            } else {
+                start..heap.end
+            }
+        }
+        _ => heap,
+    }
+}
+
 /// Returns whether PSRAM holds anything that must survive a sleep. That is the heap, or with code
-/// in PSRAM the code, even when the heap is empty.
+/// in PSRAM the code and the PSRAM statics. These are there even when the heap is empty.
 #[allow(unused, reason = "only the sleep code of some chips calls it")]
 #[inline(always)]
 pub(crate) fn in_use() -> bool {
@@ -124,19 +149,22 @@ pub struct Psram {
 }
 
 /// Records the PSRAM that the start-up started. [`Psram::raw_parts`] returns the range after the
-/// code.
+/// code and the PSRAM statics.
 #[cfg(code_in_psram)]
 pub(crate) fn adopt_started_psram() {
     const PAGE: usize = property!("mmu.page_size");
 
     let size = code_in_psram::SIZE.load(Ordering::Relaxed);
-    let code_size = code_in_psram::CODE_SIZE.load(Ordering::Relaxed);
-    let start = EXTMEM_ORIGIN + code_size.next_multiple_of(PAGE);
+    let end = EXTMEM_ORIGIN + size;
+    let bss_end = &raw const code_in_psram::_psram_bss_end as usize;
+    let code_end = EXTMEM_ORIGIN + code_in_psram::CODE_SIZE.load(Ordering::Relaxed);
+    let used = code_end.max(bss_end);
+    let start = used.next_multiple_of(PAGE);
     info!("PSRAM size: {} MB", size / 1_024 / 1_024);
     if crate::efuse::flash_encryption() {
         warn!("The code copied to PSRAM is plaintext: esp-hal does not encrypt PSRAM");
     }
-    unsafe { set_psram_range(start..EXTMEM_ORIGIN + size) };
+    unsafe { set_psram_range(start..end) };
 }
 
 impl Psram {
@@ -175,10 +203,10 @@ impl Psram {
     #[cfg_attr(
         psram_supports_code_in_psram,
         doc = "\n\nWith `code-in-psram`, the range is smaller than the PSRAM, because the",
-        doc = "start-up uses the beginning of PSRAM for the code."
+        doc = "start-up uses the beginning of PSRAM for the code and the PSRAM statics."
     )]
     pub fn raw_parts(&self) -> (*mut u8, usize) {
-        let range = psram_range();
+        let range = psram_heap_range();
         (range.start as *mut u8, range.end - range.start)
     }
 
