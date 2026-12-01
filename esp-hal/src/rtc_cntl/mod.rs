@@ -127,6 +127,8 @@ unstable_module! {
     #[cfg(modem_retention = "regdma")]
     #[doc(hidden)]
     pub mod regdma;
+    #[cfg(esp32c6)]
+    pub mod brownout;
 }
 
 cfg_select! {
