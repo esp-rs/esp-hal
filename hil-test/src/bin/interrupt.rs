@@ -101,7 +101,8 @@ mod tests {
         Context { sw0_trigger_addr }
     }
 
-    // Runs from RAM, so the result does not depend on where the code lands in flash.
+    // Stay in RAM until `LAST_PERF` is stored. That store is after the counter stops, and a flash
+    // fetch before the stop is part of the cycle count.
     #[esp_hal::ram]
     #[rustfmt::skip]
     fn trigger_interrupt(sw0_trigger_addr: u32) {
@@ -122,9 +123,13 @@ mod tests {
                     li {bit}, 1                   # Flip flag (bit 0)
                     csrrwi x0, 0x7e1, 1           # enable timer
                     sw {bit}, 0({addr})           # trigger FROM_CPU_INTR2
+                1:
+                    lw {bit}, 0({perf})
+                    beqz {bit}, 1b
                 ",
                 options(nostack),
                 addr = in(reg) sw0_trigger_addr,
+                perf = in(reg) &raw const LAST_PERF,
                 bit = out(reg) _,
             )
         }
