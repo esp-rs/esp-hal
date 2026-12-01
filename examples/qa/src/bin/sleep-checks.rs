@@ -237,7 +237,7 @@ fn sleep_and_check(
 }
 
 /// The values of `fs0`-`fs11` while a sleep request runs.
-#[cfg(target_feature = "f")]
+#[cfg(riscv_has_f)]
 const FPU_PATTERN: [u32; 12] = [
     0x3F80_0001,
     0x4000_0002,
@@ -255,7 +255,7 @@ const FPU_PATTERN: [u32; 12] = [
 
 /// The value of `fcsr` while a sleep request runs: every exception flag set, and the default
 /// rounding mode. Code that runs in the request can only set flags, so the value stays.
-#[cfg(target_feature = "f")]
+#[cfg(riscv_has_f)]
 const FCSR_PATTERN: u32 = 0x1F;
 
 /// Runs `f` with [`FPU_PATTERN`] in `fs0`-`fs11` and [`FCSR_PATTERN`] in `fcsr`, and checks them
@@ -263,7 +263,7 @@ const FCSR_PATTERN: u32 = 0x1F;
 ///
 /// The registers are callee-saved, so a call must keep them. `f` runs from the assembly, because
 /// the compiler would not keep a value in a chosen register across a Rust call.
-#[cfg(target_feature = "f")]
+#[cfg(riscv_has_f)]
 fn with_fpu_pattern<F>(f: F) -> Result<(), &'static str>
 where
     F: FnOnce() -> Result<(), &'static str>,
@@ -360,7 +360,7 @@ where
     }
 }
 
-#[cfg(not(target_feature = "f"))]
+#[cfg(not(riscv_has_f))]
 fn with_fpu_pattern(f: impl FnOnce() -> Result<(), &'static str>) -> Result<(), &'static str> {
     f()
 }
@@ -451,7 +451,7 @@ fn app_core_entry() -> ! {
 
 /// The registers that [`wait_with_caller_saved_pattern`] holds a pattern in, in the order of the
 /// pattern.
-#[cfg(all(multi_core, target_feature = "f"))]
+#[cfg(all(multi_core, riscv_has_f))]
 const CALLER_SAVED: [&str; 35] = [
     "t0", "t1", "t2", "t3", "t4", "t5", "t6", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
     "ft0", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6", "ft7", "ft8", "ft9", "ft10", "ft11", "fa0",
@@ -464,7 +464,7 @@ const CALLER_SAVED: [&str; 35] = [
 /// Core 1's request runs the sleep in the IPC handler of this core. The handler interrupts the
 /// wait loop, so the loop's registers must come back as they were. The wait has no timeout: the
 /// watchdog resets a sleep that does not return.
-#[cfg(all(multi_core, target_feature = "f"))]
+#[cfg(all(multi_core, riscv_has_f))]
 fn wait_with_caller_saved_pattern() -> Result<(), &'static str> {
     const _: () = assert!(IDLE == 0);
 
@@ -589,7 +589,7 @@ fn request_on_core1(board: &mut Board<'_>) -> Result<(), &'static str> {
         board.core1_started = true;
     }
     cfg_select! {
-        target_feature = "f" => wait_with_caller_saved_pattern()?,
+        riscv_has_f => wait_with_caller_saved_pattern()?,
         _ => {
             COMMAND.store(SLEEP, Ordering::Release);
             let end = Instant::now() + Duration::from_secs(1);

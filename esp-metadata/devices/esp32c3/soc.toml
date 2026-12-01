@@ -365,3 +365,4 @@ controller = "btdm"
 [device.phy]
 combo_module = true
 backed_up_digital_register_count = 21
+hw_freq_hop = true

@@ -24,10 +24,9 @@ MEMORY
     UNCACHE (RW) : ORIGIN = 0x8FF00000 + RESERVED_L2_CACHE, LENGTH = 0xADFC0 - RESERVED_L2_CACHE
 
     /* Memory available after the 2nd stage bootloader finishes.
-       Upper bound is __stack_app = 0x4ffbefc0.
-       Source: esp-idf C:\_Espressif\esp-idf\components\bootloader\subproject\main\ld\esp32p4\bootloader.memory.ld.in
+       See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32p4/bootloader.memory.ld.in#L66-L84>.
     */
-    dram2_seg ( RW ): ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x4ffbefc0 - (ORIGIN(RAM) + LENGTH(RAM))
+    dram2_seg ( RW ): ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x4ffbcfc0 - (ORIGIN(RAM) + LENGTH(RAM))
 
     /* External flash (XIP via cache); +0x20 skips the IDF app image header.
        The MMU maps up to 1024 pages of 64 KB of NOR flash, 64 MB from 0x40000000.

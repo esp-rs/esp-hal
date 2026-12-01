@@ -462,3 +462,4 @@ requires_fast_cpu = true
 
 [device.phy]
 combo_module = true
+hw_freq_hop = true

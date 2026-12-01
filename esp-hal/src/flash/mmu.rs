@@ -278,6 +278,15 @@ pub(super) fn drom_entries() -> Range<u32> {
 /// The flash offset that a DROM entry maps, or `None` when the entry is
 /// outside the DROM window, invalid, or maps PSRAM.
 pub(super) fn drom_entry_offset(entry_id: u32) -> Option<u32> {
+    // With code in PSRAM, flash is unmapped. The last DROM entry mapped the app's first page, and
+    // the start-up saved its offset.
+    #[cfg(code_in_psram)]
+    if entry_id == drom_entries().end - 1 {
+        return Some(
+            crate::psram::code_in_psram::APP_OFFSET.load(portable_atomic::Ordering::Relaxed),
+        );
+    }
+
     (drom_entries().contains(&entry_id)
         && entry_is_valid(entry_id)
         && entry_is_flash_mapping(entry_id))
@@ -306,7 +315,8 @@ fn all_entries() -> Range<u32> {
     }
 }
 
-fn mmu_page_size() -> u32 {
+#[inline(always)]
+pub(crate) fn mmu_page_size() -> u32 {
     cfg_select! {
         not(soc_has_mmu_table) => indexed::mmu_page_size(),
         // The C2 page size is configurable (IDF `mmu_ll_get_page_size`).
@@ -368,6 +378,7 @@ fn set_entry_invalid(entry_id: u32) {
 mod indexed {
     use crate::peripherals::SPI0;
 
+    #[inline(always)]
     pub(super) fn mmu_page_size() -> u32 {
         let code = mmu_page_size_code();
         cfg_select! {
@@ -377,6 +388,7 @@ mod indexed {
         }
     }
 
+    #[inline(always)]
     fn mmu_page_size_code() -> u32 {
         let ctrl = SPI0::regs().mmu_power_ctrl().read();
         cfg_select! {

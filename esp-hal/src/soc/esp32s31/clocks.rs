@@ -11,12 +11,8 @@
 use crate::{
     peripherals::{HP_ALIVE_SYS, HP_SYS, HP_SYS_CLKRST, LP_AON_CLK_RST, MODEM_LPCON, PMU},
     soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    system::multi_core::ParkGuard,
 };
-
-/// The crystal frequency in MHz. The S31 supports only a 40 MHz crystal (`SOC_XTAL_SUPPORT_40M`).
-///
-/// Light sleep uses this constant, because `xtal_clk_frequency` does not run from RAM.
-pub(crate) const XTAL_MHZ: u32 = 40;
 
 define_clock_tree_types!();
 
@@ -39,9 +35,11 @@ pub enum CpuClock {
 }
 
 impl CpuClock {
+    const PRESET_MPLL: MpllClkConfig = MpllClkConfig::_400;
+
     const PRESET_160: ClockConfig = ClockConfig {
         cpu_root_clk: Some(CpuRootClkConfig::Cpll),
-        mpll_clk: Some(MpllClkConfig::_400),
+        mpll_clk: Some(Self::PRESET_MPLL),
         cpu_clk: Some(CpuClkConfig::new(1)),
         mem_clk: Some(MemClkConfig::new(0)), // Max 160 MHz
         sys_clk: Some(SysClkConfig::new(1)), // Max ~320/3 MHz
@@ -59,7 +57,7 @@ impl CpuClock {
     };
     const PRESET_240: ClockConfig = ClockConfig {
         cpu_root_clk: Some(CpuRootClkConfig::PllF240m),
-        mpll_clk: Some(MpllClkConfig::_400),
+        mpll_clk: Some(Self::PRESET_MPLL),
         cpu_clk: Some(CpuClkConfig::new(0)),
         mem_clk: Some(MemClkConfig::new(1)), // Max 160 MHz
         sys_clk: Some(SysClkConfig::new(2)), // Max ~320/3 MHz
@@ -77,7 +75,7 @@ impl CpuClock {
     };
     const PRESET_320: ClockConfig = ClockConfig {
         cpu_root_clk: Some(CpuRootClkConfig::Cpll),
-        mpll_clk: Some(MpllClkConfig::_400),
+        mpll_clk: Some(Self::PRESET_MPLL),
         cpu_clk: Some(CpuClkConfig::new(0)),
         mem_clk: Some(MemClkConfig::new(1)), // Max 160 MHz
         sys_clk: Some(SysClkConfig::new(2)), // Max ~320/3 MHz
@@ -272,29 +270,70 @@ pub(crate) fn recalibrate_cpll(clocks: &ClockTree) {
 
 // MPLL_CLK
 
-fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
-    let mpll_mhz = en.then(|| unwrap!(clocks.mpll_clk).value() / 1_000_000);
-    if let Some(mpll_mhz) = mpll_mhz {
-        psram_phy_ldo_init();
-
-        // Keep PLL_F25M and PLL_F50M at 25 and 50 MHz.
-        HP_SYS_CLKRST::regs()
-            .ref_25m_ctrl0()
-            .modify(|_, w| unsafe { w.clk_div_num().bits((mpll_mhz / 25 - 1) as u8) });
-        HP_SYS_CLKRST::regs()
-            .ref_50m_ctrl0()
-            .modify(|_, w| unsafe { w.clk_div_num().bits((mpll_mhz / 50 - 1) as u8) });
-
-        // Clock source of 25/50MHz dividers.
-        HP_SYS_CLKRST::regs()
-            .ref_500m_ctrl0()
-            .modify(|_, w| w.sel().set_bit()); // MPLL
+/// Returns the PLL_F25M divider, the PLL_F50M divider, and the MPLL feedback divider for `mpll`.
+///
+/// PLL_F25M and PLL_F50M = MPLL / (div + 1). [`set_mpll_frequency`] gives the MPLL formula.
+#[inline(always)]
+const fn mpll_dividers(mpll: MpllClkConfig) -> (u8, u8, u8) {
+    match mpll {
+        MpllClkConfig::_400 => (15, 7, 19),
+        MpllClkConfig::_500 => (19, 9, 24),
     }
+}
 
-    set_mpll_power(en);
+/// Sets the PLL_F25M and PLL_F50M dividers for the MPLL rate `mpll`.
+#[inline(always)]
+fn set_mpll_dividers(mpll: MpllClkConfig) {
+    let (div_25m, div_50m, _) = mpll_dividers(mpll);
+    HP_SYS_CLKRST::regs()
+        .ref_25m_ctrl0()
+        .modify(|_, w| unsafe { w.clk_div_num().bits(div_25m) });
+    HP_SYS_CLKRST::regs()
+        .ref_50m_ctrl0()
+        .modify(|_, w| unsafe { w.clk_div_num().bits(div_50m) });
+    HP_SYS_CLKRST::regs()
+        .ref_500m_ctrl0()
+        .modify(|_, w| w.sel().set_bit());
+}
 
-    if let Some(mpll_mhz) = mpll_mhz {
-        set_mpll_frequency(mpll_mhz);
+/// Starts the MPLL at `mpll`. The function is inlined and cannot panic, for the code-in-PSRAM
+/// start-up.
+#[inline(always)]
+fn start_mpll(mpll: MpllClkConfig) {
+    psram_phy_ldo_init();
+    set_mpll_dividers(mpll);
+    set_mpll_power(true);
+    set_mpll_frequency(mpll);
+}
+
+/// Moves the running MPLL to `mpll`, and keeps PLL_F25M and PLL_F50M at 25 and 50 MHz.
+///
+/// The PSRAM retime calls this function with the caches suspended, so the function is inlined.
+#[inline(always)]
+pub(crate) fn set_mpll_rate(mpll: MpllClkConfig) {
+    set_mpll_dividers(mpll);
+    set_mpll_power(false);
+    set_mpll_power(true);
+    set_mpll_frequency(mpll);
+}
+
+fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
+    if en {
+        start_mpll(unwrap!(clocks.mpll_clk));
+    } else {
+        set_mpll_power(false);
+    }
+}
+
+#[inline(always)]
+fn configure_mpll_clk_early_impl(_clocks: &mut ClockTree, _config: MpllClkConfig) {
+    // Configuration applied in enable_mpll_clk_early_impl
+}
+
+#[inline(always)]
+fn enable_mpll_clk_early_impl(clocks: &mut ClockTree) {
+    if let Some(config) = clocks.mpll_clk {
+        start_mpll(config);
     }
 }
 
@@ -328,15 +367,16 @@ pub(crate) fn set_mpll_power(on: bool) {
     });
 }
 
-/// Programs the MPLL to `mpll_mhz` and waits for its calibration to end.
+/// Programs the MPLL to `mpll` and waits for its calibration to end.
 ///
 /// MPLL = XTAL * (fb_div + 1) / (ref_div + 1), with ref_div 1.
 ///
 /// Ref: [IDF `clk_ll_mpll_set_config` (esp32s31)](https://github.com/espressif/esp-idf/blob/27506a49bc919926f546e325d5f5334ba23db316/components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h#L527-L545)
 ///
-/// Light sleep calls this function with the caches suspended, so the function must be inlined.
+/// Callers run with the caches suspended or before the code is in PSRAM. So the function is
+/// inlined, cannot panic, and calls only RAM code.
 #[inline(always)]
-pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
+pub(crate) fn set_mpll_frequency(mpll: MpllClkConfig) {
     // Analog settings IDF writes before each calibration.
     regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field(3);
     regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field(1);
@@ -351,12 +391,10 @@ pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
     HP_SYS_CLKRST::regs()
         .ana_pll_ctrl0()
         .modify(|_, w| w.mspi_cal_stop().clear_bit());
-    let ref_div = 1;
-    // The arithmetic wraps, because the overflow panic path is in flash.
-    let fb_div = (mpll_mhz.wrapping_mul(ref_div + 1) / XTAL_MHZ).wrapping_sub(1);
+    let (_, _, fb_div) = mpll_dividers(mpll);
     LP_AON_CLK_RST::regs()
         .mspi_div()
-        .modify(|_, w| unsafe { w.mspi_fb_div().bits(fb_div as u8) });
+        .modify(|_, w| unsafe { w.mspi_fb_div().bits(fb_div) });
     while HP_SYS_CLKRST::regs()
         .ana_pll_ctrl0()
         .read()
@@ -370,24 +408,66 @@ pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
         .modify(|_, w| w.mspi_cal_stop().set_bit());
 }
 
-/// Returns the MPLL frequency in MHz that the clock tree holds, or `None` if no clock uses the
-/// MPLL.
+/// Returns the MPLL rate that the clock tree holds, or `None` if no clock uses the MPLL.
 ///
 /// The rate comes from the clock tree and not from the dividers, so that a calibration cannot
 /// change it.
-pub(crate) fn requested_mpll_mhz(clocks: &ClockTree) -> Option<u32> {
-    (clocks.mpll_clk_refcount > 0).then(|| unwrap!(clocks.mpll_clk).value() / 1_000_000)
+pub(crate) fn requested_mpll(clocks: &ClockTree) -> Option<MpllClkConfig> {
+    (clocks.mpll_clk_refcount > 0).then(|| unwrap!(clocks.mpll_clk))
 }
 
+/// Returns whether PSRAM runs from the MPLL.
+fn psram_on_mpll(clocks: &ClockTree) -> bool {
+    clocks.psram_function_clock_refcount[PsramInstance::Psram as usize] > 0
+        && clocks.psram_function_clock[PsramInstance::Psram as usize]
+            == Some(PsramFunctionClockConfig::Mpll)
+}
+
+/// Changes the rate of `MPLL_CLK` while a [`ParkGuard`] keeps the other core parked.
+///
+/// PSRAM on the MPLL moves to the timing for the new rate. [`CpuControl::park_other_core`] returns
+/// the guard. The guard does not park a core if the other core does not run.
+///
+/// The function takes the clock tree lock. The park must come before that lock, because a core
+/// that waits for the lock with masked interrupts never parks.
+///
+/// # Panics
+///
+/// Panics if PSRAM runs from the MPLL and the other core runs. With PSRAM on the MPLL, the function
+/// also panics if esp-hal is built at `opt-level` 0 or 1. See
+/// [Optimization level](crate#optimization-level).
+///
+/// [`CpuControl::park_other_core`]: crate::system::CpuControl::park_other_core
+#[instability::unstable]
+pub fn configure_mpll_clk_parked(config: MpllClkConfig, _parked: &ParkGuard<'_>) {
+    ClockTree::with(|clocks| configure_mpll_clk(clocks, config));
+}
+
+/// Changes the rate of a running MPLL. PSRAM on the MPLL moves to the timing for the new rate.
+///
+/// PLL_F25M and PLL_F50M follow the rate, and stop while the MPLL restarts. Ethernet and SDMMC set
+/// fixed dividers from the MPLL rate and do not follow a later change.
 fn configure_mpll_clk_impl(
-    _clocks: &mut ClockTree,
-    _old_config: Option<MpllClkConfig>,
-    _new_config: MpllClkConfig,
+    clocks: &mut ClockTree,
+    old_config: Option<MpllClkConfig>,
+    new_config: MpllClkConfig,
 ) {
-    // Configuration applied in enable_mpll_clk_impl
+    // A stopped MPLL takes its rate in enable_mpll_clk_impl.
+    let Some(old_config) = old_config else {
+        return;
+    };
+    if clocks.mpll_clk_refcount == 0 || old_config == new_config {
+        return;
+    }
+    if psram_on_mpll(clocks) {
+        crate::psram::implem::follow_mpll_rate(new_config);
+    } else {
+        set_mpll_rate(new_config);
+    }
 }
 
 /// Programs the PMU external LDO regulators for the MSPI PHY.
+#[inline(always)]
 fn psram_phy_ldo_init() {
     // Limit inrush current while the output cap charges; keep ripple
     // suppression (voltage detector) enabled.
@@ -431,13 +511,15 @@ fn ldo_voltage_to_params(voltage_mv: u16) -> (u8, u8) {
     let mut min_voltage_diff = 400_000_000;
     let mut matched_dref = 0;
     let mut matched_mul = 0;
-    for dref_val in 0..16 {
+    let mut dref_val = 0;
+    while dref_val < 16 {
         let vref_20 = if dref_val < 9 {
             10 + dref_val
         } else {
             20 + (dref_val - 9) * 2
         };
-        for mul_val in 0..8 {
+        let mut mul_val = 0;
+        while mul_val < 8 {
             let vout_80000000 = (vref_20 * K_1000 + 20 * VOS_1000) * (4000 + mul_val * C_1000);
             let diff = (voltage_mv as u32 * 80000).abs_diff(vout_80000000);
             if diff < min_voltage_diff {
@@ -445,7 +527,9 @@ fn ldo_voltage_to_params(voltage_mv: u16) -> (u8, u8) {
                 matched_dref = dref_val as u8;
                 matched_mul = mul_val as u8;
             }
+            mul_val += 1;
         }
+        dref_val += 1;
     }
 
     (matched_dref, matched_mul)
@@ -904,10 +988,7 @@ impl PsramInstance {
     // PSRAM_FUNCTION_CLOCK
 
     fn enable_function_clock_impl(self, _clocks: &mut ClockTree, en: bool) {
-        HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| {
-            w.pll_clk_en().bit(en);
-            w.core_clk_en().bit(en)
-        });
+        gate_psram_clock(en);
     }
 
     fn configure_function_clock_impl(
@@ -916,14 +997,41 @@ impl PsramInstance {
         _old_config: Option<PsramFunctionClockConfig>,
         new_config: PsramFunctionClockConfig,
     ) {
-        HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| unsafe {
-            w.clk_src_sel().bits(match new_config {
-                PsramFunctionClockConfig::Xtal => 0,
-                PsramFunctionClockConfig::Mpll => 1,
-                PsramFunctionClockConfig::Cpll => 2,
-            })
-        });
+        select_psram_clock(new_config);
     }
+
+    #[inline(always)]
+    fn enable_function_clock_early_impl(self, _clocks: &mut ClockTree) {
+        gate_psram_clock(true);
+    }
+
+    #[inline(always)]
+    fn configure_function_clock_early_impl(
+        self,
+        _clocks: &mut ClockTree,
+        config: PsramFunctionClockConfig,
+    ) {
+        select_psram_clock(config);
+    }
+}
+
+#[inline(always)]
+fn gate_psram_clock(en: bool) {
+    HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| {
+        w.pll_clk_en().bit(en);
+        w.core_clk_en().bit(en)
+    });
+}
+
+#[inline(always)]
+fn select_psram_clock(config: PsramFunctionClockConfig) {
+    HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| unsafe {
+        w.clk_src_sel().bits(match config {
+            PsramFunctionClockConfig::Xtal => 0,
+            PsramFunctionClockConfig::Mpll => 1,
+            PsramFunctionClockConfig::Cpll => 2,
+        })
+    });
 }
 
 impl PcntInstance {

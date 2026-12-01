@@ -19,6 +19,10 @@ name              = "alloc_psram"
 harness           = false
 
 [[bin]]
+name              = "code_in_psram"
+harness           = false
+
+[[bin]]
 name              = "crypto"
 harness           = false
 
@@ -110,6 +114,7 @@ harness           = false
 
 [dependencies]
 allocator-api2    = { version = "0.3.0", default-features = false, features = ["alloc"] }
+bytemuck           = { version = "1.24", features = ["derive"] }
 critical-section   = "1"
 defmt              = "1.1"
 rtt-target         = { version = "0.6.2", features = ["defmt"], optional = true }

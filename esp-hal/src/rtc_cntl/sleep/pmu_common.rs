@@ -70,7 +70,7 @@ impl SleepTimeConfig {
 /// registers and not the ROM helper, because the return of a call dirties the cache again.
 #[procmacros::ram(unstable(checked))]
 #[cfg(soc_internal_memory_cached)]
-fn writeback_data_cache() {
+pub(crate) fn writeback_data_cache() {
     // `CACHE_MAP_L1_DCACHE` of `esp32p4/rom/cache.h`.
     const L1_DATA_CACHE: u8 = 1 << 4;
 

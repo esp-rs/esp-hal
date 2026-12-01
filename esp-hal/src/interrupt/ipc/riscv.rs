@@ -80,9 +80,19 @@ fn install_core(core: Cpu) {
 unsafe extern "C" fn ipc_handler<const CORE: usize>() {
     core::arch::naked_asm!(
         "
+        .cfi_startproc
+        # A trap enters here: the interrupted code continues at `mepc` (DWARF register 0x1341),
+        # and the registers that the CFI does not name keep their values.
+        .cfi_signal_frame
+        .cfi_return_column 0x1341
+        .cfi_same_value 0x1341
         csrw mscratch, t0
+        # `mscratch` is DWARF register 0x1340.
+        .cfi_register t0, 0x1340
         addi sp, sp, -16
+        .cfi_def_cfa_offset 16
         sw   t1, 0(sp)
+        .cfi_offset t1, -16
 
         # Load the address of `STATE[CORE]`.
         la t1, {state} + {base}
@@ -107,28 +117,38 @@ unsafe extern "C" fn ipc_handler<const CORE: usize>() {
         sw   zero, {pending_context_switch}(t1)
 
         lw   t1, 0(sp)
+        .cfi_remember_state
+        .cfi_same_value t1
         addi sp, sp, 16
+        .cfi_def_cfa_offset 0
 
         beqz t0, 2f
         # The context switch handler restores t0 from mscratch and returns with mret.
         jr   t0
     2:
         csrr t0, mscratch
+        .cfi_same_value t0
         mret
 
     3:
+        .cfi_restore_state
         # `drain_handler` takes the state from `t1`, and may clobber `ra`, `t0` and `t1`.
         sw   ra, 4(sp)
+        .cfi_offset ra, -12
         la   t0, {drain_handler}
         jalr ra, 0(t0)
         lw   ra, 4(sp)
+        .cfi_same_value ra
         la   t1, {state} + {base}
         j    1b
 
     4:
         lw   t1, 0(sp)
+        .cfi_same_value t1
         addi sp, sp, 16
+        .cfi_def_cfa_offset 0
         j    2b
+        .cfi_endproc
         ",
         state = sym STATE,
         base = const CORE * size_of::<CoreState>(),
@@ -145,37 +165,59 @@ unsafe extern "C" fn ipc_handler<const CORE: usize>() {
 // registers. Without it, it turns the FPU off, so that an FPU instruction in a request traps. The
 // hardware does not change `mstatus.FS` on a trap or on `mret`.
 
-#[cfg(all(target_feature = "f", feature = "float-save-restore"))]
+#[cfg(float_save_restore)]
 macro_rules! drain_fpu_enter {
     () => {
         "
         frcsr t0
         sw   t0, 56(sp)
+        # `fcsr` is CSR 0x003, DWARF register 0x1003.
+        .cfi_offset 0x1003, 56 - {frame}
         fsw  ft0, 60(sp)
+        .cfi_offset ft0, 60 - {frame}
         fsw  ft1, 64(sp)
+        .cfi_offset ft1, 64 - {frame}
         fsw  ft2, 68(sp)
+        .cfi_offset ft2, 68 - {frame}
         fsw  ft3, 72(sp)
+        .cfi_offset ft3, 72 - {frame}
         fsw  ft4, 76(sp)
+        .cfi_offset ft4, 76 - {frame}
         fsw  ft5, 80(sp)
+        .cfi_offset ft5, 80 - {frame}
         fsw  ft6, 84(sp)
+        .cfi_offset ft6, 84 - {frame}
         fsw  ft7, 88(sp)
+        .cfi_offset ft7, 88 - {frame}
         fsw  ft8, 92(sp)
+        .cfi_offset ft8, 92 - {frame}
         fsw  ft9, 96(sp)
+        .cfi_offset ft9, 96 - {frame}
         fsw  ft10, 100(sp)
+        .cfi_offset ft10, 100 - {frame}
         fsw  ft11, 104(sp)
+        .cfi_offset ft11, 104 - {frame}
         fsw  fa0, 108(sp)
+        .cfi_offset fa0, 108 - {frame}
         fsw  fa1, 112(sp)
+        .cfi_offset fa1, 112 - {frame}
         fsw  fa2, 116(sp)
+        .cfi_offset fa2, 116 - {frame}
         fsw  fa3, 120(sp)
+        .cfi_offset fa3, 120 - {frame}
         fsw  fa4, 124(sp)
+        .cfi_offset fa4, 124 - {frame}
         fsw  fa5, 128(sp)
+        .cfi_offset fa5, 128 - {frame}
         fsw  fa6, 132(sp)
+        .cfi_offset fa6, 132 - {frame}
         fsw  fa7, 136(sp)
+        .cfi_offset fa7, 136 - {frame}
         "
     };
 }
 
-#[cfg(all(target_feature = "f", feature = "float-save-restore"))]
+#[cfg(float_save_restore)]
 macro_rules! drain_fpu_exit {
     () => {
         "
@@ -205,7 +247,7 @@ macro_rules! drain_fpu_exit {
     };
 }
 
-#[cfg(all(target_feature = "f", not(feature = "float-save-restore")))]
+#[cfg(fpu_disabled_in_interrupts)]
 macro_rules! drain_fpu_enter {
     () => {
         "
@@ -216,7 +258,7 @@ macro_rules! drain_fpu_enter {
     };
 }
 
-#[cfg(all(target_feature = "f", not(feature = "float-save-restore")))]
+#[cfg(fpu_disabled_in_interrupts)]
 macro_rules! drain_fpu_exit {
     () => {
         "
@@ -229,14 +271,14 @@ macro_rules! drain_fpu_exit {
     };
 }
 
-#[cfg(not(target_feature = "f"))]
+#[cfg(not(any(float_save_restore, fpu_disabled_in_interrupts)))]
 macro_rules! drain_fpu_enter {
     () => {
         ""
     };
 }
 
-#[cfg(not(target_feature = "f"))]
+#[cfg(not(any(float_save_restore, fpu_disabled_in_interrupts)))]
 macro_rules! drain_fpu_exit {
     () => {
         ""
@@ -244,11 +286,7 @@ macro_rules! drain_fpu_exit {
 }
 
 /// The stack frame of [`drain_handler`], 16-byte aligned.
-const DRAIN_FRAME_SIZE: usize = if cfg!(all(target_feature = "f", feature = "float-save-restore")) {
-    144
-} else {
-    64
-};
+const DRAIN_FRAME_SIZE: usize = if cfg!(float_save_restore) { 144 } else { 64 };
 
 /// Runs the posted requests of one CPU, then returns to [`ipc_handler`].
 ///
@@ -265,21 +303,37 @@ const DRAIN_FRAME_SIZE: usize = if cfg!(all(target_feature = "f", feature = "flo
 unsafe extern "C" fn drain_handler() {
     core::arch::naked_asm!(
         "
+        .cfi_startproc
         addi sp, sp, -{frame}
+        .cfi_def_cfa_offset {frame}
         sw   ra, 0(sp)
+        .cfi_offset ra, -{frame}
         sw   t2, 4(sp)
+        .cfi_offset t2, 4 - {frame}
         sw   t3, 8(sp)
+        .cfi_offset t3, 8 - {frame}
         sw   t4, 12(sp)
+        .cfi_offset t4, 12 - {frame}
         sw   t5, 16(sp)
+        .cfi_offset t5, 16 - {frame}
         sw   t6, 20(sp)
+        .cfi_offset t6, 20 - {frame}
         sw   a0, 24(sp)
+        .cfi_offset a0, 24 - {frame}
         sw   a1, 28(sp)
+        .cfi_offset a1, 28 - {frame}
         sw   a2, 32(sp)
+        .cfi_offset a2, 32 - {frame}
         sw   a3, 36(sp)
+        .cfi_offset a3, 36 - {frame}
         sw   a4, 40(sp)
+        .cfi_offset a4, 40 - {frame}
         sw   a5, 44(sp)
+        .cfi_offset a5, 44 - {frame}
         sw   a6, 48(sp)
+        .cfi_offset a6, 48 - {frame}
         sw   a7, 52(sp)
+        .cfi_offset a7, 52 - {frame}
         ",
         drain_fpu_enter!(),
         "
@@ -303,8 +357,11 @@ unsafe extern "C" fn drain_handler() {
         lw   a5, 44(sp)
         lw   a6, 48(sp)
         lw   a7, 52(sp)
+        .cfi_restore ra
         addi sp, sp, {frame}
+        .cfi_def_cfa_offset 0
         ret
+        .cfi_endproc
         ",
         drain = sym drain_current_core,
         frame = const DRAIN_FRAME_SIZE,

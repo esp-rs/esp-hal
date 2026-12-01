@@ -615,6 +615,7 @@ requires_fast_cpu = true
 [device.phy]
 support_status = "partial"
 combo_module = false
+hw_freq_hop = true
 
 [device.ledc]
 support_status = "not_supported"
@@ -631,6 +632,8 @@ extmem_origin = 0x5000_0000
 idle_low_speed_switch = true
 octal_spi = true
 has_timing_tuning = true
+supports_code_in_psram = true
+separate_window = true
 
 [device.dma2d]
 support_status = "partial"
