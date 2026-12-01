@@ -190,6 +190,22 @@ if let Ok(controller) = BleConnector::new(peripherals.BT, Default::default()) {}
         "section of the ESP-IDF documentation explains how to estimate it."
     )
 )]
+#![cfg_attr(
+    all(wifi_driver_supported, feature = "wifi"),
+    doc = concat!(
+        "\n\nBy default, the parts of the Wi-Fi driver that matter most for throughput run from ",
+        "RAM. Setting esp-hal's `ESP_HAL_CONFIG_PLACE_WIFI_FAST_PATH_IN_FLASH` to `true` keeps ",
+        "them in flash, ",
+        cfg_select! {
+            esp32 => {
+                "which frees RAM for code. The heap and the stack do not gain from it, as they \
+                 use a separate RAM for data. "
+            }
+            _ => "which leaves more RAM for the heap and the stack. "
+        },
+        "The cost is lower Wi-Fi throughput.\n\n"
+    )
+)]
 //! ## Disabling logging
 //!
 //! `esp-radio` contains trace-level logging statements that may impact
