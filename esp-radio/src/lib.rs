@@ -538,6 +538,46 @@ pub(crate) fn btbb_disable() {
     BTBB_REFCOUNT.decrement(|| {});
 }
 
+/// Set while Wi-Fi or IEEE 802.15.4 is up.
+///
+/// Both drivers can be built into one firmware, but only one of them can run at a time, as their
+/// coexistence is not supported.
+#[cfg(all(feature = "wifi", feature = "ieee802154"))]
+static EXCLUSIVE_RADIO_UP: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// Keeps the other one of Wi-Fi and IEEE 802.15.4 from starting while it exists.
+#[cfg(all(feature = "wifi", feature = "ieee802154"))]
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) struct ExclusiveRadioGuard(());
+
+#[cfg(all(feature = "wifi", feature = "ieee802154"))]
+impl ExclusiveRadioGuard {
+    /// Returns `None` if the other radio is up.
+    pub(crate) fn try_new() -> Option<Self> {
+        use core::sync::atomic::Ordering;
+
+        EXCLUSIVE_RADIO_UP
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| Self(()))
+    }
+
+    /// Lets the other radio start again.
+    ///
+    /// Call this only for a guard that was forgotten, once its radio is down.
+    pub(crate) fn release() {
+        EXCLUSIVE_RADIO_UP.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(all(feature = "wifi", feature = "ieee802154"))]
+impl Drop for ExclusiveRadioGuard {
+    fn drop(&mut self) {
+        Self::release();
+    }
+}
+
 /// Management of the global reference count
 /// and conditional hardware initialization/deinitialization.
 #[derive(Debug)]

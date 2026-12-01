@@ -42,6 +42,11 @@ harness           = false
 required-features = ["esp-alloc"]
 
 [[bin]]
+name              = "wifi_ieee802154"
+harness           = false
+required-features = ["esp-alloc"]
+
+[[bin]]
 name              = "gpio"
 harness           = false
 

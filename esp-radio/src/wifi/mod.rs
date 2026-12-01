@@ -1168,7 +1168,14 @@ pub enum WifiError {
     /// Station still in disconnect status.
     NotConnected,
 
-    /// Wi-Fi is already in use, for example by an ESP-NOW or sniffer instance.
+    #[cfg_attr(
+        not(feature = "ieee802154"),
+        doc = "Wi-Fi is already in use, for example by an ESP-NOW or sniffer instance."
+    )]
+    #[cfg_attr(
+        feature = "ieee802154",
+        doc = "Wi-Fi is already in use, for example by an ESP-NOW or sniffer instance, or the radio is in use by IEEE 802.15.4."
+    )]
     InUse,
 
     /// A Target Wake Time (TWT) operation failed.
@@ -2930,6 +2937,9 @@ impl Drop for WifiRefGuard {
                         esp_hal::Internal::conjure()
                     });
                 }
+
+                #[cfg(feature = "ieee802154")]
+                crate::ExclusiveRadioGuard::release();
             })
         });
     }
@@ -2957,6 +2967,10 @@ impl<'d> WifiController<'d> {
             cfg(all(feature = "sniffer", feature = "unstable")) => "A sniffer instance is available through the controller's [`WifiController::sniffer()`] method.",
             _ => "",
         },
+        "ieee802154_in_use" => {
+            cfg(feature = "ieee802154") => "[`WifiError::InUse`] also while IEEE 802.15.4 is running, as their coexistence is not supported.",
+            _ => "",
+        },
     )]
     /// Create a Wi-Fi controller. The default initial configuration is
     /// [`Config::Station`]`(`[`StationConfig::default()`]`)`.
@@ -2969,8 +2983,7 @@ impl<'d> WifiController<'d> {
     /// # {esp_now}
     /// # {sniffer}
     ///
-    /// Make sure to **not** call this function while interrupts are disabled, or IEEE 802.15.4 is
-    /// currently in use.
+    /// Make sure to **not** call this function while interrupts are disabled.
     ///
     /// # Examples
     ///
@@ -2986,6 +2999,8 @@ impl<'d> WifiController<'d> {
     /// [`WifiError::InUse`] when Wi-Fi is already in use, for example by an ESP-NOW or sniffer
     /// instance from a dropped controller.
     ///
+    /// # {ieee802154_in_use}
+    ///
     /// Other [`WifiError`]s when the driver fails to initialize, or when applying the country
     /// information or the initial configuration fails (see [`Self::set_config`]).
     pub fn new(
@@ -2997,6 +3012,10 @@ impl<'d> WifiController<'d> {
         let radio_guard = RadioRefGuard::without_wake_lock();
 
         let first = WIFI_REFCOUNT.increment_if_unused(|| -> Result<(), WifiError> {
+            #[cfg(feature = "ieee802154")]
+            let exclusive_radio_guard =
+                crate::ExclusiveRadioGuard::try_new().ok_or(WifiError::InUse)?;
+
             unsafe {
                 internal::G_CONFIG = wifi_init_config_t {
                     osi_funcs: (&raw const internal::__ESP_RADIO_G_WIFI_OSI_FUNCS).cast_mut(),
@@ -3057,6 +3076,10 @@ impl<'d> WifiController<'d> {
                     esp_hal::rng::TrngSource::increase_entropy_source_counter()
                 };
             }
+
+            // Released by the last `WifiRefGuard`, once Wi-Fi is down.
+            #[cfg(feature = "ieee802154")]
+            core::mem::forget(exclusive_radio_guard);
 
             Ok(())
         })?;
