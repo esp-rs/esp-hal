@@ -430,6 +430,7 @@ has_nan = true
 [device.bt]
 support_status = { status = "partial", issue = 6750 }
 controller = "btdm"
+bredr = true
 
 [device.phy]
 combo_module = true

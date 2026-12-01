@@ -346,6 +346,9 @@ macro_rules! property {
     ("bt.requires_fast_cpu") => {
         true
     };
+    ("bt.bredr") => {
+        false
+    };
     ("wifi.has_wifi6") => {
         true
     };

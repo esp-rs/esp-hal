@@ -3,14 +3,17 @@
 //% CHIP_FILTER(no_radio):     !wifi_driver_supported && !bt_driver_supported
 //% CHIP_FILTER(stable_wifi):  wifi_driver_supported
 //% CHIP_FILTER(has_wifi_ble): wifi_driver_supported && bt_driver_supported
+//% CHIP_FILTER(has_wifi_bredr): wifi_driver_supported && bt_bredr
 
 //% FEATURES: unstable esp-alloc embassy
 //% FEATURES(no_radio): rtos-radio-driver
 //% FEATURES(no_ble): esp-radio/wifi esp-radio/esp-now esp-radio/sniffer esp-radio
 //% FEATURES(no_ble): esp-radio-unstable
 //% FEATURES(no_wifi): esp-radio/ble esp-radio esp-radio-unstable trouble-host
-//% FEATURES(has_wifi_ble): esp-radio/wifi esp-radio/ble esp-radio/coex esp-radio-unstable
-//% FEATURES(has_wifi_ble): trouble-host esp-radio/esp-now esp-radio/sniffer
+//% FEATURES(has_wifi_ble, has_wifi_bredr): esp-radio/wifi esp-radio/ble esp-radio/coex
+//% FEATURES(has_wifi_ble, has_wifi_bredr): esp-radio-unstable trouble-host esp-radio/esp-now
+//% FEATURES(has_wifi_ble, has_wifi_bredr): esp-radio/sniffer
+//% FEATURES(has_wifi_bredr): esp-radio-bredr
 //% FEATURES(stable_wifi): esp-radio/wifi esp-radio
 
 // Even if the defaults change, keep this at a low-ish value for

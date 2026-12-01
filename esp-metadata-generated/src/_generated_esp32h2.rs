@@ -331,6 +331,9 @@ macro_rules! property {
     ("bt.requires_fast_cpu") => {
         true
     };
+    ("bt.bredr") => {
+        false
+    };
     ("ieee802154.requires_fast_cpu") => {
         true
     };

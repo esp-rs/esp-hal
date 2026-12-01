@@ -705,6 +705,9 @@ driver_configs![
                 /// controller uses the PHY.
                 #[serde(default)]
                 requires_fast_cpu: bool,
+                /// Whether the controller supports Bluetooth Classic (BR/EDR) next to BLE.
+                #[serde(default)]
+                bredr: bool,
             }
         },
         WifiProperties {
