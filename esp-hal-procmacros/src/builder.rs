@@ -70,6 +70,19 @@ pub fn builder_lite_derive(item: TokenStream) -> TokenStream {
             quote! {}
         };
 
+        // A field that only exists under some `cfg` also gates its methods.
+        let cfgs = field.attrs.iter().filter_map(|attr| match &attr.meta {
+            syn::Meta::List(list) if list.path.is_ident("cfg") => {
+                let predicate = &list.tokens;
+                Some(quote! {
+                    #[cfg_attr(docsrs, doc(cfg(#predicate)))]
+                    #[cfg(#predicate)]
+                })
+            }
+            _ => None,
+        });
+        let unstable = quote! { #unstable #(#cfgs)* };
+
         let field_ident = field.ident.as_ref().unwrap();
         let field_type = &field.ty;
 
@@ -442,6 +455,42 @@ mod tests {
                     #[cfg(feature = "unstable")]
                     pub fn foo(&self) -> Foo {
                         self.foo
+                    }
+                }
+            }
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn test_cfg_field() {
+        let result = builder_lite_derive(
+            quote::quote! {
+                struct Foo {
+                    #[cfg(feature = "bar")]
+                    bar: u32,
+                }
+            }
+            .into(),
+        );
+
+        assert_eq!(
+            result.to_string(),
+            quote::quote! {
+                #[automatically_derived]
+                impl Foo {
+                    #[doc = concat!(" Assign the given value to the `" , stringify!(bar) , "` field.")]
+                    #[cfg_attr(docsrs, doc(cfg(feature = "bar")))]
+                    #[cfg(feature = "bar")]
+                    #[must_use]
+                    pub fn with_bar(mut self, bar: u32) -> Self {
+                        self.bar = bar;
+                        self
+                    }
+                    #[cfg_attr(docsrs, doc(cfg(feature = "bar")))]
+                    #[cfg(feature = "bar")]
+                    pub fn bar(&self) -> u32 {
+                        self.bar
                     }
                 }
             }

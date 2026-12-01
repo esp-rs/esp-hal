@@ -611,6 +611,7 @@ support_status = { status = "partial", issue = 6750 }
 # IDF `porting_btdm` (nested config + `esp_*` VHCI), not the ESP32/C3/S3 OSI table
 controller = "btdm2"
 requires_fast_cpu = true
+bredr = true
 
 [device.phy]
 support_status = "partial"

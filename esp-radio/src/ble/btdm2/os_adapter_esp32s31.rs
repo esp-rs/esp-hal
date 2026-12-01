@@ -126,6 +126,24 @@ pub struct Config {
     default_tx_power: TxPower,
     /// Coexistence: limit on MAX Tx/Rx time for coded-PHY connection.
     limit_time_for_coded_phy_connection: bool,
+
+    /// The maximum number of simultaneous Bluetooth Classic (BR/EDR) ACL
+    /// connections.
+    ///
+    /// 0, the default, starts the controller in BLE-only mode. A value from 1 to 7
+    /// starts the controller in dual mode, and the host uses BR/EDR and BLE through the
+    /// same HCI. Dual mode does not support [`Config::with_modem_sleep`], and it raises the
+    /// controller task stack to at least 8 KiB, because the task runs the pairing crypto.
+    /// The BR/EDR controller takes its memory pool (1 KiB per connection, plus 2 KiB) and its
+    /// buffers from the heap, too.
+    ///
+    /// BR/EDR links are sensitive to interrupt latency. If code keeps interrupts
+    /// disabled for some milliseconds, for example to write log lines to a blocking
+    /// UART, a BR/EDR link can time out.
+    ///
+    /// Range: 0 - 7
+    #[cfg(feature = "bredr")]
+    bredr_max_connections: u8,
 }
 
 impl Default for Config {
@@ -143,6 +161,8 @@ impl Default for Config {
             default_rx_antenna: Antenna::default(),
             default_tx_power: TxPower::default(),
             limit_time_for_coded_phy_connection: false,
+            #[cfg(feature = "bredr")]
+            bredr_max_connections: 0,
         }
     }
 }
@@ -156,7 +176,97 @@ impl Config {
             crate::preempt::max_task_priority().min(255) as u8
         );
         crate::ble::validate_range!(self, max_connections, 1, 10);
+        #[cfg(feature = "bredr")]
+        {
+            crate::ble::validate_range!(self, bredr_max_connections, 0, 7);
+            // The BR/EDR MAC registers are not saved across light sleep.
+            if self.bredr_max_connections > 0 && self.modem_sleep {
+                error!("modem_sleep is not supported together with bredr_max_connections");
+                return Err(InvalidConfigError);
+            }
+        }
         Ok(())
+    }
+
+    /// The number of BR/EDR connections, 0 without the `bredr` feature.
+    fn bredr_connections(&self) -> u8 {
+        cfg_select! {
+            feature = "bredr" => self.bredr_max_connections,
+            _ => 0,
+        }
+    }
+}
+
+/// The controller task runs the BR/EDR pairing crypto. IDF's tinycrypt fits in the default 4 KiB,
+/// the RustCrypto curve arithmetic does not.
+const BREDR_MIN_TASK_STACK_SIZE: u16 = 8192;
+
+fn task_stack_size(config: &Config) -> u16 {
+    if config.bredr_connections() > 0 {
+        config.task_stack_size.max(BREDR_MIN_TASK_STACK_SIZE)
+    } else {
+        config.task_stack_size
+    }
+}
+
+fn controller_mode(config: &Config) -> esp_bt_mode_t {
+    if config.bredr_connections() > 0 {
+        esp_bt_mode_t_ESP_BT_MODE_BTDM
+    } else {
+        esp_bt_mode_t_ESP_BT_MODE_BLE
+    }
+}
+
+/// IDF's dual-mode `BT_CONTROLLER_INIT_CONFIG_DEFAULT` BR/EDR defaults.
+#[cfg(feature = "bredr")]
+fn create_bredr_config(max_acl_conn: u8) -> esp_bredr_controller_config_t {
+    if max_acl_conn == 0 {
+        return unsafe { core::mem::zeroed() };
+    }
+
+    // `CONFIG_BT_CTRL_BR_EDR_ACLU_TX_BUF_NB`, all of them static.
+    const ACLU_TX_BUF_NB: u8 = 4;
+    // `CONFIG_BT_CTRL_BR_EDR_ACLU_RX_BUF_NB`.
+    const ACLU_RX_BUF_NB: u8 = 6;
+
+    esp_bredr_controller_config_t {
+        bredr_version: super::bredr::CONFIG_VERSION,
+        sleep_mode: 0,
+        bt_test_mode_en: 0,
+        acl_cca_en: 0,
+        cca_rssi_thr: -50,
+        max_acl_conn,
+        // No SCO/eSCO links.
+        max_sync_conn: 0,
+        cpb_tx_link_num: 0,
+        cpb_rx_link_num: 0,
+        bt_sco_datapath: 0,
+        hci_tl_type: 0,
+        hci_tl_funcs: core::ptr::null_mut(),
+        cfg_mask: 0,
+        hw_target_code: 0,
+        acl_min_tx_pwr: -13,
+        acl_max_tx_pwr: 4,
+        apb_tx_pwr: 0,
+        page_tx_pwr: 4,
+        pscan_tx_pwr: 4,
+        iscan_tx_pwr: 4,
+        cpb_tx_pwr: 0,
+        strain_tx_pwr: 0,
+        rf_hw_type: 0,
+        static_aclu_tx_buf_nb: ACLU_TX_BUF_NB,
+        dynamic_aclu_tx_buf_nb: 0,
+        aclu_rx_buf_nb: ACLU_RX_BUF_NB,
+        sync_tx_buf_nb: 0,
+        sync_rx_buf_nb: 0,
+        _bitfield_align_1: [],
+        // The legacy authentication vendor event stays off, as on the ESP32: hosts do not expect
+        // it.
+        _bitfield_1: esp_bredr_controller_config_t::new_bitfield_1(0, 0, 0, 0, 0, 0, 0, 0),
+        // `bredr::stack_init` fills in the memory pool.
+        mempool_size: 0,
+        mempool_ops: core::ptr::null_mut(),
+        bredr_magic: super::bredr::CONFIG_MAGIC,
     }
 }
 
@@ -190,7 +300,7 @@ pub(crate) fn create_ble_config(config: &Config) -> esp_bt_controller_config_t {
         ble_hci_evt_buf_size: DEFAULT_BT_LE_HCI_EVT_BUF_SIZE as u16,
         ble_multi_adv_instances: DEFAULT_BT_LE_MAX_EXT_ADV_INSTANCES as u16,
         ble_ext_adv_max_size: DEFAULT_BT_LE_EXT_ADV_MAX_SIZE as u16,
-        controller_task_stack_size: config.task_stack_size,
+        controller_task_stack_size: task_stack_size(config),
         controller_task_prio: config.task_priority,
         controller_run_cpu: config.task_cpu as u8,
         enable_qa_test: config.qa_test_mode as u8,
@@ -231,20 +341,23 @@ pub(crate) fn create_ble_config(config: &Config) -> esp_bt_controller_config_t {
 
     let btdm = esp_btdm_controller_config_t {
         version: BTDM_CONFIG_VERSION,
-        task_stack_size: config.task_stack_size,
+        task_stack_size: task_stack_size(config),
         task_prio: config.task_priority,
         task_run_cpu: config.task_cpu as u8,
         hci_cmd_num: CONFIG_BT_CTRL_HCI_CMD_NUM as u8,
-        hci_conn_num: config.max_connections,
+        hci_conn_num: config.max_connections + config.bredr_connections(),
         sleep_en: u8::from(config.modem_sleep),
         version_num: 0,
-        bluetooth_mode: esp_bt_mode_t_ESP_BT_MODE_BLE as u8,
+        bluetooth_mode: controller_mode(config) as u8,
         magic: BTDM_CONFIG_MAGIC_VALUE,
     };
 
     esp_bt_controller_config_t {
         ble,
-        bredr: unsafe { core::mem::zeroed() },
+        bredr: cfg_select! {
+            feature = "bredr" => create_bredr_config(config.bredr_max_connections),
+            _ => unsafe { core::mem::zeroed() },
+        },
         btdm,
     }
 }

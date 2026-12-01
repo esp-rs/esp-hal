@@ -104,7 +104,7 @@ mod tests {
     }
 
     // Dual mode starts, and the controller takes a BR/EDR command.
-    #[cfg(esp32)]
+    #[cfg(feature = "esp-radio-bredr")]
     #[test]
     fn test_bredr_write_scan_enable(p: Peripherals) {
         hil_test::init_logger!(p);

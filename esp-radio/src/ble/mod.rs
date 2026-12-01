@@ -125,11 +125,14 @@ enum HciOutType {
 pub(crate) const MAX_HCI_CMD_PACKET_LEN: usize = 1 + 3 + 255;
 
 /// The largest outgoing HCI ACL data packet that this connector supports: indicator (1) + header
-/// (4) + data (up to 255).
+/// (4) + data.
 ///
-/// `trouble-host` splits outgoing ACL data at the size that the controller reports (`LE Read
-/// Buffer Size`). `Transport::write` rejects ACL packets with more than 255 data bytes.
-pub(crate) const MAX_HCI_ACL_PACKET_LEN: usize = 1 + 4 + 255;
+/// Hosts split outgoing ACL data at the size that the controller reports. For BLE (`LE Read
+/// Buffer Size`) that fits in 255 bytes. For BR/EDR (`Read Buffer Size`) the ESP32 reports 1021
+/// bytes, the payload of the largest baseband packet (3-DH5). `Transport::write` rejects longer
+/// ACL packets.
+pub(crate) const MAX_HCI_ACL_PACKET_LEN: usize =
+    1 + 4 + if cfg!(feature = "bredr") { 1021 } else { 255 };
 
 /// The largest outgoing HCI packet that this connector supports, including the packet type
 /// indicator byte.
