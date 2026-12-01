@@ -16,8 +16,8 @@ MEMORY
     */
 
     ICACHE : ORIGIN = 0x4037C000,  LENGTH = 0x4000
-    /* Instruction RAM */
-    IRAM : ORIGIN = 0x4037C000 + 0x4000, LENGTH = 313K - 0x4000
+    /* Instruction RAM. Same memory as DRAM, on the instruction bus. */
+    IRAM : ORIGIN = 0x4037C000 + 0x4000, LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
     /* Data RAM */
     DRAM : ORIGIN = ${DRAM_START}, LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
 

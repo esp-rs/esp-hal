@@ -108,31 +108,36 @@ fn emit_linker_scripts(chip: Chip) -> Result<(), Box<dyn Error>> {
 /// The end is the start of the RAM that the ROM code uses after the application has started.
 fn reclaimed_memory(chip: Chip) -> Range<u32> {
     match chip {
-        // The DRAM after the ROM data and the ROM stacks of both CPUs.
+        // After the ROM data and the ROM stacks of both CPUs.
         // See <https://github.com/espressif/esp-idf/blob/ab63aaa4a24a05904da2862d627f3987ecbeafd0/components/heap/port/esp32/memory_layout.c#L137-L157>.
         Chip::Esp32 => 0x3FFE_7E30..0x4000_0000,
+        // Start rounded down to 186 KiB of DRAM.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/esp_system/ld/esp32c2/memory.ld.in#L22>.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/soc/esp32c2/include/soc/soc.h#L194>.
         Chip::Esp32c2 => 0x3FCC_E800..0x3FCD_EB70,
+        // Start rounded down to 313 KiB of DRAM.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/esp_system/ld/esp32c3/memory.ld.in#L28>.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/soc/esp32c3/include/soc/soc.h#L194>.
         Chip::Esp32c3 => 0x3FCC_E400..0x3FCD_E710,
         // See <https://github.com/espressif/esp-idf/blob/03414a15508036c8fc0f51642aed7a264e9527df/components/esp_system/ld/esp32c5/memory.ld.in#L26>.
         Chip::Esp32c5 => 0x4084_E5A0..0x4085_E5A0,
         // See <https://github.com/espressif/esp-idf/blob/03414a15508036c8fc0f51642aed7a264e9527df/components/esp_system/ld/esp32c6/memory.ld.in#L26>.
         Chip::Esp32c6 => 0x4086_E610..0x4087_E610,
-        // Ends at SOC_ROM_STACK_START.
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32c61/bootloader.memory.ld.in#L26-L35>.
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/soc/esp32c61/include/soc/soc.h#L195>.
         Chip::Esp32c61 => 0x4083_E670..0x4084_E670,
         // See <https://github.com/espressif/esp-idf/blob/03414a15508036c8fc0f51642aed7a264e9527df/components/esp_system/ld/esp32h2/memory.ld.in#L26>.
         Chip::Esp32h2 => 0x4083_EFD0..0x4084_FEE0,
-        // Ends at SOC_ROM_STACK_START, the ROM stack of the PRO CPU.
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32h4/bootloader.memory.ld.in#L26-L35>.
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/soc/esp32h4/include/soc/soc.h#L196>.
         Chip::Esp32h4 => 0x4084_F350..0x4085_D350,
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32p4/bootloader.memory.ld.in#L66-L84>.
         Chip::Esp32p4 => 0x4FFA_DFC0..0x4FFB_CFC0,
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/esp_system/ld/esp32s2/memory.ld.in#L22>.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/esp_system/ld/esp32s2/memory.ld.in#L166>.
         Chip::Esp32s2 => 0x3FFD_E000..0x4000_0000,
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32s3/bootloader.memory.ld.in#L13-L16>.
         Chip::Esp32s3 => 0x3FCD_B700..0x3FCE_B710,
-        // Ends at SOC_ROM_STACK_START, the ROM stack of the PRO CPU.
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32s31/bootloader.memory.ld.in#L27-L36>.
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/soc/esp32s31/include/soc/soc.h#L212>.
         Chip::Esp32s31 => 0x2F06_CFB0..0x2F07_CFB0,
