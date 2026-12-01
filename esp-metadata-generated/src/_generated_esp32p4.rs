@@ -7215,10 +7215,10 @@ macro_rules! implement_peripheral_clocks {
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! memory_range {
     ("DRAM") => {
-        0x4FF40000..0x4FFADFC0
+        0x4FF40000..0x4FFC0000
     };
     (size as str, "DRAM") => {
-        "450496"
+        "524288"
     };
     ("IROM") => {
         0x40000000..0x44000000

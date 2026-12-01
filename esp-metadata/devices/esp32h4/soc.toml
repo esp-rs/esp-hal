@@ -40,10 +40,9 @@ has_swd_watchdog = true
 has_bus_clock_update = true
 has_apb_frequency_reduction = true
 
-# SRAM_SEG_START = 0x40810000, SRAM_SEG_END = 0x4084F350
-# (from esp-idf components/esp_system/ld/esp32h4/memory.ld.in)
+# SOC_DRAM_LOW = 0x40810000, SOC_DRAM_HIGH = 0x40860000 (from soc.h)
 memory_map = { ranges = [
-    { name = "dram", start = 0x4081_0000, end = 0x4084_F350 },
+    { name = "dram", start = 0x4081_0000, end = 0x4086_0000 },
     { name = "irom", start = 0x4200_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x4200_0000, end = 0x4400_0000 },
 ] }
