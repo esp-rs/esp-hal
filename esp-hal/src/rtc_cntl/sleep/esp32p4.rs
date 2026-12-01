@@ -351,6 +351,7 @@ impl AnalogSleepConfig {
                 cfg.bias.set_pd_cur(true); // PMU_PD_CUR_SLEEP_DEFAULT
                 cfg.bias.set_bias_sleep(true); // PMU_BIASSLP_SLEEP_DEFAULT
                 cfg.regulator0.set_xpd(false); // PMU_HP_XPD_LIGHTSLEEP (use DCDC)
+                cfg.regulator0.set_xpd_0p1a(!pd_flags.pd_vddsdio());
                 cfg.bias.set_dbg_atten(0); // PMU_DBG_ATTEN_LIGHTSLEEP_DEFAULT
                 cfg.regulator0.set_dbias(1); // PMU_HP_DBIAS_LIGHTSLEEP_0V6
                 cfg
@@ -407,6 +408,8 @@ impl AnalogSleepConfig {
                 .bit(self.hp_sys.regulator0.slp_logic_xpd());
             w.hp_sleep_hp_regulator_xpd()
                 .bit(self.hp_sys.regulator0.xpd());
+            w.hp_sleep_hp_regulator_slp_mem_dbias()
+                .bits(self.hp_sys.regulator0.slp_mem_dbias());
             w.hp_sleep_hp_regulator_slp_logic_dbias()
                 .bits(self.hp_sys.regulator0.slp_logic_dbias());
             w.hp_sleep_hp_regulator_dbias()
