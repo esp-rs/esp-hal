@@ -204,39 +204,20 @@ const fn timing_for_mpll(mpll: MpllClkConfig) -> PsramTimingParams {
 /// Moves the running MPLL to `mpll`, and PSRAM, which runs from the MPLL, to the timing for the
 /// new rate.
 ///
-/// No code can run from flash or PSRAM until PSRAM runs at the new timing. So the other core is
-/// parked until then. The other core must not wait for the clock tree lock with its interrupts
-/// masked. Otherwise it never answers the park request.
+/// No code can run from flash or PSRAM until PSRAM runs at the new timing. The caller holds the
+/// clock tree lock, and a park under that lock can wait forever. So the other core must already
+/// be parked, as [`configure_mpll_clk_parked`](crate::soc::clocks::configure_mpll_clk_parked)
+/// requires.
 ///
 /// A cache freeze does not replace the park. During a retime under a freeze, a PSRAM read of the
 /// other core can miss the data cache. That read never ends.
 pub(crate) fn follow_mpll_rate(mpll: MpllClkConfig) {
     crate::needs_optimized_build("Changing the MPLL rate under a running PSRAM");
-    let _stopped = OtherCoreStopped::new();
+    assert!(
+        !crate::system::Cpu::other().any(crate::system::multi_core::is_running),
+        "The other core runs. Park it, then call `configure_mpll_clk_parked`"
+    );
     retime(timing_for_mpll(mpll), mpll);
-}
-
-/// Parks the other core, if it runs code of this program, until the guard drops.
-///
-/// The caller holds the clock tree lock, so the interrupts of this core are already masked.
-struct OtherCoreStopped {
-    parked: Option<crate::system::Cpu>,
-}
-
-impl OtherCoreStopped {
-    fn new() -> Self {
-        Self {
-            parked: crate::system::Cpu::other().find(|&core| crate::system::multi_core::park(core)),
-        }
-    }
-}
-
-impl Drop for OtherCoreStopped {
-    fn drop(&mut self) {
-        if let Some(core) = self.parked {
-            crate::system::multi_core::unpark(core);
-        }
-    }
 }
 
 /// Moves PSRAM to `new`, and the MPLL to `mpll`, with the caches suspended.
