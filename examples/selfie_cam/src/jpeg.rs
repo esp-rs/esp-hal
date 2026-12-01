@@ -4,7 +4,7 @@ use alloc::vec;
 
 use allocator_api2::vec::Vec;
 use esp_alloc::DmaCompatibleExternalMemory;
-use esp_hal::jpeg::{Config, Encoder, Error, PixelFormat, Subsampling};
+use esp_hal::jpeg::{EncodeConfig, Encoder, Error, PixelFormat, Subsampling};
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 use zune_jpeg::{JpegDecoder, errors::DecodeErrors};
 
@@ -33,7 +33,7 @@ pub fn encode(
     encoder: &mut Encoder<'_>,
     pixels: &[u8],
 ) -> Result<Vec<u8, DmaCompatibleExternalMemory>, EncodeError> {
-    let config = Config {
+    let config = EncodeConfig {
         width: WIDTH as u16,
         height: HEIGHT as u16,
         quality: QUALITY,

@@ -8,7 +8,7 @@
 
 use allocator_api2::boxed::Box;
 use esp_alloc::ExternalMemory;
-use esp_hal::jpeg::{Config, Encoder, Error, PixelFormat, Subsampling};
+use esp_hal::jpeg::{EncodeConfig, Encoder, Error, PixelFormat, Subsampling};
 use hil_test as _;
 
 const WIDTH: u16 = 33;
@@ -104,7 +104,7 @@ mod tests {
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
             *pixel = ((state >> 16) as u16).to_le_bytes();
         }
-        let config = Config {
+        let config = EncodeConfig {
             width: WIDTH,
             height: HEIGHT,
             quality: 90,
@@ -146,7 +146,7 @@ mod tests {
         let mut jpeg = Encoder::new(p.JPEG, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
         let input = Buffer([0x81; BYTES]);
         let mut output = Buffer([0; 4096]);
-        let config = Config {
+        let config = EncodeConfig {
             width: WIDTH,
             height: HEIGHT,
             quality: 90,
@@ -162,7 +162,7 @@ mod tests {
             (PixelFormat::Gray8, Subsampling::Grayscale, 1, 0x11),
             (PixelFormat::Rgb565Le, Subsampling::Yuv422, 3, 0x21),
         ] {
-            let config = Config {
+            let config = EncodeConfig {
                 input_format: format,
                 subsampling,
                 ..config
@@ -217,7 +217,7 @@ mod tests {
             (PixelFormat::Rgb565Le, PixelFormat::Rgb565Be),
             (PixelFormat::Bgr565Le, PixelFormat::Bgr565Be),
         ] {
-            let config = Config {
+            let config = EncodeConfig {
                 width: WIDTH,
                 height: HEIGHT,
                 quality: 90,
@@ -228,7 +228,7 @@ mod tests {
                 .encode(&little_endian.0, &mut reference.0, config)
                 .unwrap();
             for (format, input) in [(big, &big_endian.0), (little, &little_endian.0)] {
-                let config = Config {
+                let config = EncodeConfig {
                     input_format: format,
                     ..config
                 };
@@ -249,7 +249,7 @@ mod tests {
         let p = esp_hal::init(esp_hal::Config::default());
         hil_test::init_logger!(p);
         let mut jpeg = Encoder::new(p.JPEG, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
-        let config = Config {
+        let config = EncodeConfig {
             width: SIDE,
             height: SIDE,
             quality: 90,
@@ -281,7 +281,7 @@ mod tests {
         let result = jpeg.encode(
             &uyvy.0,
             &mut output.0,
-            Config {
+            EncodeConfig {
                 input_format: PixelFormat::Uyvy422,
                 ..config
             },

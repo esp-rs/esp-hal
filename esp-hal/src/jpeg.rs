@@ -78,7 +78,7 @@ impl core::fmt::Display for Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
-pub struct Config {
+pub struct EncodeConfig {
     /// Image width in pixels, from 1 to 16383.
     pub width: u16,
     /// Image height in pixels, from 1 to 16383.
@@ -159,9 +159,9 @@ impl<'d> Encoder<'d> {
         &mut self,
         input: &[u8],
         output: &mut [u8],
-        config: Config,
+        config: EncodeConfig,
     ) -> Result<usize, Error> {
-        let Config {
+        let EncodeConfig {
             width,
             height,
             quality,
