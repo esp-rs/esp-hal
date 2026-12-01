@@ -17,6 +17,12 @@
 //! The checks run at the default and at the maximum CPU clock, without and with CPU retention. On a
 //! chip with two cores, each core requests a light sleep.
 //!
+//! On a chip with two cores and with code in PSRAM, two more checks run. Each requests a light
+//! sleep on one core during a flash erase on the other. The checks above apply to the sleep, and
+//! the block must read erased after the erase. A check that misses the erase tries again.
+//!
+//! Set `ESP_HAL_CONFIG_CODE_IN_PSRAM=true` to build with code in PSRAM.
+//!
 //! The program keeps its progress in memory that a reset does not clear:
 //!
 //! - If a check hangs outside a sleep or panics, the RTC watchdog resets the chip. A CPU lockup
@@ -44,6 +50,11 @@ use core::{
 use esp_backtrace as _;
 #[cfg(multi_core)]
 use esp_hal::system::{CpuControl, Stack};
+#[cfg(all(multi_core, code_in_psram))]
+use esp_hal::{
+    Blocking,
+    flash::{Config as FlashConfig, Flash},
+};
 use esp_hal::{
     clock::CpuClock,
     main,
@@ -58,6 +69,8 @@ use esp_hal::{
     system::Cpu,
     time::{Duration, Instant},
 };
+#[cfg(all(multi_core, code_in_psram))]
+use qa_test::scratch_blocks;
 use qa_test::{Progress, ProgressWord, report};
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -120,6 +133,18 @@ const CHECKS: &[Check] = &[
         name: "light sleep from core 1 at the default CPU clock",
         clock: Clock::Default,
         run: light_sleep_from_core1,
+    },
+    #[cfg(all(multi_core, code_in_psram))]
+    Check {
+        name: "light sleep during an erase on core 1",
+        clock: Clock::Default,
+        run: light_sleep_during_core1_erase,
+    },
+    #[cfg(all(multi_core, code_in_psram))]
+    Check {
+        name: "light sleep from core 1 during an erase on core 0",
+        clock: Clock::Default,
+        run: light_sleep_from_core1_during_core0_erase,
     },
     #[cfg(supports_cpu_power_down)]
     Check {
@@ -417,6 +442,19 @@ const IDLE: u32 = 0;
 /// The command that makes core 1 request a light sleep.
 #[cfg(multi_core)]
 const SLEEP: u32 = 1;
+/// The command that makes core 1 erase the block of [`FLASH`].
+#[cfg(all(multi_core, code_in_psram))]
+const ERASE: u32 = 2;
+/// The command that makes core 1 request a light sleep inside an erase on core 0.
+#[cfg(all(multi_core, code_in_psram))]
+const SLEEP_DURING_ERASE: u32 = 3;
+
+/// Whether core 1's last light sleep inside an erase was refused.
+#[cfg(all(multi_core, code_in_psram))]
+static CORE1_REFUSED: AtomicBool = AtomicBool::new(false);
+/// The length in microseconds of core 1's last light sleep call inside an erase.
+#[cfg(all(multi_core, code_in_psram))]
+static CORE1_TOOK_US: AtomicU32 = AtomicU32::new(0);
 
 /// Whether core 1's last light sleep lost its FPU registers. Core 1 writes it before it sets
 /// `COMMAND` back to `IDLE`.
@@ -442,6 +480,23 @@ fn app_core_entry() -> ! {
                     Ok(())
                 });
                 CORE1_FPU_LOST.store(result.is_err(), Ordering::Relaxed);
+                COMMAND.store(IDLE, Ordering::Release);
+            }
+            #[cfg(code_in_psram)]
+            ERASE => {
+                ERASE_OK.store(erase(), Ordering::Release);
+                COMMAND.store(IDLE, Ordering::Release);
+            }
+            #[cfg(code_in_psram)]
+            SLEEP_DURING_ERASE => {
+                wait_for_erase();
+                let mut lpwr = LowPower::new(unsafe { esp_hal::peripherals::LPWR::steal() });
+                lpwr.set_wakeup_deadline(Instant::now() + SLEEP_LENGTH);
+                let before = Instant::now();
+                let result = lpwr.sleep_light(RtcSleepConfig::default());
+                let took = Instant::now() - before;
+                CORE1_TOOK_US.store(took.as_micros() as u32, Ordering::Relaxed);
+                CORE1_REFUSED.store(result == LightSleep::Refused, Ordering::Relaxed);
                 COMMAND.store(IDLE, Ordering::Release);
             }
             _ => core::hint::spin_loop(),
@@ -573,10 +628,9 @@ fn wait_with_caller_saved_pattern() -> Result<(), &'static str> {
     }
 }
 
-/// Starts core 1 the first time a check needs it, then sends core 1 the command to request a light
-/// sleep.
+/// Starts core 1 the first time a check needs it.
 #[cfg(multi_core)]
-fn request_on_core1(board: &mut Board<'_>) -> Result<(), &'static str> {
+fn start_core1(board: &mut Board<'_>) {
     if !board.core1_started {
         static mut APP_CORE_STACK: Stack<8192> = Stack::new();
         let guard = board
@@ -588,6 +642,25 @@ fn request_on_core1(board: &mut Board<'_>) -> Result<(), &'static str> {
         core::mem::forget(guard);
         board.core1_started = true;
     }
+}
+
+/// Waits up to `limit` for core 1 to end its command.
+#[cfg(all(multi_core, code_in_psram))]
+fn wait_for_core1(limit: Duration) -> Result<(), &'static str> {
+    let end = Instant::now() + limit;
+    while COMMAND.load(Ordering::Acquire) != IDLE {
+        if Instant::now() > end {
+            return Err("core 1 did not end its command");
+        }
+    }
+    Ok(())
+}
+
+/// Starts core 1 when a check first needs it, and sends core 1 the command to request a light
+/// sleep.
+#[cfg(multi_core)]
+fn request_on_core1(board: &mut Board<'_>) -> Result<(), &'static str> {
+    start_core1(board);
     cfg_select! {
         riscv_has_f => wait_with_caller_saved_pattern()?,
         _ => {
@@ -616,6 +689,193 @@ fn light_sleep_from_core1(board: &mut Board<'_>) -> Result<(), &'static str> {
 fn light_sleep_from_core1_with_retention(board: &mut Board<'_>) -> Result<(), &'static str> {
     install_retention(board);
     sleep_and_check(board, request_on_core1)
+}
+
+#[cfg(all(multi_core, code_in_psram))]
+const BLOCK: u32 = 0x1_0000;
+
+/// The hang bound on one block erase, 1 s less than the RTC watchdog's 5 s. A check feeds the
+/// watchdog before each erase.
+#[cfg(all(multi_core, code_in_psram))]
+const ERASE_BOUND: Duration = Duration::from_secs(4);
+
+/// The time from the start of an erase to the light sleep request. The ROM erase command has
+/// started by then, and a block erase lasts much longer.
+#[cfg(all(multi_core, code_in_psram))]
+const INTO_THE_ERASE: Duration = Duration::from_millis(1);
+
+/// The erases that a check tries before it fails.
+#[cfg(all(multi_core, code_in_psram))]
+const ATTEMPTS: u32 = 8;
+
+/// The flash, and the block that the checks erase. Core 1 uses it only in its `ERASE` command.
+/// Core 0 uses it only while core 1 does not run that command.
+#[cfg(all(multi_core, code_in_psram))]
+static mut FLASH: Option<(Flash<'static, Blocking>, u32)> = None;
+
+#[cfg(all(multi_core, code_in_psram))]
+static ERASING: AtomicBool = AtomicBool::new(false);
+#[cfg(all(multi_core, code_in_psram))]
+static ERASE_DONE: AtomicBool = AtomicBool::new(false);
+#[cfg(all(multi_core, code_in_psram))]
+static ERASE_OK: AtomicBool = AtomicBool::new(false);
+/// Whether the last light sleep request came while the erase ran.
+#[cfg(all(multi_core, code_in_psram))]
+static DURING_ERASE: AtomicBool = AtomicBool::new(false);
+
+/// The pattern for [`write_block`]. A nonzero `static mut` is in internal RAM, where a ROM flash
+/// routine can read it.
+#[cfg(all(multi_core, code_in_psram))]
+static mut BLOCK_PATTERN: [u32; 4096] = [0x5AA5_C33C; 4096];
+
+/// Erases the block of [`FLASH`], and returns whether the erase succeeded.
+#[cfg(all(multi_core, code_in_psram))]
+fn erase() -> bool {
+    // SAFETY: the caller is the only user of `FLASH` until the erase ends.
+    let Some((flash, block)) = (unsafe { (*addr_of_mut!(FLASH)).as_mut() }) else {
+        return false;
+    };
+    let block = *block;
+    ERASING.store(true, Ordering::Release);
+    // SAFETY: the block is in the booted partition, after the image.
+    let erased = unsafe { flash.erase(block, block + BLOCK) }.is_ok();
+    ERASE_DONE.store(true, Ordering::Release);
+    erased
+}
+
+/// Writes the pattern over the block of [`FLASH`]. A written block takes longer to erase.
+#[cfg(all(multi_core, code_in_psram))]
+fn write_block() {
+    // SAFETY: the caller is the only user of `FLASH` until the write ends.
+    let Some((flash, block)) = (unsafe { (*addr_of_mut!(FLASH)).as_mut() }) else {
+        return;
+    };
+    // SAFETY: nothing writes `BLOCK_PATTERN`.
+    let pattern = unsafe { &*core::ptr::addr_of!(BLOCK_PATTERN) };
+    for offset in (0..BLOCK).step_by(core::mem::size_of_val(pattern)) {
+        // SAFETY: the block is in the booted partition, after the image.
+        unsafe { flash.write(*block + offset, pattern) }.unwrap();
+    }
+}
+
+/// Returns whether every word of the block of [`FLASH`] reads erased.
+#[cfg(all(multi_core, code_in_psram))]
+fn block_erased() -> bool {
+    // SAFETY: the caller is the only user of `FLASH` until the read ends.
+    let Some((flash, block)) = (unsafe { (*addr_of_mut!(FLASH)).as_mut() }) else {
+        return false;
+    };
+    let mut words = [0u32; 1024];
+    (0..BLOCK)
+        .step_by(core::mem::size_of_val(&words))
+        .all(|offset| {
+            flash.read(*block + offset, &mut words).is_ok() && words.iter().all(|&w| w == u32::MAX)
+        })
+}
+
+/// Waits until the other core has been inside its erase for [`INTO_THE_ERASE`]. Returns whether
+/// the erase still runs, and records the result in `DURING_ERASE`.
+#[cfg(all(multi_core, code_in_psram))]
+fn wait_for_erase() -> bool {
+    let end = Instant::now() + Duration::from_secs(1);
+    while !ERASING.load(Ordering::Acquire) {
+        if Instant::now() > end {
+            break;
+        }
+    }
+    let inside = Instant::now() + INTO_THE_ERASE;
+    while Instant::now() < inside {}
+    let during = ERASING.load(Ordering::Acquire) && !ERASE_DONE.load(Ordering::Acquire);
+    DURING_ERASE.store(during, Ordering::Release);
+    during
+}
+
+#[cfg(all(multi_core, code_in_psram))]
+fn clear_erase_flags() {
+    ERASING.store(false, Ordering::Relaxed);
+    ERASE_DONE.store(false, Ordering::Relaxed);
+    ERASE_OK.store(false, Ordering::Relaxed);
+    DURING_ERASE.store(false, Ordering::Relaxed);
+}
+
+/// Waits for the erase of a check to end, and checks that the block reads erased.
+#[cfg(all(multi_core, code_in_psram))]
+fn check_erase() -> Result<(), &'static str> {
+    wait_for_core1(ERASE_BOUND)?;
+    if !ERASE_OK.load(Ordering::Acquire) {
+        return Err("the erase failed");
+    }
+    if !block_erased() {
+        return Err("the block did not read erased after the light sleep");
+    }
+    Ok(())
+}
+
+/// Starts an erase on core 1, then requests a light sleep on core 0 inside it.
+#[cfg(all(multi_core, code_in_psram))]
+fn request_on_core0_during_erase(board: &mut Board<'_>) -> Result<(), &'static str> {
+    COMMAND.store(ERASE, Ordering::Release);
+    wait_for_erase();
+    request_on_core0(board)
+}
+
+/// Core 0 requests a light sleep during an erase on core 1. The sleep must end on the timer, and
+/// the block must read erased after the erase.
+#[cfg(all(multi_core, code_in_psram))]
+fn light_sleep_during_core1_erase(board: &mut Board<'_>) -> Result<(), &'static str> {
+    require_no_retention(board)?;
+    start_core1(board);
+    for _ in 0..ATTEMPTS {
+        clear_erase_flags();
+        // Before the command, so that the write is never under `ERASING`.
+        write_block();
+        board.rtc.rwdt.feed();
+        let slept = sleep_and_check(board, request_on_core0_during_erase);
+        check_erase()?;
+        slept?;
+        if DURING_ERASE.load(Ordering::Acquire) {
+            return Ok(());
+        }
+    }
+    Err("no light sleep was requested inside the erase")
+}
+
+/// Sends core 1 the command to request a light sleep inside an erase, then erases on core 0.
+#[cfg(all(multi_core, code_in_psram))]
+fn request_on_core1_during_erase(_board: &mut Board<'_>) -> Result<(), &'static str> {
+    CORE1_REFUSED.store(false, Ordering::Relaxed);
+    COMMAND.store(SLEEP_DURING_ERASE, Ordering::Release);
+    ERASE_OK.store(erase(), Ordering::Release);
+    wait_for_core1(Duration::from_secs(1)).map_err(|_| "core 1's light sleep did not return")?;
+    if CORE1_REFUSED.load(Ordering::Relaxed) {
+        return Err("core 1's light sleep was refused");
+    }
+    let took = Duration::from_micros(u64::from(CORE1_TOOK_US.load(Ordering::Relaxed)));
+    if DURING_ERASE.load(Ordering::Acquire) && took < SLEEP_LENGTH * 9 / 10 {
+        report!("  core 1's light sleep returned after {took} of {SLEEP_LENGTH}");
+        return Err("core 1's light sleep ended early");
+    }
+    Ok(())
+}
+
+/// Core 1 requests a light sleep during an erase on core 0. The sleep must end on the timer, and
+/// the block must read erased after the erase.
+#[cfg(all(multi_core, code_in_psram))]
+fn light_sleep_from_core1_during_core0_erase(board: &mut Board<'_>) -> Result<(), &'static str> {
+    require_no_retention(board)?;
+    start_core1(board);
+    for _ in 0..ATTEMPTS {
+        clear_erase_flags();
+        write_block();
+        board.rtc.rwdt.feed();
+        let slept = sleep_and_check(board, request_on_core1_during_erase);
+        check_erase()?;
+        slept?;
+        if DURING_ERASE.load(Ordering::Acquire) {
+            return Ok(());
+        }
+    }
+    Err("core 1 did not request a light sleep inside the erase")
 }
 
 /// Returns the index of the first check at or after `index` that runs on this chip.
@@ -678,6 +938,13 @@ fn main() -> ! {
     #[cfg(not(psram_driver_supported))]
     let psram: &'static mut [u32] = &mut [];
     report!("PSRAM: {} KiB", psram.len() / 256);
+
+    #[cfg(all(multi_core, code_in_psram))]
+    {
+        let mut flash = Flash::new(peripherals.FLASH, FlashConfig::default()).unwrap();
+        let block = scratch_blocks(&mut flash, 1);
+        unsafe { FLASH = Some((flash, block)) };
+    }
 
     let mut board = Board {
         rtc,
