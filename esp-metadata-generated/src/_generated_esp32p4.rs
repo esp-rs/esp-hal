@@ -596,7 +596,7 @@ macro_rules! property {
         stringify!(1207959552)
     };
     ("psram.idle_low_speed_switch") => {
-        false
+        true
     };
     ("rom.has_crc_le") => {
         true

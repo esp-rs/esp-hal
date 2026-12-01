@@ -581,6 +581,7 @@ algo = {
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
 extmem_origin = 0x4800_0000
+idle_low_speed_switch = true
 hex_spi = true
 octal_spi = true
 separate_window = true
