@@ -34,8 +34,11 @@ pub(crate) mod xtal32k;
 pub(crate) mod usb_phy;
 
 #[cfg(soc_has_bus_clock_update)]
-mod bus_clock_update {
+pub(crate) mod bus_clock_update {
     use core::sync::atomic::{AtomicBool, Ordering};
+
+    #[cfg(soc_has_root_clock_source_hold)]
+    use super::clocks::{ClockTree, hold_root_clock_source, release_root_clock_source};
 
     static DEFERRED: AtomicBool = AtomicBool::new(false);
 
@@ -89,17 +92,34 @@ mod bus_clock_update {
 
     /// Runs `f`, then applies all clock changes of `f` with one bus clock update.
     ///
-    /// Separate updates can apply an intermediate combination that overclocks a bus.
+    /// Separate updates can apply an intermediate combination that overclocks a bus. If the root
+    /// clock selection applies at the update, `f` must not release the old root clock source.
     pub(crate) fn with_single_bus_clock_update(f: impl FnOnce()) {
         DEFERRED.store(true, Ordering::Relaxed);
         f();
         DEFERRED.store(false, Ordering::Relaxed);
         update_bus_clocks();
     }
+
+    /// Runs `f`, which configures clock tree nodes, inside [`with_single_bus_clock_update`].
+    ///
+    /// The CPU runs from the old root clock source until the update, so that source stays
+    /// requested until then.
+    #[cfg(soc_has_root_clock_source_hold)]
+    pub(crate) fn configure_with_single_bus_clock_update(
+        clocks: &mut ClockTree,
+        f: impl FnOnce(&mut ClockTree),
+    ) {
+        let held = hold_root_clock_source(clocks);
+        with_single_bus_clock_update(|| f(clocks));
+        release_root_clock_source(clocks, held);
+    }
 }
 
+#[cfg(soc_has_root_clock_source_hold)]
+pub(crate) use bus_clock_update::configure_with_single_bus_clock_update;
 #[cfg(soc_has_bus_clock_update)]
-pub(crate) use bus_clock_update::{update_bus_clocks, with_single_bus_clock_update};
+pub(crate) use bus_clock_update::update_bus_clocks;
 
 /// Lets the hardware lower APB_CLK while the APB bus is idle.
 #[cfg(soc_has_apb_frequency_reduction)]

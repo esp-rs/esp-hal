@@ -50,6 +50,13 @@ pub struct Multiplexer {
     #[serde(default)]
     early_init: EarlyInit,
 
+    /// A new selection applies at the bus clock update, so the CPU runs from the old source until
+    /// then. For this multiplexer, the generator emits `hold_root_clock_source` and
+    /// `release_root_clock_source`. At most one multiplexer has this flag, and only on a chip with
+    /// a bus clock update.
+    #[serde(default)]
+    applies_at_bus_clock_update: bool,
+
     /// Optional `#[cfg(...)]` expression. The node is omitted when the condition is false.
     #[serde(default)]
     cfg: Option<String>,
@@ -65,6 +72,10 @@ impl Multiplexer {
 
     pub(crate) fn set_always_on(&mut self, always_on: bool) {
         self.always_on = always_on;
+    }
+
+    pub(crate) fn applies_at_bus_clock_update(&self) -> bool {
+        self.applies_at_bus_clock_update
     }
 }
 
@@ -571,6 +582,10 @@ impl Multiplexer {
             }
         };
 
+        let hold_source = self
+            .applies_at_bus_clock_update
+            .then(|| self.impl_hold_source(instance, tree));
+
         quote! {
             pub fn #apply_fn_name(#(#receiver,)* clocks: &mut ClockTree, new_selector: #ty_name) {
                 let old_selector = #config_field.replace(new_selector);
@@ -580,6 +595,50 @@ impl Multiplexer {
                 #configures
 
                 #apply_impl
+            }
+
+            #hold_source
+        }
+    }
+
+    /// Generates `hold_root_clock_source` and `release_root_clock_source` for a multiplexer without
+    /// instances.
+    fn impl_hold_source(
+        &self,
+        instance: &ClockTreeNodeInstance,
+        tree: &ProcessedClockData,
+    ) -> TokenStream {
+        let name = instance.name_str();
+        let ty_name = instance.config_type_name();
+        let config_field = instance.properties.indexed_config_accessor();
+        let request_upstream = self.impl_request_upstream(instance, tree, quote! { selector });
+        let release_upstream = self.impl_release_upstream(instance, tree, quote! { selector });
+        let held = match instance.properties.refcount_accessor() {
+            Some(refcount) if !instance.properties.always_on() => {
+                quote! { if #refcount > 0 { #config_field } else { None } }
+            }
+            _ => config_field,
+        };
+        let hold_doc = format!(
+            " Requests the source that `{name}` uses, and returns its selection for `release_root_clock_source`."
+        );
+
+        quote! {
+            #[doc = #hold_doc]
+            #[must_use]
+            pub(crate) fn hold_root_clock_source(clocks: &mut ClockTree) -> Option<#ty_name> {
+                let held = #held;
+                if let Some(selector) = held {
+                    #request_upstream
+                }
+                held
+            }
+
+            /// Releases the source that `hold_root_clock_source` requested.
+            pub(crate) fn release_root_clock_source(clocks: &mut ClockTree, held: Option<#ty_name>) {
+                if let Some(selector) = held {
+                    #release_upstream
+                }
             }
         }
     }

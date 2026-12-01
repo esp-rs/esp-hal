@@ -19,7 +19,7 @@
 
 use crate::{
     peripherals::{HP_SYS_CLKRST, LP_AON_CLKRST, PMU},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update},
+    soc::{bus_clock_update::with_single_bus_clock_update, regi2c, update_bus_clocks},
 };
 
 define_clock_tree_types!();

@@ -514,6 +514,12 @@ impl Config {
             );
         }
 
+        if let Some(soc) = self.device.peri_config.soc.as_ref() {
+            soc.config
+                .clocks
+                .validate_bus_clock_update(soc.has_bus_clock_update)?;
+        }
+
         if let Some(dma) = self.device.peri_config.dma.as_ref() {
             dma.engines
                 .validate_mem2mem(dma.mem2mem_requires_peripheral)?;

@@ -13,9 +13,11 @@
 #![allow(dead_code, reason = "Some of this is bound to be unused")]
 #![allow(missing_docs, reason = "Experimental")]
 
+#[cfg(idle_frequency_scaling)]
+use crate::soc::bus_clock_update::with_single_bus_clock_update;
 use crate::{
     peripherals::{I2C_ANA_MST, LP_CLKRST, MODEM_LPCON, PCR, PMU},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    soc::{configure_with_single_bus_clock_update, regi2c, update_bus_clocks, xtal32k},
 };
 
 define_clock_tree_types!();
@@ -93,7 +95,7 @@ impl ClockConfig {
             self.xtal_clk = Some(XtalClkConfig::_40);
         }
 
-        with_single_bus_clock_update(|| self.apply(clocks));
+        configure_with_single_bus_clock_update(clocks, |clocks| self.apply(clocks));
     }
 }
 

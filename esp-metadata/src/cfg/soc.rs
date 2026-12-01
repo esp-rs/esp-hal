@@ -2005,6 +2005,42 @@ pub struct DeviceClocks {
 }
 
 impl DeviceClocks {
+    /// Returns how many multiplexers have `applies_at_bus_clock_update`.
+    fn bus_clock_update_mux_count(&self) -> Result<usize> {
+        let mut flagged = self
+            .system_clocks
+            .clock_tree
+            .iter()
+            .filter(|node| node.applies_at_bus_clock_update())
+            .count();
+        for group in self.system_clocks.template_groups.iter() {
+            flagged += group
+                .resolved_clocks()?
+                .iter()
+                .filter(|clock| clock.item.applies_at_bus_clock_update())
+                .count();
+        }
+        Ok(flagged)
+    }
+
+    /// Checks that at most one multiplexer has `applies_at_bus_clock_update`, and only on a chip
+    /// with a bus clock update.
+    pub(crate) fn validate_bus_clock_update(&self, has_bus_clock_update: bool) -> Result<()> {
+        let flagged = self.bus_clock_update_mux_count()?;
+        if has_bus_clock_update {
+            anyhow::ensure!(
+                flagged <= 1,
+                "`has_bus_clock_update` allows at most one multiplexer with `applies_at_bus_clock_update`"
+            );
+        } else {
+            anyhow::ensure!(
+                flagged == 0,
+                "`applies_at_bus_clock_update` needs `has_bus_clock_update`"
+            );
+        }
+        Ok(())
+    }
+
     /// Returns an iterator over the clock tree items.
     fn process(&self, config: &SocConfig) -> Result<ProcessedClockData> {
         let mut clock_tree = self
@@ -2219,6 +2255,14 @@ impl DeviceClocks {
 
     fn cfgs(&self, config: &SocConfig) -> Vec<String> {
         let mut cfgs = vec![];
+
+        if self
+            .bus_clock_update_mux_count()
+            .unwrap_or_else(|err| panic!("{err}"))
+            > 0
+        {
+            cfgs.push("soc_has_root_clock_source_hold".to_string());
+        }
 
         let mut push_node_cfgs = |name: String, node: &ClockTreeItem| {
             let snake = name.from_case(Case::Constant).to_case(Case::Snake);

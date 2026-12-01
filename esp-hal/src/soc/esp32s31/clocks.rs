@@ -8,9 +8,11 @@
     reason = "Clock-tree types come from generated macro code"
 )]
 
+#[cfg(idle_frequency_scaling)]
+use crate::soc::bus_clock_update::with_single_bus_clock_update;
 use crate::{
     peripherals::{HP_ALIVE_SYS, HP_SYS, HP_SYS_CLKRST, LP_AON_CLK_RST, MODEM_LPCON, PMU},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    soc::{configure_with_single_bus_clock_update, regi2c, update_bus_clocks, xtal32k},
     system::multi_core::ParkGuard,
 };
 
@@ -131,7 +133,7 @@ impl ClockConfig {
             ));
         }
 
-        with_single_bus_clock_update(|| self.apply(clocks));
+        configure_with_single_bus_clock_update(clocks, |clocks| self.apply(clocks));
     }
 }
 

@@ -22,7 +22,7 @@ system_clocks = { clock_tree = [
     { name = "PLL_F240M", type = "generic", output = "PLL_CLK / 2"  },
 
     # HP SOC clock root (PCR_SOC_CLK_SEL: XTAL, RC_FAST, PLL_F160M, PLL_F240M)
-    { name = "HP_ROOT_CLK", type = "mux", variants = [
+    { name = "HP_ROOT_CLK", type = "mux", applies_at_bus_clock_update = true, variants = [
         { name = "XTAL",      outputs = "XTAL_CLK" },
         { name = "RC_FAST",   outputs = "RC_FAST_CLK" },
         { name = "PLL_F160M", outputs = "PLL_F160M" },

@@ -817,6 +817,13 @@ impl ClockTreeItem {
             ClockTreeItem::Derived(drv) => drv.source_options.set_always_on(always_on),
         }
     }
+
+    pub(crate) fn applies_at_bus_clock_update(&self) -> bool {
+        match self {
+            ClockTreeItem::Multiplexer(mux) => mux.applies_at_bus_clock_update(),
+            _ => false,
+        }
+    }
 }
 
 // Based on https://serde.rs/string-or-struct.html

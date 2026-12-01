@@ -3114,6 +3114,39 @@ macro_rules! define_clock_tree_types {
                 }
             }
         }
+        /// Requests the source that `HP_ROOT_CLK` uses, and returns its selection for
+        /// `release_root_clock_source`.
+        #[must_use]
+        pub(crate) fn hold_root_clock_source(clocks: &mut ClockTree) -> Option<HpRootClkConfig> {
+            let held = if clocks.hp_root_clk_refcount > 0 {
+                clocks.hp_root_clk
+            } else {
+                None
+            };
+            if let Some(selector) = held {
+                match selector {
+                    HpRootClkConfig::Pll96 => request_pll_f96m_clk(clocks),
+                    HpRootClkConfig::Pll64 => request_pll_f64m_clk(clocks),
+                    HpRootClkConfig::Xtal => request_xtal_clk(clocks),
+                    HpRootClkConfig::RcFast => request_rc_fast_clk(clocks),
+                }
+            }
+            held
+        }
+        /// Releases the source that `hold_root_clock_source` requested.
+        pub(crate) fn release_root_clock_source(
+            clocks: &mut ClockTree,
+            held: Option<HpRootClkConfig>,
+        ) {
+            if let Some(selector) = held {
+                match selector {
+                    HpRootClkConfig::Pll96 => release_pll_f96m_clk(clocks),
+                    HpRootClkConfig::Pll64 => release_pll_f64m_clk(clocks),
+                    HpRootClkConfig::Xtal => release_xtal_clk(clocks),
+                    HpRootClkConfig::RcFast => release_rc_fast_clk(clocks),
+                }
+            }
+        }
         pub fn hp_root_clk_config(clocks: &mut ClockTree) -> Option<HpRootClkConfig> {
             clocks.hp_root_clk
         }

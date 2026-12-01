@@ -11,7 +11,7 @@
 
 use crate::{
     peripherals::{I2C_ANA_MST, LP_CLKRST, PCR, PMU},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    soc::{configure_with_single_bus_clock_update, regi2c, update_bus_clocks, xtal32k},
 };
 
 define_clock_tree_types!();
@@ -84,7 +84,7 @@ impl ClockConfig {
     }
 
     pub(crate) fn configure(self, clocks: &mut ClockTree) {
-        with_single_bus_clock_update(|| self.apply(clocks));
+        configure_with_single_bus_clock_update(clocks, |clocks| self.apply(clocks));
     }
 }
 

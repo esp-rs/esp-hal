@@ -4263,6 +4263,35 @@ macro_rules! define_clock_tree_types {
                 }
             }
         }
+        /// Requests the source that `CPU_ROOT_CLK` uses, and returns its selection for
+        /// `release_root_clock_source`.
+        #[must_use]
+        pub(crate) fn hold_root_clock_source(clocks: &mut ClockTree) -> Option<CpuRootClkConfig> {
+            let held = clocks.cpu_root_clk;
+            if let Some(selector) = held {
+                match selector {
+                    CpuRootClkConfig::Xtal => request_xtal_clk(clocks),
+                    CpuRootClkConfig::Cpll => request_cpll_clk(clocks),
+                    CpuRootClkConfig::RcFast => request_rc_fast_clk(clocks),
+                    CpuRootClkConfig::PllF240m => request_pll_f240m(clocks),
+                }
+            }
+            held
+        }
+        /// Releases the source that `hold_root_clock_source` requested.
+        pub(crate) fn release_root_clock_source(
+            clocks: &mut ClockTree,
+            held: Option<CpuRootClkConfig>,
+        ) {
+            if let Some(selector) = held {
+                match selector {
+                    CpuRootClkConfig::Xtal => release_xtal_clk(clocks),
+                    CpuRootClkConfig::Cpll => release_cpll_clk(clocks),
+                    CpuRootClkConfig::RcFast => release_rc_fast_clk(clocks),
+                    CpuRootClkConfig::PllF240m => release_pll_f240m(clocks),
+                }
+            }
+        }
         pub fn cpu_root_clk_config(clocks: &mut ClockTree) -> Option<CpuRootClkConfig> {
             clocks.cpu_root_clk
         }
