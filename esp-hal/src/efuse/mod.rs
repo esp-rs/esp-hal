@@ -258,11 +258,13 @@ pub fn base_mac_address() -> MacAddress {
 ///
 /// Each chip is programmed with a unique base MAC address during manufacturing.
 /// Different interfaces (Wi-Fi Station, SoftAP, Bluetooth, etc.) each use a
-/// MAC address derived from this base address. The Station interface uses
-/// the base MAC directly, while others use locally administered variants
-/// produced by modifying the first octet to set the local-admin bit; some
-/// interfaces (such as Bluetooth) additionally adjust the last octet to
-/// obtain a distinct address.
+/// MAC address derived from this base address:
+///
+/// - Station uses the base MAC.
+/// - SoftAP uses a locally administered variant of the base MAC. The first octet changes to set the
+///   local-admin bit.
+/// - Bluetooth uses the base MAC on chips without Wi-Fi. On chips with Wi-Fi, it uses the base MAC
+///   with 2 added to the last octet, without a carry.
 ///
 /// # Examples
 ///
@@ -293,9 +295,13 @@ pub fn interface_mac_address(kind: InterfaceMacAddress) -> MacAddress {
         }
         #[cfg(soc_has_bt)]
         InterfaceMacAddress::Bluetooth => {
-            derive_local_mac(&mut mac);
-
-            mac.0[5] = mac.0[5].wrapping_add(1);
+            // The controller uses this as its public address, so it must stay universally
+            // administered. A chip with Wi-Fi has four universal addresses, and Bluetooth uses
+            // the third. A chip without Wi-Fi has one, and Bluetooth uses it.
+            // See <https://github.com/espressif/esp-idf/blob/0e6b480f858c69862ffb6001d96e9eef74599a6e/components/esp_hw_support/mac_addr.c#L391-L399>.
+            if cfg!(soc_has_wifi) {
+                mac.0[5] = mac.0[5].wrapping_add(2);
+            }
         }
     }
     mac
@@ -464,7 +470,7 @@ impl core::error::Error for SetMacError {}
 /// Helper function.
 /// Serves to derive a local MAC by adjusting the first octet of the given base MAC.
 /// See https://github.com/esp-rs/esp-hal/blob/0881d747c53e43ee847bef3068076a48ce8d27f0/esp-radio/src/common_adapter.rs#L151-L159
-#[cfg(any(soc_has_wifi, soc_has_bt))]
+#[cfg(soc_has_wifi)]
 fn derive_local_mac(mac: &mut MacAddress) {
     let bytes = &mut mac.0;
     let base = bytes[0];
