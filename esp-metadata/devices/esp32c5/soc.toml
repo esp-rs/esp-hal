@@ -475,7 +475,7 @@ supports_top_power_down = true
 support_status = { status = "not_supported", issue = 5167 }
 
 [device.hmac]
-support_status = { status = "not_supported", issue = 5166 }
+support_status = { status = "partial", issue = 6759 }
 
 [device.ecdsa]
 support_status = { status = "not_supported", issue = 5444 }
