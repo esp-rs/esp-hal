@@ -82,7 +82,7 @@
 //! `#[esp_hal::ram(reclaimed)]` attribute places a variable there and checks that the variable can
 //! be placed in the reclaimed memory.
 #![doc = ""]
-#![cfg_attr(not(feature = "std"), doc = concat!("For ", esp_metadata_generated::chip!(), " the size of the reclaimed memory is ", esp_metadata_generated::memory_range!(size as str, "DRAM2_UNINIT")," bytes."))]
+#![cfg_attr(not(feature = "std"), doc = concat!("For ", esp_metadata_generated::chip!(), " the size of the reclaimed memory is ", env!("ESP_BOOTLOADER_RECLAIMED_MEMORY_SIZE"), " bytes. [`RECLAIMED_MEMORY_SIZE`] holds this size."))]
 #![doc = ""]
 //! ## Additional configuration
 //!
@@ -383,6 +383,16 @@ pub const MMU_PAGE_SIZE: u32 = {
         _ => 64 * 1024,
     }
 };
+
+/// Size of the reclaimed memory in bytes.
+///
+/// See [Reclaimed memory](crate#reclaimed-memory).
+#[cfg(not(feature = "std"))]
+pub const RECLAIMED_MEMORY_SIZE: usize =
+    match usize::from_str_radix(env!("ESP_BOOTLOADER_RECLAIMED_MEMORY_SIZE"), 10) {
+        Ok(size) => size,
+        Err(_) => ::core::panic!("ESP_BOOTLOADER_RECLAIMED_MEMORY_SIZE is not a number"),
+    };
 
 /// Secure version.
 pub const SECURE_VERSION: u32 =

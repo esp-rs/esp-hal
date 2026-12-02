@@ -9,14 +9,11 @@ MEMORY
     ] */
 
     /* 320K of on-chip SRAM, portion reserved for cache */
-    /* Instruction and Data RAM
-    0x4083e670 = 2nd stage bootloader iram_loader_seg start address
-    see https://github.com/espressif/esp-idf/blob/v6.1/components/bootloader/subproject/main/ld/esp32c61/bootloader.memory.ld.in
-    */
-    RAM : ORIGIN = 0x40800000, LENGTH = 0x3E670
+    /* Instruction and Data RAM */
+    RAM : ORIGIN = ${DRAM_START}, LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
 
-    /* memory available after the 2nd stage bootloader is finished, up to SOC_ROM_STACK_START */
-    dram2_seg ( RW )       : ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x4084E670 - (ORIGIN(RAM) + LENGTH(RAM))
+    /* memory available after the 2nd stage bootloader is finished */
+    dram2_seg ( RW )       : ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 
     /* External flash
      The 0x20 offset is a convenience for the app binary image generation.

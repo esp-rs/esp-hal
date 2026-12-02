@@ -32,6 +32,7 @@ use embassy_net::{Runner, StackResources, tcp::TcpSocket};
 use embassy_time::{Duration, Timer, with_timeout};
 use esp_alloc as _;
 use esp_backtrace as _;
+use esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
 use esp_hal::{clock::CpuClock, ram, rng::Rng, timer::timg::TimerGroup};
 use esp_radio::wifi::{
     AuthenticationMethodConfig,
@@ -41,7 +42,6 @@ use esp_radio::wifi::{
     WifiController,
     sta::StationConfig,
 };
-use qa_test::DRAM2_UNINIT_SIZE;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -141,7 +141,7 @@ const WIFI_BUFFERS: WifiBuffers = cfg_select! {
 // and the dynamic buffers in flight. The reclaimed DRAM2 region covers part of the total.
 const HEAP_SIZE: usize = {
     let total = 128 * 1024 + WIFI_BUFFERS.static_rx as usize * 1600;
-    let main = total.saturating_sub(DRAM2_UNINIT_SIZE);
+    let main = total.saturating_sub(RECLAIMED_MEMORY_SIZE);
     if main > 32 * 1024 { main } else { 32 * 1024 }
 };
 
@@ -153,7 +153,7 @@ async fn main(spawner: Spawner) -> ! {
 
     esp_alloc::heap_allocator!(size: HEAP_SIZE);
     // add some more RAM
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: DRAM2_UNINIT_SIZE);
+    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
 
     let server_address: Ipv4Addr = HOST_IP.parse().expect("Invalid HOST_IP address");
 

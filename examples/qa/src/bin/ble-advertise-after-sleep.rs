@@ -15,6 +15,7 @@ use embassy_futures::{join::join, select::select};
 use embassy_time::{Duration, Timer};
 use esp_alloc as _;
 use esp_backtrace as _;
+use esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
 use esp_hal::{
     clock::CpuClock,
     rtc_cntl::sleep::{LowPower, RtcSleepConfig},
@@ -22,7 +23,6 @@ use esp_hal::{
 };
 use esp_radio::ble::controller::BleConnector;
 use log::{info, warn};
-use qa_test::DRAM2_UNINIT_SIZE;
 use trouble_host::prelude::*;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -56,7 +56,7 @@ async fn main(_s: Spawner) {
     let peripherals = esp_hal::init(config);
     esp_log::init_uart!(peripherals);
 
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: DRAM2_UNINIT_SIZE);
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
     esp_alloc::heap_allocator!(size: 72 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);

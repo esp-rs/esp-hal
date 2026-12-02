@@ -11,9 +11,9 @@
 use embassy_executor::Spawner;
 use esp_alloc as _;
 use esp_backtrace as _;
+use esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
 use esp_hal::{clock::CpuClock, ram, timer::timg::TimerGroup};
 use esp_radio::wifi::{AuthenticationMethodConfig, Config, ControllerConfig, sta::StationConfig};
-use qa_test::DRAM2_UNINIT_SIZE;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -27,7 +27,7 @@ async fn main(_spawner: Spawner) {
     esp_log::init_uart!(peripherals);
 
     esp_alloc::heap_allocator!(size: 32 * 1024);
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: DRAM2_UNINIT_SIZE);
+    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0);

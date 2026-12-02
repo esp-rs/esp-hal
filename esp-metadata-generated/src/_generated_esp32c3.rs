@@ -5088,12 +5088,6 @@ macro_rules! memory_range {
     (size as str, "DRAM") => {
         "393216"
     };
-    ("DRAM2_UNINIT") => {
-        0x3FCCE400..0x3FCDE710
-    };
-    (size as str, "DRAM2_UNINIT") => {
-        "66320"
-    };
     ("IROM") => {
         0x42000000..0x42800000
     };
