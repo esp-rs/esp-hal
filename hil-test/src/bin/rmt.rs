@@ -649,9 +649,10 @@ fn poll_until_done(
     }
 }
 
-// Receives one repetition of a loop transmission with `RxChannel::start_receive`, and checks
-// that the codes read while the reception runs are a prefix of the final data.
-fn do_rmt_live_rx(ctx: &mut Context, pattern_len: usize, tx_blocks: u8) {
+// Receives one repetition of a loop transmission with `RxChannel::start_receive`, polling at most
+// `chunk` codes at a time, and checks that the codes read while the reception runs are a prefix of
+// the final data.
+fn do_rmt_live_rx(ctx: &mut Context, pattern_len: usize, tx_blocks: u8, chunk: usize) {
     let conf = LoopbackConfig {
         tx_len: pattern_len,
         write_stop_code: false,
@@ -686,10 +687,11 @@ fn do_rmt_live_rx(ctx: &mut Context, pattern_len: usize, tx_blocks: u8) {
     let tx_loop = tx.transmit_loop(&tx_data, LoopMode::Infinite).unwrap();
 
     let mut reception = rx.start_receive();
-    let mut total = 0;
+    let mut total: usize = 0;
     let mut live_len = 0;
     let rx_res = loop {
-        match reception.poll(&mut rx_data[total..]) {
+        let end = pattern_len.min(total.saturating_add(chunk));
+        match reception.poll(&mut rx_data[total..end]) {
             Ok(RxProgress::Receiving(n)) => total += n,
             Ok(RxProgress::Done(n)) => break Ok(total + n),
             Err(err) => break Err(err),
@@ -1012,21 +1014,28 @@ mod tests {
 
     #[test]
     fn rmt_live_rx(mut ctx: Context) {
-        do_rmt_live_rx(&mut ctx, CHANNEL_RAM_SIZE / 2, 1);
+        do_rmt_live_rx(&mut ctx, CHANNEL_RAM_SIZE / 2, 1, usize::MAX);
+    }
+
+    // Codes that do not fit into the buffer of a poll stay for the next one, also after the
+    // reception ended.
+    #[test]
+    fn rmt_live_rx_small_chunks(mut ctx: Context) {
+        do_rmt_live_rx(&mut ctx, CHANNEL_RAM_SIZE / 2, 1, 1);
     }
 
     // The frame fills the channel RAM exactly. Without rx wrap, the hardware stops at the end of
     // the RAM.
     #[test]
     fn rmt_live_rx_exact_fit(mut ctx: Context) {
-        do_rmt_live_rx(&mut ctx, CHANNEL_RAM_SIZE, 2);
+        do_rmt_live_rx(&mut ctx, CHANNEL_RAM_SIZE, 2, usize::MAX);
     }
 
     // The frame is longer than the channel RAM, so the live reads mix with the threshold reads.
     #[cfg(rmt_has_rx_wrap)]
     #[test]
     fn rmt_live_rx_wrap(mut ctx: Context) {
-        do_rmt_live_rx(&mut ctx, CHANNEL_RAM_SIZE * 3 / 2, 2);
+        do_rmt_live_rx(&mut ctx, CHANNEL_RAM_SIZE * 3 / 2, 2, usize::MAX);
     }
 
     // Stopping a reception keeps the codes received so far and nothing beyond them.
@@ -1084,7 +1093,8 @@ mod tests {
         );
     }
 
-    // A poll whose new codes do not fit into the buffer reports the error, and keeps reporting it.
+    // A poll with a full buffer reports the error while codes are waiting, and a poll with space
+    // copies them afterwards.
     #[test]
     fn rmt_live_rx_buffer_too_small(mut ctx: Context) {
         let conf = LoopbackConfig {
@@ -1123,8 +1133,9 @@ mod tests {
         reception.stop();
         tx_loop.stop().unwrap();
 
+        assert_eq!(count, 3);
         assert_eq!(result, Err(RxError::BufferTooSmall));
-        assert_eq!(again, Err(RxError::BufferTooSmall));
+        assert_matches!(again, Ok(RxProgress::Receiving(n)) if n > 0);
     }
 
     // Stopping or dropping a reception that has not received an edge returns at once, and the

@@ -1752,7 +1752,8 @@ impl<'a, Dm: DriverMode> RxChannel<'a, Dm> {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
 pub enum RxProgress {
-    /// The reception continues. Contains the number of codes that the call copied.
+    /// The reception continues, or it has ended and codes that did not fit into the buffer are
+    /// left. Contains the number of codes that the call copied.
     Receiving(usize),
 
     /// The reception has ended and all codes have been copied. Contains the number of codes that
@@ -1777,17 +1778,24 @@ pub struct RxReception<'c> {
 impl RxReception<'_> {
     /// Copies the codes received since the previous call into `buf`.
     ///
+    /// Codes that do not fit into `buf` stay in the channel RAM, and the next call copies them.
     /// Returns [`RxProgress::Done`] once the reception has ended and every code has been copied.
     ///
     /// The hardware makes a [`PulseCode`] available only when both of its pulses are complete.
     /// Thus, the last pulse can be missing until the next edge on the input. The last code of a
     /// frame contains the end marker.
-    ///
+    #[cfg_attr(
+        rmt_has_rx_wrap,
+        doc = "",
+        doc = "While the reception runs, call this often enough that fewer codes arrive between two",
+        doc = "calls than the channel RAM holds ([`CHANNEL_RAM_SIZE`] codes per block). Otherwise the",
+        doc = "hardware overwrites codes before they are copied, and this function cannot detect it."
+    )]
     /// # Errors
     ///
-    /// [`RxError::BufferTooSmall`] if the new codes do not fit into `buf`, or
-    /// [`RxError::Overrun`]. Once an error is returned, every further call returns it. The
-    /// contents of `buf` are unspecified after an error.
+    /// - [`RxError::BufferTooSmall`] if `buf` is empty while codes are waiting. The codes stay in
+    ///   the channel RAM, and a call with space in `buf` copies them.
+    /// - [`RxError::Overrun`] if the reception failed. Every further call returns it.
     #[cfg_attr(place_rmt_driver_in_ram, ram)]
     #[instability::unstable]
     pub fn poll(&mut self, buf: &mut [PulseCode]) -> Result<RxProgress, RxError> {
@@ -1816,10 +1824,9 @@ impl RxReception<'_> {
         }
 
         let (count, max_count) = self.reader.copy(buf, raw);
-        if count < max_count {
-            self.reader.state = ReaderState::Error(RxError::BufferTooSmall);
+        if count == 0 && max_count > 0 {
             Err(RxError::BufferTooSmall)
-        } else if self.guard.is_active() {
+        } else if self.guard.is_active() || count < max_count {
             Ok(RxProgress::Receiving(count))
         } else {
             Ok(RxProgress::Done(count))
