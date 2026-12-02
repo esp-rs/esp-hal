@@ -6078,10 +6078,7 @@ macro_rules! define_clock_tree_types {
         }
         impl BusClockUpdate<'_> {
             #[inline(never)]
-            fn finish(mut self, update: bool) {
-                if !update {
-                    return;
-                }
+            fn finish(mut self) {
                 bus_clock_update_exit_impl(&mut self);
                 let clocks = &mut *self.clocks;
                 if let Some(old_selector) = self.cpu_root_clk_release {
@@ -6113,7 +6110,9 @@ macro_rules! define_clock_tree_types {
                     cpu_root_clk_release: None,
                 };
                 let result = f(&mut group);
-                group.finish(result.needs_update());
+                if result.needs_update() {
+                    group.finish();
+                }
                 result
             }
         }

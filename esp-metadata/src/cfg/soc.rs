@@ -1430,11 +1430,7 @@ impl SystemClocks {
                     // Kept out of the generic opener and never inlined: some openers run from RAM,
                     // and each inlined copy of the exit and the releases would land there.
                     #[inline(never)]
-                    fn finish(mut self, update: bool) {
-                        // Without the update, the hardware may still run from the old sources.
-                        if !update {
-                            return;
-                        }
+                    fn finish(mut self) {
                         #exit_fn(&mut self);
                         let clocks = &mut *self.clocks;
                         #(#releases)*
@@ -1459,7 +1455,11 @@ impl SystemClocks {
                             #(#release_field_inits)*
                         };
                         let result = f(&mut group);
-                        group.finish(result.needs_update());
+                        // Without the update, the hardware may still run from the old sources, so
+                        // they stay requested.
+                        if result.needs_update() {
+                            group.finish();
+                        }
                         result
                     }
                 }
