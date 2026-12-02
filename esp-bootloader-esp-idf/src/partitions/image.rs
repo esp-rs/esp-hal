@@ -286,18 +286,23 @@ mod tests {
 
         let mut buffer = [0u8; PARTITION_TABLE_MAX_LEN];
         let pt = read_partition_table(&mut flash, &mut buffer).unwrap();
-        let tee_0 = pt
-            .find_partition(PartitionType::Unknown {
-                raw_type: 0,
-                raw_subtype: 0x30,
-            })
+        let mut app = pt
+            .find_partition(PartitionType::App(AppPartitionSubType::Tee0))
             .unwrap()
             .unwrap();
+        app.binary[3] = 0x40;
+        assert_eq!(
+            app.partition_type(),
+            PartitionType::Unknown {
+                raw_type: 0,
+                raw_subtype: 0x40,
+            }
+        );
 
-        write_minimal_app_image(&mut flash, tee_0.offset(), false);
+        write_minimal_app_image(&mut flash, app.offset(), false);
 
         assert_eq!(
-            tee_0.sha256(&mut flash).unwrap(),
+            app.sha256(&mut flash).unwrap(),
             IMAGE_DIGEST_WITHOUT_HASH_FLAG
         );
     }

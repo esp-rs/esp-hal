@@ -33,10 +33,7 @@ impl<'a, 'd> OtaUpdater<'a, 'd> {
         let mut has_ota_data = false;
         for part in pt.iter() {
             match part.partition_type() {
-                crate::partitions::PartitionType::App(subtype)
-                    if subtype != crate::partitions::AppPartitionSubType::Factory
-                        && subtype != crate::partitions::AppPartitionSubType::Test =>
-                {
+                crate::partitions::PartitionType::App(subtype) if subtype.is_ota() => {
                     ota_count += 1;
                 }
                 crate::partitions::PartitionType::Data(
