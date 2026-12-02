@@ -732,7 +732,7 @@ impl<'d> Spi<'d, Blocking> {
             spi: SpiWrapper::new(spi),
         };
 
-        this.driver().init();
+        this.driver().init(&config);
         this.apply_config(&config)?;
 
         let this = this.with_sck(NoPin).with_cs(NoPin);

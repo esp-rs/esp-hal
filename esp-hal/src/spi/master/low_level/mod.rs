@@ -213,15 +213,17 @@ impl Driver {
     }
 
     /// Initializes for full-duplex 1 bit mode.
-    pub(super) fn init(&self) {
+    pub(super) fn init(&self, config: &Config) {
+        #[cfg(not(soc_clock_node_spi_function_clock_is_configurable))]
+        let _ = config;
+
         version::enable_peripheral_clock(self);
 
         crate::soc::clocks::ClockTree::with(|clocks| {
             #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-            self.info.clock_instance.configure_function_clock(
-                clocks,
-                crate::soc::clocks::SpiFunctionClockConfig::default(),
-            );
+            self.info
+                .clock_instance
+                .configure_function_clock(clocks, config.clock_source);
             self.info.clock_instance.request_function_clock(clocks);
 
             self.regs().user().modify(|_, w| {
