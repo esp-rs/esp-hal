@@ -17,6 +17,8 @@ use core::{future::poll_fn, marker::PhantomData, ptr::NonNull, task::Context};
 use embassy_sync::waitqueue::WakerRegistration;
 use esp_sync::NonReentrantMutex;
 
+use crate::rtc_cntl::WakeLock;
+
 /// Queues driver operations.
 ///
 /// Functions in this VTable are provided by drivers that consume work items.
@@ -65,6 +67,11 @@ struct Inner<T: Sync + Send> {
     head: Option<NonNull<WorkItem<T>>>,
     tail: Option<NonNull<WorkItem<T>>>,
     current: Option<NonNull<WorkItem<T>>>,
+
+    // A backend can wait for its peripheral's interrupt, which does not wake the chip from light
+    // sleep. The queue takes the lock when an operation starts, and keeps it while an item is
+    // current.
+    wake_lock: Option<WakeLock>,
 
     // The data pointer will be passed to VTable functions, which may be called in any context.
     data: NonNull<()>,
@@ -115,6 +122,14 @@ impl<T: Sync + Send> Inner<T> {
     /// Enqueues a new work item or polls the status of the currently processed one.
     /// Returns whether the function should be re-called by the caller.
     fn process(&mut self) -> bool {
+        let recall = self.process_step();
+        if self.current.is_none() {
+            self.wake_lock = None;
+        }
+        recall
+    }
+
+    fn process_step(&mut self) -> bool {
         if let Some(mut current) = self.current {
             let poll_result = (self.vtable.poll)(self.data, &mut unsafe { current.as_mut() }.data);
 
@@ -165,6 +180,7 @@ impl<T: Sync + Send> Inner<T> {
                 Poll::Pending(recall) => {
                     unsafe { ptr.as_mut().status = Poll::Pending(recall) };
                     self.current = Some(ptr);
+                    self.wake_lock.get_or_insert_with(WakeLock::new);
                     recall
                 }
                 Poll::Ready(status) => {
@@ -353,6 +369,7 @@ impl<T: Sync + Send> WorkQueue<T> {
                 head: None,
                 tail: None,
                 current: None,
+                wake_lock: None,
 
                 data: NonNull::dangling(),
                 vtable: VTable::noop(),
