@@ -112,6 +112,25 @@ mod single_core {
             tkn
         }
 
+        #[inline]
+        pub fn try_lock(&self, lock: &impl crate::RawLock) -> Option<crate::RestoreState> {
+            let tkn = unsafe { lock.enter() };
+            if self.locked.replace(true) {
+                unsafe { lock.exit(tkn) };
+                None
+            } else {
+                Some(tkn)
+            }
+        }
+
+        #[inline]
+        pub fn is_locked(&self, lock: &impl crate::RawLock) -> bool {
+            let tkn = unsafe { lock.enter() };
+            let locked = self.locked.get();
+            unsafe { lock.exit(tkn) };
+            locked
+        }
+
         /// # Safety:
         ///
         /// This function must only be called if the lock was acquired by the
@@ -176,6 +195,29 @@ mod multi_core {
                 Ok(_) => tkn,
                 Err(owner) => self.lock_contended(lock, tkn, owner, current_thread_id, reentrant),
             }
+        }
+
+        #[inline]
+        pub fn try_lock(&self, lock: &impl crate::RawLock) -> Option<crate::RestoreState> {
+            let tkn = unsafe { lock.enter() };
+
+            match self.owner.compare_exchange(
+                UNUSED_THREAD_ID_VALUE,
+                thread_id(),
+                Ordering::Acquire,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => Some(tkn),
+                Err(_) => {
+                    unsafe { lock.exit(tkn) };
+                    None
+                }
+            }
+        }
+
+        #[inline]
+        pub fn is_locked(&self, _lock: &impl crate::RawLock) -> bool {
+            self.owner.load(Ordering::Relaxed) != UNUSED_THREAD_ID_VALUE
         }
 
         // Code in RAM takes locks, so this function must be in RAM, too.
@@ -311,6 +353,17 @@ impl<L: RawLock> GenericRawMutex<L> {
         let _token = LockGuard::new_reentrant(self);
         f()
     }
+
+    #[inline]
+    fn try_lock_non_reentrant<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        let _token = LockGuard::try_new(self)?;
+        Some(f())
+    }
+
+    #[inline]
+    fn is_locked(&self) -> bool {
+        self.inner.is_locked(&self.lock)
+    }
 }
 
 /// A mutual exclusion primitive.
@@ -392,6 +445,34 @@ unsafe impl embassy_sync_08::blocking_mutex::raw::RawMutex for RawMutex {
     }
 }
 
+impl mutex_traits::ConstInit for RawMutex {
+    #[allow(clippy::declare_interior_mutable_const)]
+    const INIT: Self = Self::new();
+}
+
+// Safety: `LockedState` lets only one context hold the lock at a time.
+unsafe impl mutex_traits::ScopedRawMutex for RawMutex {
+    #[inline]
+    fn try_with_lock<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        self.inner.try_lock_non_reentrant(f)
+    }
+
+    /// Locks this mutex, runs `f`, and unlocks it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the current context already holds the lock.
+    #[inline]
+    fn with_lock<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.inner.lock_non_reentrant(f)
+    }
+
+    #[inline]
+    fn is_locked(&self) -> bool {
+        self.inner.is_locked()
+    }
+}
+
 /// A non-reentrant (panicking) mutex.
 ///
 /// This is largely equivalent to a `critical_section::Mutex<RefCell<T>>`, but accessing the inner
@@ -460,6 +541,13 @@ impl<'a, L: RawLock> LockGuard<'a, L> {
         };
 
         Self { lock, token }
+    }
+
+    #[inline]
+    fn try_new(lock: &'a GenericRawMutex<L>) -> Option<Self> {
+        let token = lock.inner.try_lock(&lock.lock)?;
+
+        Some(Self { lock, token })
     }
 }
 
