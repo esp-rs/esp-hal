@@ -136,6 +136,76 @@ pub struct SystemClocks {
     /// Clock template groups.
     #[serde(default)]
     template_groups: Vec<ClockGroup>,
+
+    /// Sets of nodes whose changes the hardware applies together.
+    #[serde(default)]
+    update_groups: Vec<UpdateGroup>,
+}
+
+/// Clock nodes whose register writes take effect together, when the HAL triggers the update.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateGroup {
+    name: String,
+    nodes: Vec<String>,
+}
+
+fn update_group_type_name(group: &str) -> Ident {
+    format_ident!("{}", group.from_case(Case::Constant).to_case(Case::Pascal))
+}
+
+fn update_group_open_fn_name(group: &str) -> Ident {
+    format_ident!("{}", group.from_case(Case::Constant).to_case(Case::Snake))
+}
+
+fn update_group_exit_fn_name(group: &str) -> Ident {
+    format_ident!(
+        "{}_exit_impl",
+        group.from_case(Case::Constant).to_case(Case::Snake)
+    )
+}
+
+// One group is one contiguous span of the configuration order, and one opener runs it.
+fn group_config_steps(steps: Vec<(Option<String>, TokenStream)>) -> Result<Vec<TokenStream>> {
+    let mut last = HashMap::new();
+    for (idx, (group, _)) in steps.iter().enumerate() {
+        if let Some(group) = group {
+            last.insert(group.clone(), idx);
+        }
+    }
+
+    let mut grouped = vec![];
+    let mut steps = steps.into_iter().enumerate();
+    while let Some((idx, (group, step))) = steps.next() {
+        let Some(group) = group else {
+            grouped.push(step);
+            continue;
+        };
+        let mut span = vec![step];
+        for (_, (other, step)) in steps.by_ref().take(last[&group] - idx) {
+            match other {
+                Some(other) if other == group => span.push(step),
+                Some(other) => anyhow::bail!(
+                    "The update groups `{group}` and `{other}` overlap in the configuration order"
+                ),
+                // A step outside the group calls `configure_*` with `clocks`.
+                None => span.push(quote! {
+                    {
+                        let clocks = &mut *group.clocks;
+                        #step
+                    }
+                }),
+            }
+        }
+        let open_fn = update_group_open_fn_name(&group);
+        grouped.push(quote! {
+            clocks.#open_fn(|group| {
+                #(#span)*
+            });
+        });
+    }
+
+    Ok(grouped)
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -244,10 +314,37 @@ pub(crate) struct ClockTreeNodeInstance {
     /// (e.g. `CLK` → `ParlIoClkConfig`), otherwise the template node name.
     config_type_stem: String,
 
+    /// The update group this node belongs to, in CONSTANT_CASE.
+    update_group: Option<String>,
+
     properties: ManagementProperties,
 }
 
+enum ApplyTarget {
+    Used,
+    Unused,
+}
+
 impl ClockTreeNodeInstance {
+    fn update_group_type(&self) -> Option<Ident> {
+        self.update_group.as_deref().map(update_group_type_name)
+    }
+
+    fn update_group_release_field(&self) -> Ident {
+        format_ident!("{}_release", self.properties.name)
+    }
+
+    fn config_apply_target(&self, names: ApplyTarget) -> TokenStream {
+        let (group_name, clocks_name) = match names {
+            ApplyTarget::Used => (format_ident!("group"), format_ident!("clocks")),
+            ApplyTarget::Unused => (format_ident!("_group"), format_ident!("_clocks")),
+        };
+        match self.update_group_type() {
+            Some(ty) => quote! { #group_name: &mut #ty<'_> },
+            None => quote! { #clocks_name: &mut ClockTree },
+        }
+    }
+
     /// Returns which clock nodes' configurations are affected when this node is configured.
     // TODO: pass instance to apply template naming scheme to returned clocks
     // (e.g. FUNCTION_CLOCK -> UART0_FUNCTION_CLOCK)
@@ -978,9 +1075,10 @@ impl ClockTreeNodeInstance {
         let apply_fn_name = self.config_apply_function_name();
         let hal_impl = format_ident!("{}_impl", apply_fn_name);
         let receiver = self.properties.receiver();
+        let target = self.config_apply_target(ApplyTarget::Unused);
 
         quote! {
-            fn #hal_impl(#(#receiver,)* _clocks: &mut ClockTree, _old_config: Option<#ty_name>, _new_config: #ty_name) {
+            fn #hal_impl(#(#receiver,)* #target, _old_config: Option<#ty_name>, _new_config: #ty_name) {
                 todo!()
             }
         }
@@ -1232,14 +1330,22 @@ impl SystemClocks {
                     pub #name: Option<#config_type_name>,
                 });
 
+                let target = if clock_item.update_group.is_some() {
+                    quote! { group }
+                } else {
+                    quote! { clocks }
+                };
                 system_config_steps.insert(
                     clock_item.name_str(),
-                    quote! {
-                        #cfg_attr
-                        if let Some(config) = self.#name {
-                            #config_apply_function_name(clocks, config);
-                        }
-                    },
+                    (
+                        clock_item.update_group.clone(),
+                        quote! {
+                            #cfg_attr
+                            if let Some(config) = self.#name {
+                                #config_apply_function_name(#target, config);
+                            }
+                        },
+                    ),
                 );
             }
         }
@@ -1247,7 +1353,147 @@ impl SystemClocks {
         let system_config_steps = tree
             .dependency_graph
             .iter()
-            .map(|node| system_config_steps.get(&node));
+            .filter_map(|node| system_config_steps.remove(&node))
+            .collect::<Vec<_>>();
+        let system_config_steps = group_config_steps(system_config_steps)?;
+
+        let mut update_group_defs = vec![];
+        for group in self.update_groups.iter() {
+            let ty = update_group_type_name(&group.name);
+            let open_fn = update_group_open_fn_name(&group.name);
+            let exit_fn = update_group_exit_fn_name(&group.name);
+
+            let mut release_fields = vec![];
+            let mut release_field_inits = vec![];
+            let mut releases = vec![];
+            for name in group.nodes.iter() {
+                let node = tree.try_get_node(name).unwrap();
+                let Some(release) =
+                    node.node
+                        .update_group_release(node, tree, quote! { old_selector })?
+                else {
+                    continue;
+                };
+                let field = node.update_group_release_field();
+                let config_ty = node.config_type_name();
+                let cfg_attr = node.rustc_cfg_attr();
+                release_fields.push(quote! {
+                    #cfg_attr
+                    #field: Option<#config_ty>,
+                });
+                release_field_inits.push(quote! {
+                    #cfg_attr
+                    #field: None,
+                });
+                releases.push(quote! {
+                    #cfg_attr
+                    if let Some(old_selector) = self.#field {
+                        #release
+                    }
+                });
+            }
+
+            let ty_doc = format!(
+                " Proof that the code runs inside `ClockTree::{open_fn}`, for the nodes of the `{}` update group.",
+                group.name
+            );
+            let open_doc = format!(
+                " Runs `f` with a [`{ty}`], then applies its changes to the `{}` update group with one update.",
+                group.name
+            );
+            let exit_header = format!(" // {} update group", group.name);
+            let exit_stub = quote! {
+                fn #exit_fn(_group: &mut #ty<'_>) {
+                    todo!()
+                }
+            }
+            .to_string();
+            provided_function_doclines
+                .entry(None)
+                .or_default()
+                .extend_from_slice(&[quote! {
+                    #[doc = ""]
+                    #[doc = #exit_header]
+                    #[doc = ""]
+                    #[doc = #exit_stub]
+                    #[doc = ""]
+                }]);
+
+            update_group_defs.push(quote! {
+                #[doc = #ty_doc]
+                pub struct #ty<'a> {
+                    clocks: &'a mut ClockTree,
+                    #(#release_fields)*
+                }
+
+                impl #ty<'_> {
+                    // Kept out of the generic opener and never inlined: some openers run from RAM,
+                    // and each inlined copy of the exit and the releases would land there.
+                    #[inline(never)]
+                    fn finish(mut self) {
+                        #exit_fn(&mut self);
+                        let clocks = &mut *self.clocks;
+                        #(#releases)*
+                    }
+                }
+
+                impl ClockTree {
+                    #[doc = #open_doc]
+                    ///
+                    /// The multiplexers of the group keep the sources they used before `f` until
+                    /// the update applies.
+                    ///
+                    /// The update runs when `f` returns `()` or `true`.
+                    /// `f` must return `false` only when it changed nothing.
+                    /// On `false`, the old sources stay requested.
+                    pub fn #open_fn<R: UpdateGroupResult>(
+                        &mut self,
+                        f: impl FnOnce(&mut #ty<'_>) -> R,
+                    ) -> R {
+                        let mut group = #ty {
+                            clocks: self,
+                            #(#release_field_inits)*
+                        };
+                        let result = f(&mut group);
+                        // Without the update, the hardware may still run from the old sources, so
+                        // they stay requested.
+                        if result.needs_update() {
+                            group.finish();
+                        }
+                        result
+                    }
+                }
+            });
+        }
+
+        if !update_group_defs.is_empty() {
+            update_group_defs.push(quote! {
+                /// Return type of an update group closure.
+                pub trait UpdateGroupResult: update_group_result::Sealed {
+                    /// Returns whether the update runs.
+                    fn needs_update(&self) -> bool;
+                }
+
+                impl UpdateGroupResult for () {
+                    fn needs_update(&self) -> bool {
+                        true
+                    }
+                }
+
+                impl UpdateGroupResult for bool {
+                    fn needs_update(&self) -> bool {
+                        *self
+                    }
+                }
+
+                mod update_group_result {
+                    pub trait Sealed {}
+
+                    impl Sealed for () {}
+                    impl Sealed for bool {}
+                }
+            });
+        }
 
         let clock_tree_node_impls = clock_tree_node_impls
             .into_iter()
@@ -1682,6 +1928,8 @@ impl SystemClocks {
 
                     #(#clock_tree_node_impls)*
 
+                    #(#update_group_defs)*
+
                     /// Clock tree configuration.
                     ///
                     /// The fields of this struct are optional, with the following caveats:
@@ -2021,6 +2269,7 @@ impl DeviceClocks {
                     group_instance: String::new(),
                     group_template: String::new(),
                     config_type_stem: name.clone(),
+                    update_group: None,
                     properties: ManagementProperties {
                         name: format_ident!(
                             "{}",
@@ -2076,6 +2325,7 @@ impl DeviceClocks {
                     group_instance: peri_name.clone(),
                     group_template: group_name.clone(),
                     config_type_stem: resolved.config_type_stem.clone(),
+                    update_group: None,
                     properties: ManagementProperties {
                         name: format_ident!(
                             "{}",
@@ -2094,6 +2344,52 @@ impl DeviceClocks {
                 };
 
                 clock_tree.insert(node.name.clone(), RefCell::new(node));
+            }
+        }
+
+        for group in self.system_clocks.update_groups.iter() {
+            for name in group.nodes.iter() {
+                let mut node = clock_tree
+                    .get(name)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Update group `{}`: no clock node `{name}`", group.name)
+                    })?
+                    .borrow_mut();
+                anyhow::ensure!(
+                    node.group_template.is_empty(),
+                    "Update group `{}`: `{name}` belongs to a template group",
+                    group.name
+                );
+                anyhow::ensure!(
+                    node.is_configurable(),
+                    "Update group `{}`: `{name}` is not configurable",
+                    group.name
+                );
+                anyhow::ensure!(
+                    !node.early_init() && !node.node.has_configures(),
+                    "Update group `{}`: `{name}` has `early_init` or `configures`",
+                    group.name
+                );
+                if let Some(other) = node.update_group.replace(group.name.clone()) {
+                    anyhow::bail!(
+                        "`{name}` is in the update groups `{other}` and `{}`",
+                        group.name
+                    );
+                }
+            }
+        }
+        for node in clock_tree.values() {
+            let node = node.borrow();
+            for affected in node.affected_nodes() {
+                if let Some(group) = clock_tree
+                    .get(affected)
+                    .and_then(|n| n.borrow().update_group.clone())
+                {
+                    anyhow::bail!(
+                        "`{}` configures `{affected}`, which is in the update group `{group}`",
+                        node.name_str()
+                    );
+                }
             }
         }
 

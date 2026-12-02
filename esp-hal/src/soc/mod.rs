@@ -33,73 +33,47 @@ pub(crate) mod xtal32k;
 #[cfg(soc_has_usb_device)]
 pub(crate) mod usb_phy;
 
+/// Applies the CPU root clock and the CPU and bus dividers that the registers already hold.
+///
+/// The bus can stop when that combination is not valid.
 #[cfg(soc_has_bus_clock_update)]
-mod bus_clock_update {
-    use core::sync::atomic::{AtomicBool, Ordering};
+pub(crate) fn update_bus_clocks() {
+    cfg_select! {
+        soc_has_hp_sys_clkrst => {
+            use crate::peripherals::HP_SYS_CLKRST;
 
-    static DEFERRED: AtomicBool = AtomicBool::new(false);
-
-    /// Applies the new CPU root clock and the new CPU and bus clock dividers.
-    ///
-    /// Inside [`with_single_bus_clock_update`], this function does nothing. The bus can stop if
-    /// the new combination is not valid.
-    pub(crate) fn update_bus_clocks() {
-        if DEFERRED.load(Ordering::Relaxed) {
-            return;
-        }
-
-        cfg_select! {
-            soc_has_hp_sys_clkrst => {
-                use crate::peripherals::HP_SYS_CLKRST;
-
-                HP_SYS_CLKRST::regs()
-                    .root_clk_ctrl0()
-                    .modify(|_, w| w.soc_clk_div_update().set_bit());
-                while HP_SYS_CLKRST::regs()
-                    .root_clk_ctrl0()
-                    .read()
-                    .soc_clk_div_update()
-                    .bit_is_set()
-                {
-                    core::hint::spin_loop();
-                }
-            }
-            _ => {
-                use crate::peripherals::PCR;
-
-                PCR::regs()
-                    .bus_clk_update()
-                    .write(|w| w.bus_clock_update().set_bit());
-                while PCR::regs()
-                    .bus_clk_update()
-                    .read()
-                    .bus_clock_update()
-                    .bit_is_set()
-                {
-                    core::hint::spin_loop();
-                }
+            HP_SYS_CLKRST::regs()
+                .root_clk_ctrl0()
+                .modify(|_, w| w.soc_clk_div_update().set_bit());
+            while HP_SYS_CLKRST::regs()
+                .root_clk_ctrl0()
+                .read()
+                .soc_clk_div_update()
+                .bit_is_set()
+            {
+                core::hint::spin_loop();
             }
         }
+        _ => {
+            use crate::peripherals::PCR;
 
-        // `ets_delay_us` counts CPU cycles, so the ROM must know the CPU frequency.
-        esp_rom_sys::rom::ets_update_cpu_frequency_rom(
-            super::clocks::cpu_clk_frequency() / 1_000_000,
-        );
+            PCR::regs()
+                .bus_clk_update()
+                .write(|w| w.bus_clock_update().set_bit());
+            while PCR::regs()
+                .bus_clk_update()
+                .read()
+                .bus_clock_update()
+                .bit_is_set()
+            {
+                core::hint::spin_loop();
+            }
+        }
     }
 
-    /// Runs `f`, then applies all clock changes of `f` with one bus clock update.
-    ///
-    /// Separate updates can apply an intermediate combination that overclocks a bus.
-    pub(crate) fn with_single_bus_clock_update(f: impl FnOnce()) {
-        DEFERRED.store(true, Ordering::Relaxed);
-        f();
-        DEFERRED.store(false, Ordering::Relaxed);
-        update_bus_clocks();
-    }
+    // `ets_delay_us` counts CPU cycles, so the ROM must know the CPU frequency.
+    esp_rom_sys::rom::ets_update_cpu_frequency_rom(clocks::cpu_clk_frequency() / 1_000_000);
 }
-
-#[cfg(soc_has_bus_clock_update)]
-pub(crate) use bus_clock_update::{update_bus_clocks, with_single_bus_clock_update};
 
 /// Lets the hardware lower APB_CLK while the APB bus is idle.
 #[cfg(soc_has_apb_frequency_reduction)]

@@ -690,7 +690,9 @@ impl RtcSleepConfig {
 
         let (cpu_root_clk, mpll) = ClockTree::with(|clocks| {
             let old = clocks.cpu_root_clk();
-            clocks::configure_cpu_root_clk(clocks, CpuRootClkConfig::Xtal);
+            clocks.bus_clock_update(|group| {
+                clocks::configure_cpu_root_clk(group, CpuRootClkConfig::Xtal)
+            });
             // The sleep steps run with the caches suspended and cannot read the clock tree. The
             // clock tree does not change while the chip sleeps.
             (old, clocks::requested_mpll(clocks))
@@ -795,7 +797,8 @@ impl SavedState {
             // be calibrated again before the CPU or the flash controller runs from it.
             clocks::recalibrate_cpll(clocks);
             if let Some(cpu_root_clk) = self.cpu_root_clk {
-                clocks::configure_cpu_root_clk(clocks, cpu_root_clk);
+                clocks
+                    .bus_clock_update(|group| clocks::configure_cpu_root_clk(group, cpu_root_clk));
             }
             if !self.deep {
                 update_modem_after_wake(clocks);
