@@ -386,26 +386,22 @@ mod ctrlr_ll {
     pub(crate) const PSRAM_CTRLR_LL_MSPI_ID_0: u32 = 0;
 
     #[inline(always)]
-    pub(crate) fn psram_ctrlr_ll_set_cs_hold(_mspi_id: u32, hold_n: u32) {
-        assert!(hold_n > 0);
-
+    pub(crate) fn psram_ctrlr_ll_set_cs_hold<const HOLD: u8>(_mspi_id: u32) {
         SPI0::regs().smem_ac().modify(|_, w| {
             w.smem_cs_hold().set_bit();
             unsafe {
-                w.smem_cs_hold_time().bits(hold_n as u8 - 1);
+                w.smem_cs_hold_time().bits(const { HOLD - 1 });
             }
             w
         });
     }
 
     #[inline(always)]
-    pub(crate) fn psram_ctrlr_ll_set_cs_setup(_mspi_id: u32, setup_n: u32) {
-        assert!(setup_n > 0);
-
+    pub(crate) fn psram_ctrlr_ll_set_cs_setup<const SETUP: u8>(_mspi_id: u32) {
         SPI0::regs().smem_ac().modify(|_, w| {
             w.smem_cs_setup().set_bit();
             unsafe {
-                w.smem_cs_setup_time().bits(setup_n as u8 - 1);
+                w.smem_cs_setup_time().bits(const { SETUP - 1 });
             }
             w
         });
@@ -446,14 +442,13 @@ mod ctrlr_ll {
 
     /// Sets PSRAM write cmd.
     #[inline(always)]
-    pub(crate) fn psram_ctrlr_ll_set_wr_cmd(_mspi_id: u32, cmd_bitlen: u32, cmd_val: u32) {
-        assert!(cmd_bitlen > 0);
+    pub(crate) fn psram_ctrlr_ll_set_wr_cmd<const BITS: u8>(_mspi_id: u32, cmd_val: u32) {
         SPI0::regs()
             .cache_sctrl()
             .modify(|_, w| w.cache_sram_usr_wcmd().set_bit());
 
         SPI0::regs().sram_dwr_cmd().modify(|_, w| {
-            unsafe { w.cache_sram_usr_wr_cmd_bitlen().bits(cmd_bitlen as u8 - 1) };
+            unsafe { w.cache_sram_usr_wr_cmd_bitlen().bits(const { BITS - 1 }) };
             unsafe { w.cache_sram_usr_wr_cmd_value().bits(cmd_val as u16) };
             w
         });
@@ -461,15 +456,13 @@ mod ctrlr_ll {
 
     /// Sets PSRAM read cmd.
     #[inline(always)]
-    pub(crate) fn psram_ctrlr_ll_set_rd_cmd(_mspi_id: u32, cmd_bitlen: u32, cmd_val: u32) {
-        assert!(cmd_bitlen > 0);
-
+    pub(crate) fn psram_ctrlr_ll_set_rd_cmd<const BITS: u8>(_mspi_id: u32, cmd_val: u32) {
         SPI0::regs()
             .cache_sctrl()
             .modify(|_, w| w.cache_sram_usr_rcmd().set_bit());
 
         SPI0::regs().sram_drd_cmd().modify(|_, w| {
-            unsafe { w.cache_sram_usr_rd_cmd_bitlen().bits(cmd_bitlen as u8 - 1) };
+            unsafe { w.cache_sram_usr_rd_cmd_bitlen().bits(const { BITS - 1 }) };
             unsafe { w.cache_sram_usr_rd_cmd_value().bits(cmd_val as u16) };
             w
         });
@@ -477,22 +470,18 @@ mod ctrlr_ll {
 
     /// Sets PSRAM addr bitlen.
     #[inline(always)]
-    pub(crate) fn psram_ctrlr_ll_set_addr_bitlen(_mspi_id: u32, addr_bitlen: u32) {
-        assert!(addr_bitlen > 0);
-
+    pub(crate) fn psram_ctrlr_ll_set_addr_bitlen<const BITS: u8>(_mspi_id: u32) {
         SPI0::regs()
             .cache_sctrl()
-            .modify(|_, w| unsafe { w.sram_addr_bitlen().bits(addr_bitlen as u8 - 1) });
+            .modify(|_, w| unsafe { w.sram_addr_bitlen().bits(const { BITS - 1 }) });
     }
 
     /// Sets PSRAM read dummy.
     #[inline(always)]
-    pub(crate) fn psram_ctrlr_ll_set_rd_dummy(_mspi_id: u32, dummy_n: u32) {
-        assert!(dummy_n > 0);
-
+    pub(crate) fn psram_ctrlr_ll_set_rd_dummy<const CYCLES: u8>(_mspi_id: u32) {
         SPI0::regs().cache_sctrl().modify(|_, w| {
             w.usr_rd_sram_dummy().set_bit();
-            unsafe { w.sram_rdummy_cyclelen().bits(dummy_n as u8 - 1) };
+            unsafe { w.sram_rdummy_cyclelen().bits(const { CYCLES - 1 }) };
             w
         });
     }
