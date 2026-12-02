@@ -170,6 +170,12 @@ fn enable_pll_clk_impl(_clocks: &mut ClockTree, en: bool) {
         return;
     }
 
+    calibrate_bbpll();
+}
+
+/// Calibrates the BBPLL.
+#[inline(always)]
+fn calibrate_bbpll() {
     // Digital part - nothing to do here, PLL always runs at 480MHz
 
     // Analog part
