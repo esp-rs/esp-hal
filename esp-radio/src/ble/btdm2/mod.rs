@@ -144,6 +144,8 @@ unsafe extern "C" {
     fn r_conn_stack_deinitEnv();
     fn r_conn_stack_enable() -> i32;
     fn r_conn_stack_disable();
+    #[cfg(feature = "bredr")]
+    fn r_sched_txn_bredrIsEnabled(en: bool);
     fn bt_bb_v2_init_cmplx(value: u8);
     fn coex_pti_v2();
     fn bt_bb_get_tx_pwr_table(length: *mut u8) -> *const i8;
@@ -327,6 +329,12 @@ fn ble_stack_deinit() {
 
 fn ble_stack_enable() -> i32 {
     unsafe {
+        // Without this flag, the BLE transaction scheduler runs a BLE-only PHY-idle busy-wait
+        // whenever BR/EDR holds the radio and hits an assertion (`btdm_sched.c:1928`).
+        // See <https://github.com/espressif/esp-idf/blob/4dbfecac7e3/components/bt/porting_btdm/controller/ble/src/ble.c#L1510-L1513>.
+        #[cfg(feature = "bredr")]
+        r_sched_txn_bredrIsEnabled(bredr::enabled());
+
         let res = r_base_stack_enable();
         if res != 0 {
             return res;
