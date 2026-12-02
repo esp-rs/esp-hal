@@ -63,6 +63,7 @@ peripherals = [
     { name = "EFUSE", hidden = true },
     { name = "GPIO" },
     { name = "GPIO_SD", pac = "GPIO_EXT", clock_group = "SDM" },
+    { name = "HMAC" },
     { name = "HP_APM" },
     { name = "HP_MEM_APM" },
     { name = "HP_SYS" },
@@ -410,7 +411,7 @@ algo = {
 }
 
 [device.hmac]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6759 }
 [device.ds]
 support_status = "not_supported"
 [device.ecdsa]
