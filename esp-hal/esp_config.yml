@@ -31,6 +31,15 @@ options:
     default:
       - value: false
 
+  - name: place-wifi-fast-path-in-flash
+    description: "Places in flash the parts of the Wi-Fi driver libraries that otherwise run from
+      RAM for performance. This leaves more RAM to the application, at the cost of lower Wi-Fi
+      throughput and a higher average current in Wi-Fi power-save mode. On the ESP32, code and
+      data use separate RAM, so this frees only RAM for code."
+    default:
+      - value: false
+    active: "wifi_driver_supported"
+
   - name: spi-address-workaround
     description: "Enables a workaround for the issue where SPI in
       half-duplex mode incorrectly transmits the address on a single line if the
