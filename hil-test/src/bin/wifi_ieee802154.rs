@@ -20,7 +20,7 @@ mod tests {
 
     #[init]
     fn init() -> Peripherals {
-        esp_alloc::heap_allocator!(#[ram(reclaimed)] size: 64 * 1024);
+        esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
         esp_alloc::heap_allocator!(size: 48 * 1024);
 
         let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
