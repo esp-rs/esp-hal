@@ -204,7 +204,7 @@ async fn main(spawner: Spawner) -> ! {
 
     esp_log::init_uart!(peripherals);
 
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: 64 * 1024 - CPU_POWERDOWN_RAM);
+    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE - CPU_POWERDOWN_RAM);
     esp_alloc::heap_allocator!(size: 36 * 1024 + CPU_POWERDOWN_RAM);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
