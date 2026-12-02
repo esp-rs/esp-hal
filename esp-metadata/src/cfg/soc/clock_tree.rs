@@ -653,6 +653,21 @@ pub(crate) trait ClockTreeNodeType: Any {
         false
     }
 
+    /// Returns the release of `selector`. The group runs it after the exit.
+    ///
+    /// `None` means that the node keeps its source.
+    fn update_group_release(
+        &self,
+        instance: &ClockTreeNodeInstance,
+        _tree: &ProcessedClockData,
+        _selector: TokenStream,
+    ) -> Result<Option<TokenStream>> {
+        anyhow::bail!(
+            "Clock node `{}`: this node type can not be in an update group",
+            instance.name_str()
+        )
+    }
+
     fn node_source_frequency_impl(
         &self,
         instance: &ClockTreeNodeInstance,

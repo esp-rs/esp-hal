@@ -21,7 +21,7 @@ use crate::cfg::{
         config_type_name,
         rustc_cfg_attr,
     },
-    soc::ProcessedClockData,
+    soc::{ApplyTarget, ProcessedClockData},
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -266,6 +266,15 @@ impl ClockTreeNodeType for Multiplexer {
         self.variants
             .iter()
             .any(|variant| !variant.configures.is_empty())
+    }
+
+    fn update_group_release(
+        &self,
+        instance: &ClockTreeNodeInstance,
+        tree: &ProcessedClockData,
+        selector: TokenStream,
+    ) -> Result<Option<TokenStream>> {
+        Ok(Some(self.impl_release_upstream(instance, tree, selector)))
     }
 
     fn root_source(
@@ -548,26 +557,59 @@ impl Multiplexer {
             }
         };
 
-        let apply_impl = if let Some(refcount_accessor) = instance.properties.refcount_accessor()
+        let (request, held) = if let Some(refcount_accessor) =
+            instance.properties.refcount_accessor()
             && !instance.properties.always_on()
         {
-            quote! {
-                let active = #refcount_accessor > 0;
-                if active {
-                    #request_upstream
-                }
-                #hal_impl(clocks, old_selector, new_selector);
-                if active && let Some(old_selector) = old_selector {
-                    #release_upstream
-                }
-            }
+            (
+                quote! {
+                    let active = #refcount_accessor > 0;
+                    if active {
+                        #request_upstream
+                    }
+                },
+                quote! { active && let Some(old_selector) = old_selector },
+            )
         } else {
-            quote! {
-                #request_upstream
-                #hal_impl(clocks, old_selector, new_selector);
-                if let Some(old_selector) = old_selector {
-                    #release_upstream
+            (
+                request_upstream,
+                quote! { let Some(old_selector) = old_selector },
+            )
+        };
+
+        if instance.update_group.is_some() {
+            let target = instance.config_apply_target(ApplyTarget::Used);
+            let release_field = instance.update_group_release_field();
+
+            // The hardware runs from the old source until the group's update, so the group releases
+            // that source after the update. A selection replaced within the group never ran, so
+            // it is released at once.
+            return quote! {
+                pub fn #apply_fn_name(#target, new_selector: #ty_name) {
+                    let clocks = &mut *group.clocks;
+                    let old_selector = #config_field.replace(new_selector);
+
+                    #refresh_call
+
+                    #request
+                    #hal_impl(group, old_selector, new_selector);
+                    if #held {
+                        if group.#release_field.is_none() {
+                            group.#release_field = Some(old_selector);
+                        } else {
+                            let clocks = &mut *group.clocks;
+                            #release_upstream
+                        }
+                    }
                 }
+            };
+        }
+
+        let apply_impl = quote! {
+            #request
+            #hal_impl(clocks, old_selector, new_selector);
+            if #held {
+                #release_upstream
             }
         };
 

@@ -790,7 +790,9 @@ impl RtcSleepConfig {
     pub(crate) fn start_sleep(&self, wakeup_mask: u32, reject_mask: u32) -> SavedState {
         let hp_root_clk = ClockTree::with(|clocks| {
             let old = clocks.hp_root_clk();
-            clocks::configure_hp_root_clk(clocks, HpRootClkConfig::Xtal);
+            clocks.bus_clock_update(|group| {
+                clocks::configure_hp_root_clk(group, HpRootClkConfig::Xtal)
+            });
             old
         });
 
@@ -891,7 +893,7 @@ impl SavedState {
         ClockTree::with(|clocks| {
             clocks::reconfigure_pll(clocks);
             if let Some(hp_root_clk) = self.hp_root_clk {
-                clocks::configure_hp_root_clk(clocks, hp_root_clk);
+                clocks.bus_clock_update(|group| clocks::configure_hp_root_clk(group, hp_root_clk));
             }
         });
     }

@@ -1103,7 +1103,7 @@ macro_rules! for_each_sw_interrupt {
 /// }
 ///
 /// fn configure_hp_root_clk_impl(
-///     _clocks: &mut ClockTree,
+///     _group: &mut BusClockUpdate<'_>,
 ///     _old_config: Option<HpRootClkConfig>,
 ///     _new_config: HpRootClkConfig,
 /// ) {
@@ -1113,7 +1113,7 @@ macro_rules! for_each_sw_interrupt {
 /// // CPU_CLK
 ///
 /// fn configure_cpu_clk_impl(
-///     _clocks: &mut ClockTree,
+///     _group: &mut BusClockUpdate<'_>,
 ///     _old_config: Option<CpuClkConfig>,
 ///     _new_config: CpuClkConfig,
 /// ) {
@@ -1123,7 +1123,7 @@ macro_rules! for_each_sw_interrupt {
 /// // AHB_CLK
 ///
 /// fn configure_ahb_clk_impl(
-///     _clocks: &mut ClockTree,
+///     _group: &mut BusClockUpdate<'_>,
 ///     _old_config: Option<AhbClkConfig>,
 ///     _new_config: AhbClkConfig,
 /// ) {
@@ -1235,6 +1235,12 @@ macro_rules! for_each_sw_interrupt {
 ///     _old_config: Option<TimgCalibrationClockConfig>,
 ///     _new_config: TimgCalibrationClockConfig,
 /// ) {
+///     todo!()
+/// }
+///
+/// // BUS_CLOCK_UPDATE update group
+///
+/// fn bus_clock_update_exit_impl(_group: &mut BusClockUpdate<'_>) {
 ///     todo!()
 /// }
 ///
@@ -2614,7 +2620,11 @@ macro_rules! define_clock_tree_types {
         pub fn pll_f160m_source_frequency() -> u32 {
             pll_clk_frequency()
         }
-        pub fn configure_hp_root_clk(clocks: &mut ClockTree, new_selector: HpRootClkConfig) {
+        pub fn configure_hp_root_clk(
+            group: &mut BusClockUpdate<'_>,
+            new_selector: HpRootClkConfig,
+        ) {
+            let clocks = &mut *group.clocks;
             let old_selector = clocks.hp_root_clk.replace(new_selector);
             refresh_hp_root_clk_downstream(clocks);
             let active = clocks.hp_root_clk_refcount > 0;
@@ -2625,12 +2635,17 @@ macro_rules! define_clock_tree_types {
                     HpRootClkConfig::PllF160m => request_pll_f160m(clocks),
                 }
             }
-            configure_hp_root_clk_impl(clocks, old_selector, new_selector);
+            configure_hp_root_clk_impl(group, old_selector, new_selector);
             if active && let Some(old_selector) = old_selector {
-                match old_selector {
-                    HpRootClkConfig::Xtal => release_xtal_clk(clocks),
-                    HpRootClkConfig::RcFast => release_rc_fast_clk(clocks),
-                    HpRootClkConfig::PllF160m => release_pll_f160m(clocks),
+                if group.hp_root_clk_release.is_none() {
+                    group.hp_root_clk_release = Some(old_selector);
+                } else {
+                    let clocks = &mut *group.clocks;
+                    match old_selector {
+                        HpRootClkConfig::Xtal => release_xtal_clk(clocks),
+                        HpRootClkConfig::RcFast => release_rc_fast_clk(clocks),
+                        HpRootClkConfig::PllF160m => release_pll_f160m(clocks),
+                    }
                 }
             }
         }
@@ -2675,13 +2690,14 @@ macro_rules! define_clock_tree_types {
         pub fn hp_root_clk_source_frequency(source: HpRootClkConfig) -> u32 {
             hp_root_clk_config_frequency(source)
         }
-        pub fn configure_cpu_clk(clocks: &mut ClockTree, config: CpuClkConfig) {
+        pub fn configure_cpu_clk(group: &mut BusClockUpdate<'_>, config: CpuClkConfig) {
+            let clocks = &mut *group.clocks;
             let old_config = clocks.cpu_clk.replace(config);
             refresh_cpu_clk_downstream(clocks);
             if old_config.is_none() {
                 request_hp_root_clk(clocks);
             }
-            configure_cpu_clk_impl(clocks, old_config, config);
+            configure_cpu_clk_impl(group, old_config, config);
         }
         pub fn cpu_clk_config(clocks: &mut ClockTree) -> Option<CpuClkConfig> {
             clocks.cpu_clk
@@ -2698,13 +2714,14 @@ macro_rules! define_clock_tree_types {
         pub fn cpu_clk_source_frequency() -> u32 {
             hp_root_clk_frequency()
         }
-        pub fn configure_ahb_clk(clocks: &mut ClockTree, config: AhbClkConfig) {
+        pub fn configure_ahb_clk(group: &mut BusClockUpdate<'_>, config: AhbClkConfig) {
+            let clocks = &mut *group.clocks;
             let old_config = clocks.ahb_clk.replace(config);
             refresh_ahb_clk_downstream(clocks);
             if old_config.is_none() {
                 request_hp_root_clk(clocks);
             }
-            configure_ahb_clk_impl(clocks, old_config, config);
+            configure_ahb_clk_impl(group, old_config, config);
         }
         pub fn ahb_clk_config(clocks: &mut ClockTree) -> Option<AhbClkConfig> {
             clocks.ahb_clk
@@ -3895,6 +3912,72 @@ macro_rules! define_clock_tree_types {
                 Self::sclk_config_frequency(source)
             }
         }
+        /// Proof that the code runs inside `ClockTree::bus_clock_update`, for the nodes of the
+        /// `BUS_CLOCK_UPDATE` update group.
+        pub struct BusClockUpdate<'a> {
+            clocks: &'a mut ClockTree,
+            hp_root_clk_release: Option<HpRootClkConfig>,
+        }
+        impl BusClockUpdate<'_> {
+            #[inline(never)]
+            fn finish(mut self, update: bool) {
+                if !update {
+                    return;
+                }
+                bus_clock_update_exit_impl(&mut self);
+                let clocks = &mut *self.clocks;
+                if let Some(old_selector) = self.hp_root_clk_release {
+                    match old_selector {
+                        HpRootClkConfig::Xtal => release_xtal_clk(clocks),
+                        HpRootClkConfig::RcFast => release_rc_fast_clk(clocks),
+                        HpRootClkConfig::PllF160m => release_pll_f160m(clocks),
+                    }
+                }
+            }
+        }
+        impl ClockTree {
+            /// Runs `f` with a [`BusClockUpdate`], then applies its changes to the
+            /// `BUS_CLOCK_UPDATE` update group with one update.
+            ///
+            /// The multiplexers of the group keep the sources they used before `f` until
+            /// the update applies.
+            ///
+            /// The update runs when `f` returns `()` or `true`.
+            /// `f` must return `false` only when it changed nothing.
+            /// On `false`, the old sources stay requested.
+            pub fn bus_clock_update<R: UpdateGroupResult>(
+                &mut self,
+                f: impl FnOnce(&mut BusClockUpdate<'_>) -> R,
+            ) -> R {
+                let mut group = BusClockUpdate {
+                    clocks: self,
+                    hp_root_clk_release: None,
+                };
+                let result = f(&mut group);
+                group.finish(result.needs_update());
+                result
+            }
+        }
+        /// Return type of an update group closure.
+        pub trait UpdateGroupResult: update_group_result::Sealed {
+            /// Returns whether the update runs.
+            fn needs_update(&self) -> bool;
+        }
+        impl UpdateGroupResult for () {
+            fn needs_update(&self) -> bool {
+                true
+            }
+        }
+        impl UpdateGroupResult for bool {
+            fn needs_update(&self) -> bool {
+                *self
+            }
+        }
+        mod update_group_result {
+            pub trait Sealed {}
+            impl Sealed for () {}
+            impl Sealed for bool {}
+        }
         /// Clock tree configuration.
         ///
         /// The fields of this struct are optional, with the following caveats:
@@ -3932,15 +4015,17 @@ macro_rules! define_clock_tree_types {
                 if let Some(config) = self.xtal_clk {
                     configure_xtal_clk(clocks, config);
                 }
-                if let Some(config) = self.hp_root_clk {
-                    configure_hp_root_clk(clocks, config);
-                }
-                if let Some(config) = self.cpu_clk {
-                    configure_cpu_clk(clocks, config);
-                }
-                if let Some(config) = self.ahb_clk {
-                    configure_ahb_clk(clocks, config);
-                }
+                clocks.bus_clock_update(|group| {
+                    if let Some(config) = self.hp_root_clk {
+                        configure_hp_root_clk(group, config);
+                    }
+                    if let Some(config) = self.cpu_clk {
+                        configure_cpu_clk(group, config);
+                    }
+                    if let Some(config) = self.ahb_clk {
+                        configure_ahb_clk(group, config);
+                    }
+                });
                 if let Some(config) = self.apb_clk {
                     configure_apb_clk(clocks, config);
                 }

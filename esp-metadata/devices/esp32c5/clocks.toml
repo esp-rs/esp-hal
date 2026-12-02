@@ -193,6 +193,8 @@ system_clocks = { clock_tree = [
             { name = "PLL_F80M", outputs = "PLL_F80M", default = true },
         ] },
     ] },
+], update_groups = [
+    { name = "BUS_CLOCK_UPDATE", nodes = ["HP_ROOT_CLK", "CPU_CLK", "AHB_CLK"] },
 ] }
 
 peripheral_clocks = { templates = [

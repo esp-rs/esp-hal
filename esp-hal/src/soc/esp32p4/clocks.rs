@@ -19,7 +19,7 @@
 
 use crate::{
     peripherals::{HP_SYS_CLKRST, LP_AON_CLKRST, PMU},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update},
+    soc::{regi2c, update_bus_clocks},
 };
 
 define_clock_tree_types!();
@@ -143,8 +143,14 @@ impl ClockConfig {
             ));
         }
 
-        with_single_bus_clock_update(|| self.apply(clocks));
+        self.apply(clocks);
     }
+}
+
+// BUS_CLOCK_UPDATE
+
+fn bus_clock_update_exit_impl(_group: &mut BusClockUpdate<'_>) {
+    update_bus_clocks();
 }
 
 // CPLL_CLK
@@ -334,7 +340,7 @@ fn configure_mpll_clk_impl(
 
 // CPU_ROOT_CLK (mux: XTAL / CPLL / RC_FAST)
 fn configure_cpu_root_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_selector: Option<CpuRootClkConfig>,
     new_selector: CpuRootClkConfig,
 ) {
@@ -347,13 +353,11 @@ fn configure_cpu_root_clk_impl(
     LP_AON_CLKRST::regs()
         .lp_aonclkrst_hp_clk_ctrl()
         .modify(|_, w| unsafe { w.lp_aonclkrst_hp_root_clk_src_sel().bits(sel) });
-
-    update_bus_clocks();
 }
 
 // CPU_CLK divider
 fn configure_cpu_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<CpuClkConfig>,
     new_config: CpuClkConfig,
 ) {
@@ -364,15 +368,12 @@ fn configure_cpu_clk_impl(
             w.cpu_clk_div_numerator().bits(0);
             w.cpu_clk_div_denominator().bits(0)
         });
-
-    // Trigger divider update
-    update_bus_clocks();
 }
 
 // MEM_CLK
 
 fn configure_mem_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<MemClkConfig>,
     new_config: MemClkConfig,
 ) {
@@ -383,15 +384,12 @@ fn configure_mem_clk_impl(
             w.mem_clk_div_numerator().bits(0);
             w.mem_clk_div_denominator().bits(0)
         });
-
-    // Trigger divider update
-    update_bus_clocks();
 }
 
 // SYS_CLK
 
 fn configure_sys_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<SysClkConfig>,
     new_config: SysClkConfig,
 ) {
@@ -404,15 +402,12 @@ fn configure_sys_clk_impl(
             w.sys_clk_div_numerator().bits(0);
             w.sys_clk_div_denominator().bits(0)
         });
-
-    // Trigger divider update
-    update_bus_clocks();
 }
 
 // APB_CLK
 
 fn configure_apb_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<ApbClkConfig>,
     new_config: ApbClkConfig,
 ) {
@@ -425,9 +420,6 @@ fn configure_apb_clk_impl(
     HP_SYS_CLKRST::regs()
         .root_clk_ctrl3()
         .modify(|_, w| unsafe { w.apb_clk_div_denominator().bits(0) });
-
-    // Trigger divider update
-    update_bus_clocks();
 }
 
 // Light sleep. These functions write the registers, but do not change the configuration that the
@@ -437,12 +429,12 @@ fn configure_apb_clk_impl(
 /// With the dividers of a CPLL configuration, the CPU clock could fall below the 20 MHz of the
 /// PSRAM low-speed mode.
 pub(crate) fn switch_cpu_clock_to_xtal(clocks: &mut ClockTree) {
-    with_single_bus_clock_update(|| {
-        configure_cpu_root_clk_impl(clocks, None, CpuRootClkConfig::Xtal);
-        configure_cpu_clk_impl(clocks, None, CpuClkConfig::new(0));
-        configure_mem_clk_impl(clocks, None, MemClkConfig::new(0));
-        configure_sys_clk_impl(clocks, None, SysClkConfig::new(0));
-        configure_apb_clk_impl(clocks, None, ApbClkConfig::new(0));
+    clocks.bus_clock_update(|group| {
+        configure_cpu_root_clk_impl(group, None, CpuRootClkConfig::Xtal);
+        configure_cpu_clk_impl(group, None, CpuClkConfig::new(0));
+        configure_mem_clk_impl(group, None, MemClkConfig::new(0));
+        configure_sys_clk_impl(group, None, SysClkConfig::new(0));
+        configure_apb_clk_impl(group, None, ApbClkConfig::new(0));
     });
 }
 
@@ -452,13 +444,18 @@ pub(crate) fn restore_cpu_clock(clocks: &mut ClockTree) {
     if clocks.cpll_clk_refcount > 0 {
         configure_cpll_clk_impl(clocks, None, unwrap!(clocks.cpll_clk));
     }
-    with_single_bus_clock_update(|| {
-        configure_apb_clk_impl(clocks, None, unwrap!(clocks.apb_clk()));
-        configure_sys_clk_impl(clocks, None, unwrap!(clocks.sys_clk()));
-        configure_mem_clk_impl(clocks, None, unwrap!(clocks.mem_clk()));
-        configure_cpu_clk_impl(clocks, None, unwrap!(clocks.cpu_clk()));
+    let apb_clk = unwrap!(clocks.apb_clk());
+    let sys_clk = unwrap!(clocks.sys_clk());
+    let mem_clk = unwrap!(clocks.mem_clk());
+    let cpu_clk = unwrap!(clocks.cpu_clk());
+    let cpu_root_clk = unwrap!(clocks.cpu_root_clk());
+    clocks.bus_clock_update(|group| {
+        configure_apb_clk_impl(group, None, apb_clk);
+        configure_sys_clk_impl(group, None, sys_clk);
+        configure_mem_clk_impl(group, None, mem_clk);
+        configure_cpu_clk_impl(group, None, cpu_clk);
     });
-    configure_cpu_root_clk_impl(clocks, None, unwrap!(clocks.cpu_root_clk()));
+    clocks.bus_clock_update(|group| configure_cpu_root_clk_impl(group, None, cpu_root_clk));
 }
 
 // IOMUX_FUNCTION_CLOCK

@@ -559,8 +559,10 @@ impl RtcSleepConfig {
     pub(crate) fn start_sleep(&self, wakeup_mask: u32, reject_mask: u32) -> SavedState {
         let (hp_root_clk, cpu_clk) = ClockTree::with(|clocks| {
             let old = (clocks.hp_root_clk(), clocks.cpu_clk());
-            clocks::configure_hp_root_clk(clocks, HpRootClkConfig::Xtal);
-            clocks::configure_cpu_clk(clocks, CpuClkConfig::new(0));
+            clocks.bus_clock_update(|group| {
+                clocks::configure_hp_root_clk(group, HpRootClkConfig::Xtal);
+                clocks::configure_cpu_clk(group, CpuClkConfig::new(0));
+            });
             old
         });
 
@@ -659,12 +661,15 @@ impl SavedState {
     pub(crate) fn restore(self) {
         ClockTree::with(|clocks| {
             clocks::reconfigure_pll(clocks);
-            if let Some(hp_root_clk) = self.hp_root_clk {
-                clocks::configure_hp_root_clk(clocks, hp_root_clk);
-            }
-            if let Some(cpu_clk) = self.cpu_clk {
-                clocks::configure_cpu_clk(clocks, cpu_clk);
-            }
+            clocks.bus_clock_update(|group| {
+                if let Some(hp_root_clk) = self.hp_root_clk {
+                    clocks::configure_hp_root_clk(group, hp_root_clk);
+                }
+                if let Some(cpu_clk) = self.cpu_clk {
+                    clocks::configure_cpu_clk(group, cpu_clk);
+                }
+                self.hp_root_clk.is_some() || self.cpu_clk.is_some()
+            });
         });
     }
 }

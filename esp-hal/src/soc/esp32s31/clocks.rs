@@ -10,7 +10,7 @@
 
 use crate::{
     peripherals::{HP_ALIVE_SYS, HP_SYS, HP_SYS_CLKRST, LP_AON_CLK_RST, MODEM_LPCON, PMU},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    soc::{regi2c, update_bus_clocks, xtal32k},
     system::multi_core::ParkGuard,
 };
 
@@ -131,8 +131,14 @@ impl ClockConfig {
             ));
         }
 
-        with_single_bus_clock_update(|| self.apply(clocks));
+        self.apply(clocks);
     }
+}
+
+// BUS_CLOCK_UPDATE
+
+fn bus_clock_update_exit_impl(_group: &mut BusClockUpdate<'_>) {
+    update_bus_clocks();
 }
 
 // BBPLL_CLK
@@ -604,7 +610,7 @@ fn enable_cpu_root_clk_impl(_clocks: &mut ClockTree, en: bool) {
 }
 
 fn configure_cpu_root_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old: Option<CpuRootClkConfig>,
     new: CpuRootClkConfig,
 ) {
@@ -616,7 +622,6 @@ fn configure_cpu_root_clk_impl(
             CpuRootClkConfig::PllF240m => 3,
         })
     });
-    update_bus_clocks();
 }
 
 // Idle frequency scaling. These functions write the registers, but do not change the
@@ -642,12 +647,12 @@ pub(crate) fn switch_cpu_clock_to_xtal(clocks: &mut ClockTree) -> bool {
     }
     // PSRAM slows down before the CPU clock, and speeds up after it.
     crate::psram::implem::low_speed::enter();
-    with_single_bus_clock_update(|| {
-        configure_cpu_root_clk_impl(clocks, None, CpuRootClkConfig::Xtal);
-        configure_cpu_clk_impl(clocks, None, CpuClkConfig::new(0));
-        configure_mem_clk_impl(clocks, None, MemClkConfig::new(0));
-        configure_sys_clk_impl(clocks, None, SysClkConfig::new(0));
-        configure_apb_clk_impl(clocks, None, ApbClkConfig::new(0));
+    clocks.bus_clock_update(|group| {
+        configure_cpu_root_clk_impl(group, None, CpuRootClkConfig::Xtal);
+        configure_cpu_clk_impl(group, None, CpuClkConfig::new(0));
+        configure_mem_clk_impl(group, None, MemClkConfig::new(0));
+        configure_sys_clk_impl(group, None, SysClkConfig::new(0));
+        configure_apb_clk_impl(group, None, ApbClkConfig::new(0));
     });
     true
 }
@@ -655,17 +660,26 @@ pub(crate) fn switch_cpu_clock_to_xtal(clocks: &mut ClockTree) -> bool {
 /// Restores the CPU clock and the dividers that the clock tree configures.
 #[cfg(idle_frequency_scaling)]
 pub(crate) fn restore_cpu_clock(clocks: &mut ClockTree) {
-    with_single_bus_clock_update(|| {
-        configure_apb_clk_impl(clocks, None, unwrap!(clocks.apb_clk()));
-        configure_sys_clk_impl(clocks, None, unwrap!(clocks.sys_clk()));
-        configure_cpu_clk_impl(clocks, None, unwrap!(clocks.cpu_clk()));
-        configure_mem_clk_impl(clocks, None, unwrap!(clocks.mem_clk()));
-        configure_cpu_root_clk_impl(clocks, None, unwrap!(clocks.cpu_root_clk()));
+    let apb_clk = unwrap!(clocks.apb_clk());
+    let sys_clk = unwrap!(clocks.sys_clk());
+    let cpu_clk = unwrap!(clocks.cpu_clk());
+    let mem_clk = unwrap!(clocks.mem_clk());
+    let cpu_root_clk = unwrap!(clocks.cpu_root_clk());
+    clocks.bus_clock_update(|group| {
+        configure_apb_clk_impl(group, None, apb_clk);
+        configure_sys_clk_impl(group, None, sys_clk);
+        configure_cpu_clk_impl(group, None, cpu_clk);
+        configure_mem_clk_impl(group, None, mem_clk);
+        configure_cpu_root_clk_impl(group, None, cpu_root_clk);
     });
     crate::psram::implem::low_speed::exit();
 }
 
-fn configure_cpu_clk_impl(_clocks: &mut ClockTree, _old: Option<CpuClkConfig>, new: CpuClkConfig) {
+fn configure_cpu_clk_impl(
+    _group: &mut BusClockUpdate<'_>,
+    _old: Option<CpuClkConfig>,
+    new: CpuClkConfig,
+) {
     HP_SYS_CLKRST::regs()
         .cpu_freq_ctrl0()
         .modify(|_, w| unsafe {
@@ -678,21 +692,27 @@ fn configure_cpu_clk_impl(_clocks: &mut ClockTree, _old: Option<CpuClkConfig>, n
     HP_SYS_CLKRST::regs()
         .mem_freq_ctrl0()
         .modify(|_, w| w.mem_clk_div_num().bit(cpu_clk_frequency() > 160_000_000));
-    update_bus_clocks();
 }
 
 // MEM_CLK
 
-fn configure_mem_clk_impl(_clocks: &mut ClockTree, _old: Option<MemClkConfig>, new: MemClkConfig) {
+fn configure_mem_clk_impl(
+    _group: &mut BusClockUpdate<'_>,
+    _old: Option<MemClkConfig>,
+    new: MemClkConfig,
+) {
     HP_SYS_CLKRST::regs()
         .mem_freq_ctrl0()
         .modify(|_, w| w.mem_clk_div_num().bit(new.divisor() == 1));
-    update_bus_clocks();
 }
 
 // SYS_CLK
 
-fn configure_sys_clk_impl(_clocks: &mut ClockTree, _old: Option<SysClkConfig>, new: SysClkConfig) {
+fn configure_sys_clk_impl(
+    _group: &mut BusClockUpdate<'_>,
+    _old: Option<SysClkConfig>,
+    new: SysClkConfig,
+) {
     HP_SYS_CLKRST::regs()
         .sys_freq_ctrl0()
         .modify(|_, w| unsafe {
@@ -700,14 +720,17 @@ fn configure_sys_clk_impl(_clocks: &mut ClockTree, _old: Option<SysClkConfig>, n
             w.sys_clk_div_numerator().bits(0);
             w.sys_clk_div_denominator().bits(0)
         });
-    update_bus_clocks();
 }
 
 fn enable_apb_clk_impl(_clocks: &mut ClockTree, _en: bool) {
     // Nothing to do here
 }
 
-fn configure_apb_clk_impl(_clocks: &mut ClockTree, _old: Option<ApbClkConfig>, new: ApbClkConfig) {
+fn configure_apb_clk_impl(
+    _group: &mut BusClockUpdate<'_>,
+    _old: Option<ApbClkConfig>,
+    new: ApbClkConfig,
+) {
     HP_SYS_CLKRST::regs()
         .apb_freq_ctrl0()
         .modify(|_, w| unsafe {
@@ -715,7 +738,6 @@ fn configure_apb_clk_impl(_clocks: &mut ClockTree, _old: Option<ApbClkConfig>, n
             w.apb_clk_div_numerator().bits(0);
             w.apb_clk_div_denominator().bits(0)
         });
-    update_bus_clocks();
 }
 
 fn enable_lp_fast_clk_impl(_clocks: &mut ClockTree, _en: bool) {
