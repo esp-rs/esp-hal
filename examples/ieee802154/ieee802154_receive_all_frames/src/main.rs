@@ -17,7 +17,7 @@ fn main() -> ! {
 
     esp_alloc::heap_allocator!(size: 24 * 1024);
 
-    let mut ieee802154 = Ieee802154::new(peripherals.IEEE802154);
+    let mut ieee802154 = Ieee802154::new(peripherals.IEEE802154).unwrap();
 
     ieee802154.set_config(Config {
         channel: 15,

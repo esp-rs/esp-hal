@@ -78,7 +78,7 @@ fn main() -> ! {
     let peripherals = esp_hal::init(config);
     hil_test::init_logger!(peripherals);
 
-    let mut ieee802154 = Ieee802154::new(peripherals.IEEE802154);
+    let mut ieee802154 = Ieee802154::new(peripherals.IEEE802154).unwrap();
     ieee802154.set_config(Config {
         channel: CHANNEL,
         pan_id: Some(PAN_ID),

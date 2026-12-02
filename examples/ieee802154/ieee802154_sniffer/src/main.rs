@@ -67,7 +67,7 @@ fn main() -> ! {
         .parse()
         .unwrap();
 
-    let mut ieee802154 = Ieee802154::new(peripherals.IEEE802154);
+    let mut ieee802154 = Ieee802154::new(peripherals.IEEE802154).unwrap();
 
     ieee802154.set_config(Config {
         channel,

@@ -40,7 +40,7 @@ mod tests {
         let timg0 = TimerGroup::new(p.TIMG0);
         esp_rtos::start(timg0.timer0);
 
-        let mut ieee802154 = Ieee802154::new(p.IEEE802154);
+        let mut ieee802154 = Ieee802154::new(p.IEEE802154).unwrap();
         ieee802154.set_config(Config {
             rx_when_idle: true,
             ..Default::default()
