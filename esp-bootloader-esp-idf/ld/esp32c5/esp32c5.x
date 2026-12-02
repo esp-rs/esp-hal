@@ -4,6 +4,9 @@
    ID: */
 PROVIDE(interrupt0 = DefaultHandler);
 
+/* `psram.x` must come before `rwdata.x`. See `psram.x`. */
+INCLUDE "psram.x"
+
 SECTIONS {
   /* Shared sections - ordering matters */
   INCLUDE "rwtext.x"
@@ -21,13 +24,17 @@ SECTIONS {
     . = ALIGN(4) + 0x20;
   } > ROM
 }
-INSERT BEFORE .text;
+/* The gap goes after the data, so that the start-up in `.init` is in the segment of `.text`. */
+INSERT AFTER .rodata.wifi;
 /* end of esp32c5 fixups */
 
 /* Shared sections #2 - ordering matters */
 INCLUDE "rodata.x"
 INCLUDE "text.x"
+ASSERT(!ESP_HAL_CODE_IN_PSRAM || ADDR(.text) == ADDR(.init.rust) + SIZEOF(.init.rust), "With code-in-psram, .text must start where .init.rust ends");
 INCLUDE "rtc_fast.x"
+/* See `psram_code_end.x`. The sections below are in RAM, or are INFO sections at 0. */
+INCLUDE "psram_code_end.x"
 INCLUDE "stack.x"
 INCLUDE "dram2.x"
 INCLUDE "metadata.x"

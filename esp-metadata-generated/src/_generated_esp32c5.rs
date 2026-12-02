@@ -572,7 +572,7 @@ macro_rules! property {
         false
     };
     ("psram.supports_code_in_psram") => {
-        false
+        true
     };
     ("psram.separate_window") => {
         false
@@ -1518,6 +1518,10 @@ macro_rules! for_each_sw_interrupt {
 ///     todo!()
 /// }
 ///
+/// fn enable_pll_clk_early_impl(_clocks: &mut ClockTree) {
+///     todo!()
+/// }
+///
 /// // RC_FAST_CLK
 ///
 /// fn enable_rc_fast_clk_impl(_clocks: &mut ClockTree, _en: bool) {
@@ -1907,6 +1911,18 @@ macro_rules! for_each_sw_interrupt {
 ///         _old_config: Option<MspiFunctionClockConfig>,
 ///         _new_config: MspiFunctionClockConfig,
 ///     ) {
+///         todo!()
+///     }
+///
+///     fn configure_function_clock_early_impl(
+///         self,
+///         _clocks: &mut ClockTree,
+///         _config: MspiFunctionClockConfig,
+///     ) {
+///         todo!()
+///     }
+///
+///     fn enable_function_clock_early_impl(self, _clocks: &mut ClockTree) {
 ///         todo!()
 ///     }
 /// }
@@ -2688,6 +2704,16 @@ macro_rules! define_clock_tree_types {
             pub fn with<R>(f: impl FnOnce(&mut ClockTree) -> R) -> R {
                 CLOCK_TREE.with(f)
             }
+            /// Returns the clock tree without taking the lock, for the early-init functions.
+            ///
+            /// # Safety
+            ///
+            /// The safety rules of `esp_sync::NonReentrantMutex::as_mut_unchecked` apply.
+            #[cfg(code_in_psram)]
+            #[inline(always)]
+            pub(crate) unsafe fn unlocked() -> &'static mut ClockTree {
+                unsafe { CLOCK_TREE.as_mut_unchecked() }
+            }
             /// Returns the current configuration of the XTAL_CLK clock tree node
             pub fn xtal_clk(&self) -> Option<XtalClkConfig> {
                 self.xtal_clk
@@ -3155,6 +3181,16 @@ macro_rules! define_clock_tree_types {
         }
         pub fn pll_clk_source_frequency() -> u32 {
             xtal_clk_frequency()
+        }
+        #[cfg(code_in_psram)]
+        /// Requests `PLL_CLK` before `main`, as `request_pll_clk` does. See `ClockTree::unlocked`.
+        #[inline(always)]
+        pub(crate) fn request_pll_clk_early(clocks: &mut ClockTree) {
+            let first = clocks.pll_clk_refcount == 0;
+            clocks.pll_clk_refcount = clocks.pll_clk_refcount.saturating_add(1);
+            if first {
+                enable_pll_clk_early_impl(clocks);
+            }
         }
         pub fn request_rc_fast_clk(clocks: &mut ClockTree) {
             trace!("Requesting RC_FAST_CLK");
@@ -4735,6 +4771,33 @@ macro_rules! define_clock_tree_types {
                     MspiFunctionClockSclk::Xtal => xtal_clk_frequency(),
                     MspiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
                     MspiFunctionClockSclk::PllF480m => pll_clk_frequency(),
+                }
+            }
+            #[cfg(code_in_psram)]
+            /// Configures `SPI0_FUNCTION_CLOCK` with `PLL_CLK` as its source and requests it before
+            /// `main`. See `ClockTree::unlocked`.
+            #[inline(always)]
+            pub(crate) fn function_clock_early_init_pll_f480m(
+                self,
+                clocks: &mut ClockTree,
+                config: MspiFunctionClockConfig,
+            ) {
+                let config = MspiFunctionClockConfig {
+                    sclk: MspiFunctionClockSclk::PllF480m,
+                    ..config
+                };
+                clocks.mspi_function_clock[self as usize] = Some(config);
+                MSPI_FUNCTION_CLOCK_FREQ_CACHE[self as usize].store(
+                    (480000000 / (config.div_num() + 1)),
+                    ::core::sync::atomic::Ordering::Release,
+                );
+                self.configure_function_clock_early_impl(clocks, config);
+                let first = clocks.mspi_function_clock_refcount[self as usize] == 0;
+                clocks.mspi_function_clock_refcount[self as usize] =
+                    clocks.mspi_function_clock_refcount[self as usize].saturating_add(1);
+                if first {
+                    request_pll_clk_early(clocks);
+                    self.enable_function_clock_early_impl(clocks);
                 }
             }
         }

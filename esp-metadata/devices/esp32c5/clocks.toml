@@ -1,7 +1,7 @@
 system_clocks = { clock_tree = [
     # High-speed clock sources
     { name = "XTAL_CLK",    type = "source",  values = "48",     output = "VALUE * 1_000_000", always_on = true },
-    { name = "PLL_CLK",     type = "derived", from = "XTAL_CLK", output = "480_000_000" },
+    { name = "PLL_CLK",     type = "derived", from = "XTAL_CLK", output = "480_000_000", early_init = "code_in_psram" },
     { name = "RC_FAST_CLK", type = "source",                     output = "20_000_000", adjustable = "10_000_000..=30_000_000" },
 
     # Low-speed clocks
@@ -189,7 +189,7 @@ system_clocks = { clock_tree = [
     # Flash and PSRAM share the MSPI controller and its clocks.
     { group = "MSPI", clocks = [
         # PCR_MSPI_CLK_CONF: MSPI_FUNC_CLK_SEL, then MSPI_FAST_DIV_NUM
-        { name = "FUNCTION_CLOCK", type = "generic", output = "sclk / (div_num + 1)", params = { sclk = [
+        { name = "FUNCTION_CLOCK", type = "generic", early_init = "code_in_psram", output = "sclk / (div_num + 1)", params = { sclk = [
             { name = "XTAL",      outputs = "XTAL_CLK", default = true },
             { name = "RC_FAST",   outputs = "RC_FAST_CLK" },
             { name = "PLL_F480M", outputs = "PLL_CLK" },

@@ -82,7 +82,8 @@ pub enum PsramSize {
     Size(usize),
 }
 
-#[cfg(not(code_in_psram))]
+// With code in PSRAM and a separate PSRAM window, nothing uses the size of a `PsramConfig`.
+#[cfg(not(all(code_in_psram, psram_separate_window)))]
 impl PsramSize {
     pub(crate) fn get(&self) -> usize {
         match self {
@@ -152,19 +153,26 @@ pub struct Psram {
 /// code and the PSRAM statics.
 #[cfg(code_in_psram)]
 pub(crate) fn adopt_started_psram() {
-    const PAGE: usize = property!("mmu.page_size");
-
     let size = code_in_psram::SIZE.load(Ordering::Relaxed);
-    let end = EXTMEM_ORIGIN + size;
-    let bss_end = &raw const code_in_psram::_psram_bss_end as usize;
-    let code_end = EXTMEM_ORIGIN + code_in_psram::CODE_SIZE.load(Ordering::Relaxed);
-    let used = code_end.max(bss_end);
-    let start = used.next_multiple_of(PAGE);
     info!("PSRAM size: {} MB", size / 1_024 / 1_024);
     if crate::efuse::flash_encryption() {
         warn!("The code copied to PSRAM is plaintext: esp-hal does not encrypt PSRAM");
     }
-    unsafe { set_psram_range(start..end) };
+    let heap = cfg_select! {
+        psram_separate_window => {{
+            const PAGE: usize = property!("mmu.page_size");
+
+            let end = EXTMEM_ORIGIN + size;
+            let bss_end = &raw const code_in_psram::_psram_bss_end as usize;
+            let code_end = EXTMEM_ORIGIN + code_in_psram::CODE_SIZE.load(Ordering::Relaxed);
+            code_end.max(bss_end).next_multiple_of(PAGE)..end
+        }}
+        _ => {
+            code_in_psram::HEAP_START.load(Ordering::Relaxed)
+                ..code_in_psram::HEAP_END.load(Ordering::Relaxed)
+        }
+    };
+    unsafe { set_psram_range(heap) };
 }
 
 impl Psram {

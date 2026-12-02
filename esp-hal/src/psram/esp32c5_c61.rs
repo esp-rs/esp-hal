@@ -1,6 +1,9 @@
+#[cfg(not(code_in_psram))]
 use core::ops::Range;
 
-use super::{EXTMEM_ORIGIN, PsramSize};
+#[cfg(not(code_in_psram))]
+use super::EXTMEM_ORIGIN;
+use super::PsramSize;
 use crate::{
     peripherals::{CACHE, SPI0, SPI1},
     psram::implem::quad::MspiTimingSpeedMode,
@@ -57,8 +60,9 @@ mod chip {
         FlashFreq80m = 80,
     }
 
+    #[cfg(not(code_in_psram))]
     impl FlashFreq {
-        pub(super) fn mhz(&self) -> u32 {
+        pub(super) const fn mhz(&self) -> u32 {
             match self {
                 FlashFreq::FlashFreq40m => 40,
                 FlashFreq::FlashFreq80m => 80,
@@ -82,7 +86,7 @@ mod chip {
             *self != SpiRamFreq::Freq40m
         }
 
-        pub(super) fn mhz(&self) -> u32 {
+        pub(super) const fn mhz(&self) -> u32 {
             match self {
                 SpiRamFreq::Freq40m => 40,
                 SpiRamFreq::Freq80m => 80,
@@ -91,7 +95,7 @@ mod chip {
     }
 
     #[inline(always)]
-    pub(super) fn core_clock_for_mode(_speed_mode: MspiTimingSpeedMode) -> u32 {
+    pub(super) const fn core_clock_for_mode(_speed_mode: MspiTimingSpeedMode) -> u32 {
         // in all cases (low and high speed) we use an MSPI clock of 80 MHz on this target
         80
     }
@@ -115,6 +119,7 @@ mod chip {
             .modify(|_, w| unsafe { w.mspi_fast_div_num().bits(divider - 1) });
     }
 
+    #[inline(always)]
     pub(super) fn enable_cache_buses() {
         CACHE::regs().cache_ctrl().modify(|_, w| {
             w.cache_shut_bus0().clear_bit();
@@ -139,7 +144,7 @@ mod chip {
     }
 
     impl FlashFreq {
-        pub(super) fn mhz(&self) -> u32 {
+        pub(super) const fn mhz(&self) -> u32 {
             match self {
                 FlashFreq::FlashFreq32m => 32,
                 FlashFreq::FlashFreq64m => 64,
@@ -159,7 +164,7 @@ mod chip {
     }
 
     impl SpiRamFreq {
-        pub(super) fn mhz(&self) -> u32 {
+        pub(super) const fn mhz(&self) -> u32 {
             match self {
                 SpiRamFreq::Freq32m => 32,
                 SpiRamFreq::Freq64m => 64,
@@ -167,7 +172,7 @@ mod chip {
         }
     }
 
-    pub(super) fn core_clock_for_mode(_speed_mode: MspiTimingSpeedMode) -> u32 {
+    pub(super) const fn core_clock_for_mode(_speed_mode: MspiTimingSpeedMode) -> u32 {
         64
     }
 
@@ -220,7 +225,11 @@ pub struct PsramConfig {
     pub ram_tuning: MspiTimingTuningParam,
 }
 
+/// The flash and PSRAM frequency while the start-up changes the timing.
+const LOW_SPEED_MHZ: u32 = 20;
+
 /// Initializes PSRAM to be used for data.
+#[cfg(not(code_in_psram))]
 #[procmacros::ram]
 pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
     crate::needs_optimized_build("Starting PSRAM");
@@ -234,9 +243,6 @@ pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
             assert!(param.spi_din_num <= 3);
         }
     }
-
-    // The flash and PSRAM frequency while the start-up changes the timing.
-    const LOW_SPEED_MHZ: u32 = 20;
 
     // The division and its assertion have panic paths in flash, so the clock register values are
     // calculated before the start-up changes the MSPI clocks.
@@ -280,6 +286,7 @@ pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
     true
 }
 
+#[cfg(not(code_in_psram))]
 #[procmacros::ram]
 pub(crate) fn map_psram(config: PsramConfig) -> Range<usize> {
     const MMU_PAGE_SIZE: u32 = property!("mmu.page_size");
@@ -336,16 +343,19 @@ pub(crate) fn map_psram(config: PsramConfig) -> Range<usize> {
 mod clock_tree {
     use procmacros::ram;
 
+    #[cfg(not(code_in_psram))]
+    use crate::soc::clocks::{ClockTree, MspiInstance};
     use crate::{
         peripherals::PCR,
         soc::{
             cache::CacheGuard,
-            clocks::{ClockTree, MspiFunctionClockConfig, MspiFunctionClockSclk, MspiInstance},
+            clocks::{MspiFunctionClockConfig, MspiFunctionClockSclk},
         },
     };
 
     /// Configures the MSPI core clock in the clock tree and requests it. PSRAM holds the clock for
     /// the life of the program. The request selects the PLL if the bootloader did not.
+    #[cfg(not(code_in_psram))]
     pub(crate) fn request_core_clock() {
         ClockTree::with(|clocks| {
             let mspi = MspiInstance::Spi0;
@@ -355,6 +365,7 @@ mod clock_tree {
         });
     }
 
+    #[inline(always)]
     pub(crate) fn set_core_clock(config: MspiFunctionClockConfig) {
         crate::needs_optimized_build("Changing the MSPI clock");
         let sel = match config.sclk() {
@@ -377,6 +388,77 @@ mod clock_tree {
             w.mspi_func_clk_sel().bits(sel);
             w.mspi_fast_div_num().bits(div_num)
         });
+    }
+}
+
+#[cfg(code_in_psram)]
+pub(crate) use start::*;
+
+/// The chip's parts of the start-up in [`super::code_in_psram`]. Every function here must be
+/// inlined into `code_in_psram::start`, because `.text` is not in PSRAM yet.
+#[cfg(code_in_psram)]
+mod start {
+    use super::*;
+    use crate::{
+        private::panic_free::stop,
+        soc::clocks::{ClockTree, MspiFunctionClockConfig, MspiFunctionClockSclk, MspiInstance},
+    };
+
+    const LOW_SPEED_CLOCK_REG: u32 = clock_reg(
+        LOW_SPEED_MHZ,
+        MspiTimingSpeedMode::MspiTimingSpeedModeLowPerf,
+    );
+    const PSRAM_CLOCK_REG: u32 = clock_reg(
+        SpiRamFreq::Freq80m.mhz(),
+        MspiTimingSpeedMode::MspiTimingSpeedModeNormalPerf,
+    );
+
+    #[inline(always)]
+    pub(crate) fn cache_writeback(addr: u32, size: u32) {
+        unsafe { crate::soc::cache_writeback_addr(addr, size) };
+    }
+
+    #[inline(always)]
+    pub(crate) fn cache_invalidate(addr: u32, size: u32) {
+        unsafe { crate::soc::cache_invalidate_addr(addr, size) };
+    }
+
+    /// Starts the MSPI core clock through the clock tree, and then PSRAM. Returns the PSRAM size.
+    ///
+    /// PSRAM holds the MSPI core clock, and through it the PLL, for the life of the program.
+    #[inline(always)]
+    pub(crate) fn start_psram() -> usize {
+        // SAFETY: one core runs, its interrupts are masked, and `main` has not started, so no
+        // `ClockTree::with` is active. `clocks` does not leave this function.
+        let clocks = unsafe { ClockTree::unlocked() };
+        MspiInstance::Spi0.function_clock_early_init_pll_f480m(
+            clocks,
+            const { MspiFunctionClockConfig::new(MspiFunctionClockSclk::PllF480m, 5) },
+        );
+        // Flash keeps the clock and the timing that the bootloader set. The bootloader does not
+        // tune the flash timing.
+        let mut config = PsramConfig {
+            flash_tuning: const {
+                MspiTimingTuningParam {
+                    spi_din_mode: 0,
+                    spi_din_num: 0,
+                    extra_dummy_len: 0,
+                }
+            },
+            ..PsramConfig::default()
+        };
+        let flash_clock_reg = SPI0::regs().clock().read().bits();
+        let chip_id = quad::psram_init(
+            &mut config,
+            LOW_SPEED_CLOCK_REG,
+            flash_clock_reg,
+            PSRAM_CLOCK_REG,
+        );
+        let quad::ChipId::Known { size, .. } = chip_id else {
+            stop();
+        };
+        enable_cache_buses();
+        size
     }
 }
 
@@ -499,9 +581,10 @@ mod ctrlr_ll {
 
 /// Returns the clock register value that divides the MSPI core clock of `speed_mode` to
 /// `freq_mhz`.
-fn clock_reg(freq_mhz: u32, speed_mode: MspiTimingSpeedMode) -> u32 {
+const fn clock_reg(freq_mhz: u32, speed_mode: MspiTimingSpeedMode) -> u32 {
     let freqdiv: u32 = core_clock_for_mode(speed_mode) / freq_mhz;
-    assert!(freqdiv > 0);
+    // The `assert!` of `fmt.rs` is not const.
+    core::assert!(freqdiv > 0);
     mspi_timing_ll_calculate_clock_reg(freqdiv)
 }
 
@@ -516,7 +599,7 @@ fn mspi_timing_config_set_flash_clock(reg_val: u32, speed_mode: MspiTimingSpeedM
 
 /// Calculates spi_flash clock frequency division parameters for register.
 #[inline(always)]
-fn mspi_timing_ll_calculate_clock_reg(clkdiv: u32) -> u32 {
+const fn mspi_timing_ll_calculate_clock_reg(clkdiv: u32) -> u32 {
     if clkdiv == 1 {
         1 << 31
     } else {

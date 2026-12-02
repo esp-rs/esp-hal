@@ -37,6 +37,13 @@ pub(super) enum MspiTimingSpeedMode {
 }
 
 /// The result of the chip ID read in the PSRAM start-up.
+#[cfg_attr(
+    code_in_psram,
+    expect(
+        dead_code,
+        reason = "with code in PSRAM, the start-up cannot log the ID"
+    )
+)]
 pub(crate) enum ChipId {
     /// The configuration gives the size, so the start-up does not read the chip ID.
     NotRead,

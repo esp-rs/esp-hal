@@ -21,9 +21,10 @@
 #![no_std]
 #![no_main]
 
+#[cfg(multi_core)]
+use core::ptr::addr_of_mut;
 use core::{
     cell::{RefCell, UnsafeCell},
-    ptr::addr_of_mut,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
@@ -65,8 +66,11 @@ const READ_WORDS: usize = 0x1000;
 enum Figure {
     InterruptSameCore,
     ThreadSameCore,
+    #[cfg(multi_core)]
     InterruptOtherCore,
+    #[cfg(multi_core)]
     ThreadOtherCore,
+    #[cfg(multi_core)]
     BareLoopOtherCore,
 }
 
