@@ -36,9 +36,14 @@ use core::convert::Infallible;
 
 use crate::{
     pac,
-    peripherals::HMAC,
+    peripherals::{HMAC, SHA},
     reg_access::{AlignmentHelper, SocDependentEndianess},
-    system::{CryptoClockGuard, GenericPeripheralGuard, Peripheral as PeripheralEnable},
+    system::{
+        CryptoClockGuard,
+        GenericPeripheralGuard,
+        Peripheral as PeripheralEnable,
+        PeripheralClockControl,
+    },
 };
 
 const BLOCK_SIZE: usize = 64;
@@ -49,11 +54,13 @@ const LENGTH_OFFSET: usize = BLOCK_SIZE - size_of::<u64>();
 /// Computes HMACs for cryptographic purposes and ensures data integrity and authenticity.
 pub struct Hmac<'d> {
     hmac: HMAC<'d>,
+    _sha: SHA<'d>,
     alignment_helper: AlignmentHelper<SocDependentEndianess>,
     block: [u8; BLOCK_SIZE],
     block_len: usize,
     block_written: bool,
     byte_written: usize,
+    _sha_guard: GenericPeripheralGuard<{ PeripheralEnable::Sha as u8 }>,
     _guard: GenericPeripheralGuard<{ PeripheralEnable::Hmac as u8 }>,
     _clock_guard: CryptoClockGuard,
 }
@@ -102,18 +109,47 @@ pub enum KeyId {
 }
 
 impl<'d> Hmac<'d> {
+    #[procmacros::doc_replace]
     /// Creates a new instance of the HMAC peripheral.
-    pub fn new(hmac: HMAC<'d>) -> Self {
+    ///
+    /// The HMAC peripheral uses the SHA accelerator, so the driver owns the `SHA` peripheral and
+    /// turns on its clock. A program that creates a `Sha` or a `ShaBackend` while the driver is in
+    /// use does not compile.
+    ///
+    /// An unfinished HMAC corrupts the next SHA digest. To prevent this, the drop resets the HMAC
+    /// peripheral.
+    ///
+    /// # Examples
+    ///
+    /// Pass `SHA` with `reborrow` so that another driver can use it after the drop.
+    ///
+    /// ```rust, no_run
+    /// # {before_snippet}
+    /// use esp_hal::{hmac::Hmac, sha::Sha};
+    ///
+    /// let hmac = Hmac::new(peripherals.HMAC, peripherals.SHA.reborrow());
+    /// // Calculate the HMACs.
+    /// drop(hmac);
+    ///
+    /// let sha = Sha::new(peripherals.SHA);
+    /// # {after_snippet}
+    /// ```
+    pub fn new(hmac: HMAC<'d>, sha: SHA<'d>) -> Self {
         let clock_guard = CryptoClockGuard::new();
         let guard = GenericPeripheralGuard::new();
+        // The HMAC peripheral uses the SHA accelerator, so the SHA clock must be on.
+        // See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_security/src/esp_hmac.c#L73-L76>.
+        let sha_guard = GenericPeripheralGuard::new();
 
         Self {
             hmac,
+            _sha: sha,
             alignment_helper: AlignmentHelper::default(),
             block: [0; BLOCK_SIZE],
             block_len: 0,
             block_written: false,
             byte_written: BLOCK_SIZE,
+            _sha_guard: sha_guard,
             _guard: guard,
             _clock_guard: clock_guard,
         }
@@ -124,10 +160,6 @@ impl<'d> Hmac<'d> {
     }
 
     /// Enables the HMAC module.
-    ///
-    /// Before these steps, the peripheral clock bits for
-    /// HMAC and SHA must be set and the corresponding peripheral
-    /// reset bits must be cleared.
     pub fn init(&mut self) {
         self.regs().set_start().write(|w| w.set_start().set_bit());
         self.reset_message();
@@ -259,5 +291,12 @@ impl<'d> Hmac<'d> {
 
         self.block_len = 0;
         self.block_written = true;
+    }
+}
+
+impl Drop for Hmac<'_> {
+    fn drop(&mut self) {
+        // An unfinished HMAC corrupts the next SHA digest. A reset prevents this.
+        PeripheralClockControl::reset(PeripheralEnable::Hmac);
     }
 }

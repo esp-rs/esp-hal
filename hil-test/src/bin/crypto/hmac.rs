@@ -1,10 +1,11 @@
 //! HMAC tests.
 //!
-//! `wrong_purpose_is_refused` needs a key block whose purpose is not `HMAC_UP` or
-//! `HMAC_DOWN_ALL`. Each key block of an unprogrammed chip qualifies.
+//! `wrong_purpose_is_refused` and `digest_after_refused_key` need a key block whose purpose is not
+//! `HMAC_UP` or `HMAC_DOWN_ALL`. Each key block of an unprogrammed chip qualifies.
 //!
 //! `known_key` needs the ESP-IDF HMAC test key, bytes `0x01`–`0x20`, in `BLOCK_KEY4` with the
-//! purpose `HMAC_UP`. It skips a board where `BLOCK_KEY4` has another purpose. To burn the key:
+//! purpose `HMAC_UP`. `digest_after_unfinished_hmac` needs any `HMAC_UP` key in `BLOCK_KEY4`. Both
+//! skip a board where `BLOCK_KEY4` has another purpose. To burn the key:
 //!
 //! ```sh
 //! espefuse -p PORT burn-key BLOCK_KEY4 hmac_key.bin HMAC_UP
@@ -12,10 +13,12 @@
 //!
 //! See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hal_security/test_apps/crypto/main/hmac/hmac_key.bin>.
 
+use digest::{Digest, Update};
 use esp_hal::{
     efuse,
     hmac::{Error, Hmac, HmacPurpose, KeyId},
-    peripherals::HMAC,
+    peripherals::{HMAC, SHA},
+    sha::{Sha, Sha256},
 };
 use nb::block;
 
@@ -146,11 +149,12 @@ const KEYS: [(KeyId, efuse::EfuseField); 5] = [
 
 fn hardware_hmac(
     hmac: &mut HMAC<'static>,
+    sha: &mut SHA<'static>,
     key: KeyId,
     message: &[u8],
     chunk: usize,
 ) -> Result<[u8; 32], Error> {
-    let mut hmac = Hmac::new(hmac.reborrow());
+    let mut hmac = Hmac::new(hmac.reborrow(), sha.reborrow());
     hmac.init();
     block!(hmac.configure(HmacPurpose::ToUser, key))?;
     for mut remaining in message.chunks(chunk) {
@@ -163,12 +167,32 @@ fn hardware_hmac(
     Ok(output)
 }
 
+fn refused_key() -> KeyId {
+    let Some((key, _)) = KEYS.into_iter().find(|(_, purpose)| {
+        let purpose = efuse::read_field_le::<u8>(*purpose);
+        purpose != HMAC_UP && purpose != HMAC_DOWN_ALL
+    }) else {
+        hil_test::panic!("The test needs a key block without an HMAC_UP or HMAC_DOWN_ALL purpose");
+    };
+    key
+}
+
+fn hardware_digest(sha: &mut SHA<'static>) -> [u8; 32] {
+    let mut sha = Sha::new(sha.reborrow());
+    let mut digest = sha.start::<Sha256>();
+    Update::update(&mut digest, MESSAGE);
+    let mut output = [0; 32];
+    block!(digest.finish(&mut output)).unwrap();
+    output
+}
+
 #[embedded_test::tests(default_timeout = 6)]
 mod tests {
     use super::*;
 
     pub struct Context {
         hmac: HMAC<'static>,
+        sha: SHA<'static>,
     }
 
     #[init]
@@ -178,22 +202,20 @@ mod tests {
 
         Context {
             hmac: peripherals.HMAC,
+            sha: peripherals.SHA,
         }
     }
 
     #[test]
     fn wrong_purpose_is_refused(mut ctx: Context) {
-        let Some((key, _)) = KEYS.into_iter().find(|(_, purpose)| {
-            let purpose = efuse::read_field_le::<u8>(*purpose);
-            purpose != HMAC_UP && purpose != HMAC_DOWN_ALL
-        }) else {
-            hil_test::panic!(
-                "The test needs a key block without an HMAC_UP or HMAC_DOWN_ALL purpose"
-            );
-        };
-
         hil_test::assert_matches!(
-            hardware_hmac(&mut ctx.hmac, key, MESSAGE, MESSAGE.len()),
+            hardware_hmac(
+                &mut ctx.hmac,
+                &mut ctx.sha,
+                refused_key(),
+                MESSAGE,
+                MESSAGE.len()
+            ),
             Err(Error::KeyPurposeMismatch)
         );
     }
@@ -206,11 +228,23 @@ mod tests {
         }
 
         for (len, expected) in ZERO_RESULTS {
-            let result = hardware_hmac(&mut ctx.hmac, KeyId::Key4, &[0; 128][..len], 128);
+            let result = hardware_hmac(
+                &mut ctx.hmac,
+                &mut ctx.sha,
+                KeyId::Key4,
+                &[0; 128][..len],
+                128,
+            );
             hil_test::assert_eq!(result, Ok(expected), "{} zero bytes", len);
         }
         for (len, expected) in MESSAGE_RESULTS {
-            let result = hardware_hmac(&mut ctx.hmac, KeyId::Key4, &MESSAGE[..len], 256);
+            let result = hardware_hmac(
+                &mut ctx.hmac,
+                &mut ctx.sha,
+                KeyId::Key4,
+                &MESSAGE[..len],
+                256,
+            );
             hil_test::assert_eq!(result, Ok(expected), "{} message bytes", len);
         }
 
@@ -219,9 +253,52 @@ mod tests {
                 continue;
             }
             for chunk in [1, 64, 65] {
-                let result = hardware_hmac(&mut ctx.hmac, KeyId::Key4, &MESSAGE[..len], chunk);
+                let result = hardware_hmac(
+                    &mut ctx.hmac,
+                    &mut ctx.sha,
+                    KeyId::Key4,
+                    &MESSAGE[..len],
+                    chunk,
+                );
                 hil_test::assert_eq!(result, Ok(expected), "{} bytes, chunk {}", len, chunk);
             }
         }
+    }
+
+    #[test]
+    fn digest_after_unfinished_hmac(mut ctx: Context) {
+        if efuse::read_field_le::<u8>(efuse::KEY_PURPOSE_4) != HMAC_UP {
+            defmt::info!("BLOCK_KEY4 is not an HMAC_UP key, skipping");
+            return;
+        }
+
+        let expected = sha2::Sha256::digest(MESSAGE);
+        for len in [0, 64] {
+            let mut hmac = Hmac::new(ctx.hmac.reborrow(), ctx.sha.reborrow());
+            hmac.init();
+            block!(hmac.configure(HmacPurpose::ToUser, KeyId::Key4)).unwrap();
+            let mut remaining = &MESSAGE[..len];
+            while !remaining.is_empty() {
+                remaining = block!(hmac.update(remaining)).unwrap();
+            }
+            drop(hmac);
+
+            let digest = hardware_digest(&mut ctx.sha);
+            hil_test::assert_eq!(&digest[..], &expected[..], "{} message bytes", len);
+        }
+    }
+
+    #[test]
+    fn digest_after_refused_key(mut ctx: Context) {
+        let mut hmac = Hmac::new(ctx.hmac.reborrow(), ctx.sha.reborrow());
+        hmac.init();
+        hil_test::assert_matches!(
+            block!(hmac.configure(HmacPurpose::ToUser, refused_key())),
+            Err(Error::KeyPurposeMismatch)
+        );
+        drop(hmac);
+
+        let digest = hardware_digest(&mut ctx.sha);
+        hil_test::assert_eq!(&digest[..], &sha2::Sha256::digest(MESSAGE)[..]);
     }
 }
