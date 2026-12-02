@@ -1865,6 +1865,7 @@ macro_rules! define_clock_tree_types {
                 );
                 Self { divisor }
             }
+            #[inline(always)]
             pub fn divisor(self) -> u32 {
                 self.divisor as u32
             }
@@ -1938,6 +1939,7 @@ macro_rules! define_clock_tree_types {
                 );
                 Self { divisor }
             }
+            #[inline(always)]
             pub fn divisor(self) -> u32 {
                 self.divisor as u32
             }
@@ -2041,6 +2043,7 @@ macro_rules! define_clock_tree_types {
             pub fn sclk(self) -> I2cFunctionClockSclk {
                 self.sclk
             }
+            #[inline(always)]
             pub fn div_num(self) -> u32 {
                 self.div_num as u32
             }
@@ -2101,12 +2104,15 @@ macro_rules! define_clock_tree_types {
             pub fn sclk(self) -> I2sClkSclk {
                 self.sclk
             }
+            #[inline(always)]
             pub fn div_num(self) -> u32 {
                 self.div_num as u32
             }
+            #[inline(always)]
             pub fn div_a(self) -> u32 {
                 self.div_a as u32
             }
+            #[inline(always)]
             pub fn div_b(self) -> u32 {
                 self.div_b as u32
             }
@@ -2200,6 +2206,7 @@ macro_rules! define_clock_tree_types {
             pub fn sclk(self) -> UartFunctionClockSclk {
                 self.sclk
             }
+            #[inline(always)]
             pub fn div_num(self) -> u32 {
                 self.div_num as u32
             }
@@ -2238,9 +2245,11 @@ macro_rules! define_clock_tree_types {
                     integral,
                 }
             }
+            #[inline(always)]
             pub fn fractional(self) -> u32 {
                 self.fractional as u32
             }
+            #[inline(always)]
             pub fn integral(self) -> u32 {
                 self.integral as u32
             }
