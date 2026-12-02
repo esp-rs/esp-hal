@@ -45,7 +45,7 @@ use procmacros::{BuilderLite, handler};
 use sdio::{self as _, MmcError};
 
 #[cfg(sdmmc_has_gpio_matrix)]
-use crate::gpio::{OutputSignal, PinGuard, Pull};
+use crate::gpio::{AnyPin, OutputSignal, PinGuard, Pull};
 use crate::{
     Async,
     Blocking,
@@ -1031,8 +1031,8 @@ struct SlotState {
     pins: UnsafeCell<SlotPins>,
 }
 
-// `pins` is only touched while building a slot (never by the ISR); the slot
-// value owns its `State`, mirroring the SPI driver.
+// `pins` is only touched while building a slot or through the slot's `&mut self`
+// (never by the ISR); the slot value owns its `State`, mirroring the SPI driver.
 #[cfg(sdmmc_has_gpio_matrix)]
 unsafe impl Sync for SlotState {}
 
@@ -1056,7 +1056,8 @@ fn slot_state(id: SlotId) -> &'static SlotState {
     &SLOT_STATE[id.index() as usize]
 }
 
-/// Exclusive access to a slot's pin guards (builder-time only).
+/// Exclusive access to a slot's pin guards (builder-time, or through the
+/// slot's `&mut self`).
 #[cfg(sdmmc_has_gpio_matrix)]
 fn slot_pins(id: SlotId) -> &'static mut SlotPins {
     unsafe { slot_state(id).pins.as_mut_unchecked() }
@@ -1646,6 +1647,55 @@ impl<'d, const S: u8, Dm: DriverMode> Slot<'d, S, Dm> {
         self
     }
 
+    /// Disconnects the bus pins from the controller and drives them low.
+    ///
+    /// The pins are CLK, CMD, and each connected data line. A slot that uses fixed IO_MUX pins
+    /// keeps its pins.
+    ///
+    /// Use this method before the supply of the card is switched off. Bus lines that stay high
+    /// supply the card through its pull-up resistors and I/O protection, and the card does not
+    /// get a power-on reset. The controller reads the lines as low until
+    /// [`Self::restore_bus`] connects them again.
+    #[cfg(sdmmc_has_gpio_matrix)]
+    pub fn release_bus(&mut self) {
+        let pins = slot_pins(slot_id(S));
+        release_pin(&pins.clk);
+        release_pin(&pins.cmd);
+        for data in &pins.data {
+            release_pin(data);
+        }
+    }
+
+    /// Connects the bus pins to the controller again after [`Self::release_bus`].
+    ///
+    /// Use this method only after the supply of the card is on again, because it sets CMD and
+    /// the data lines high.
+    ///
+    /// The pins get the configuration that [`Self::with_clk`], [`Self::with_cmd`], and the
+    /// `with_data*` methods applied. The card must be initialized again after a power cycle.
+    #[cfg(sdmmc_has_gpio_matrix)]
+    pub fn restore_bus(&mut self) {
+        let info = slot_info(slot_id(S));
+        let pins = slot_pins(slot_id(S));
+        if let (Some(pin), Some(clk_out)) = (guarded_pin(&pins.clk), info.clk_out) {
+            pin.apply_output_config(&OutputConfig::default());
+            pin.set_output_enable(true);
+            clk_out.connect_to(&pin);
+        }
+        if let (Some(pin), Some(cmd_in), Some(cmd_out)) =
+            (guarded_pin(&pins.cmd), info.cmd_in, info.cmd_out)
+        {
+            prepare_bidir(&pin, cmd_in);
+            cmd_out.connect_to(&pin);
+        }
+        for (line, data) in pins.data.iter().enumerate() {
+            if let Some(pin) = guarded_pin(data) {
+                prepare_bidir(&pin, info.data_in[line]);
+                info.data_out[line].connect_to(&pin);
+            }
+        }
+    }
+
     /// Returns whether a card is detected. If no card-detect pin is wired,
     /// assumes the card is present.
     pub fn is_card_present(&self) -> bool {
@@ -1999,12 +2049,38 @@ fn connect_bidir(
     input: InputSignal,
     output: OutputSignal,
 ) -> PinGuard {
+    prepare_bidir(&pin, input);
+    interconnect::OutputSignal::connect_with_guard(pin, output)
+}
+
+#[cfg(sdmmc_has_gpio_matrix)]
+fn prepare_bidir(pin: &interconnect::OutputSignal<'_>, input: InputSignal) {
     pin.set_output_high(true);
     pin.apply_output_config(&OutputConfig::default().with_pull(Pull::Up));
     pin.set_output_enable(true);
     pin.set_input_enable(true);
-    input.connect_to(&pin);
-    interconnect::OutputSignal::connect_with_guard(pin, output)
+    input.connect_to(pin);
+}
+
+/// Returns the pin that `guard` holds, or `None` for a line that is not connected.
+#[cfg(sdmmc_has_gpio_matrix)]
+fn guarded_pin(guard: &PinGuard) -> Option<interconnect::OutputSignal<'static>> {
+    // SAFETY: The slot owns the pin through `guard`, and only the slot uses the returned handle.
+    guard
+        .pin_number()
+        .map(|number| unsafe { AnyPin::steal(number) }.into())
+}
+
+#[cfg(sdmmc_has_gpio_matrix)]
+fn release_pin(guard: &PinGuard) {
+    if let Some(pin) = guarded_pin(guard) {
+        // The level must be low before the pin leaves the controller, or the pin can drive a
+        // high pulse.
+        pin.set_output_high(false);
+        pin.disconnect_from_peripheral_output();
+        pin.apply_output_config(&OutputConfig::default());
+        pin.set_output_enable(true);
+    }
 }
 
 /// Spins up to `POLL_LIMIT` times until `ready` holds, else times out.

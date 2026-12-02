@@ -1479,6 +1479,37 @@ mod assist_debug {
     }
 }
 
+#[cfg(sdmmc_has_gpio_matrix)]
+#[embedded_test::tests(default_timeout = 3)]
+mod sdmmc_bus_release {
+    use esp_hal::{
+        gpio::{Input, InputConfig},
+        sdmmc::{Config, SdHostController, SlotConfig},
+    };
+
+    #[test]
+    fn release_bus_drives_cmd_low_until_restore_bus() {
+        let peripherals = esp_hal::init(esp_hal::Config::default());
+
+        let (cmd, probe) = hil_test::common_test_pins!(peripherals);
+        let probe = Input::new(probe, InputConfig::default());
+
+        let controller = SdHostController::new(peripherals.SDHOST, Config::default()).unwrap();
+        // Slot 1 uses the GPIO matrix on each chip that has one.
+        let mut slot = controller
+            .slot::<1>(SlotConfig::default())
+            .unwrap()
+            .with_cmd(cmd);
+        assert!(probe.is_high());
+
+        slot.release_bus();
+        assert!(probe.is_low());
+
+        slot.restore_bus();
+        assert!(probe.is_high());
+    }
+}
+
 #[cfg(esp32p4)]
 #[embedded_test::tests(default_timeout = 10, executor = hil_test::Executor::new())]
 mod sdmmc {
