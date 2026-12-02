@@ -35,9 +35,7 @@ options:
     description: "Places in flash the parts of the Wi-Fi driver libraries that otherwise run from
       RAM for performance. This leaves more RAM to the application, at the cost of lower Wi-Fi
       throughput and a higher average current in Wi-Fi power-save mode. On the ESP32, code and
-      data use separate RAM, so this frees only RAM for code. It corresponds to disabling
-      `ESP_WIFI_IRAM_OPT`, `ESP_WIFI_EXTRA_IRAM_OPT`, `ESP_WIFI_RX_IRAM_OPT` and
-      `ESP_WIFI_SLP_IRAM_OPT` in ESP-IDF."
+      data use separate RAM, so this frees only RAM for code."
     default:
       - value: false
     active: "wifi_driver_supported"
