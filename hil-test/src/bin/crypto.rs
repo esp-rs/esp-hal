@@ -5,8 +5,8 @@
 
 // ESP32 has no AES-DMA, no point in setting up PSRAM.
 #[rustfmt::skip]
-//% CHIP_FILTER(psram):    (aes_driver_supported || ecc_driver_supported || rsa_driver_supported || sha_driver_supported || rng_driver_supported) && dma_can_access_psram
-//% CHIP_FILTER(no_psram): (aes_driver_supported || ecc_driver_supported || rsa_driver_supported || sha_driver_supported || rng_driver_supported) && !dma_can_access_psram
+//% CHIP_FILTER(psram):    (aes_driver_supported || ecc_driver_supported || rsa_driver_supported || sha_driver_supported || rng_driver_supported || hmac_driver_supported) && dma_can_access_psram
+//% CHIP_FILTER(no_psram): (aes_driver_supported || ecc_driver_supported || rsa_driver_supported || sha_driver_supported || rng_driver_supported || hmac_driver_supported) && !dma_can_access_psram
 
 //% FEATURES: unstable esp-alloc/nightly
 
@@ -37,6 +37,10 @@ mod sha;
 #[cfg(rng_driver_supported)]
 #[path = "crypto/rng.rs"]
 mod rng;
+
+#[cfg(hmac_driver_supported)]
+#[path = "crypto/hmac.rs"]
+mod hmac;
 
 // The contexts can move to and be shared with another thread.
 const _: () = {
