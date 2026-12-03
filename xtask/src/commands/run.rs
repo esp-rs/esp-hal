@@ -44,7 +44,7 @@ pub struct DocTestArgs {
 #[cfg_attr(
     feature = "mcp",
     xtask_mcp_macros::mcp_tool(
-        description = "Run all ELFs in a folder using probe-rs. Use --filter binary or binary::test_name to select which ELFs/tests run.",
+        description = "Run all ELFs in a folder using probe-rs, or the serial test runner for serial tests. Use --filter binary or binary::test_name to select which ELFs/tests run, and --runner probe-rs|serial to run only the tests of one runner.",
         command = "elfs"
     )
 )]
@@ -60,6 +60,16 @@ pub struct RunElfsArgs {
     /// embedded-test case).
     #[arg(long, value_delimiter = ',')]
     pub filter: Vec<String>,
+    /// Only run the ELFs of this runner. The selectors of the other ELFs still count as matched.
+    #[arg(long, value_enum)]
+    pub runner: Option<Runner>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Runner {
+    ProbeRs,
+    /// For the tests that report their result on the serial port.
+    Serial,
 }
 
 // ----------------------------------------------------------------------------
@@ -155,13 +165,15 @@ pub fn run_doc_tests_for_package(workspace: &Path, package: Package, chip: Chip)
     Ok(success)
 }
 
-/// Run all (or filtered) ELFs in the specified folder using `probe-rs`.
+/// Run all (or filtered) ELFs in the specified folder using `probe-rs`, or the serial test runner
+/// for the serial tests.
 pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
     let mut failed: Vec<String> = Vec::new();
     let filters = parse_elf_filters(&args.filter)?;
     let mut filter_matched = vec![false; filters.len()];
 
     let mut elfs = Vec::<(String, PathBuf)>::new();
+    let mut serial_tests = HashSet::new();
     for entry in fs::read_dir(&args.path)
         .with_context(|| format!("Failed to read {}", args.path.display()))?
     {
@@ -183,8 +195,13 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
             .unwrap()
             .to_string_lossy()
             .to_string();
+        if crate::serial_runner::is_serial_test(&path)? {
+            serial_tests.insert(elf_name.clone());
+        }
         elfs.push((elf_name, path));
     }
+    // A serial test that fails can leave the chip asleep, where probe-rs cannot reach it.
+    elfs.sort_by_key(|(name, _)| (serial_tests.contains(name), name.clone()));
 
     let radio_manifest = load_radio_test_manifest(&args.path)?;
     let radio_tests = if radio_manifest.is_some() {
@@ -231,6 +248,26 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
         } else {
             test_filters
         };
+
+        let runner = if serial_tests.contains(&elf_name) {
+            Runner::Serial
+        } else {
+            Runner::ProbeRs
+        };
+        if args.runner.is_some_and(|only| only != runner) {
+            log::info!(
+                "Skipping test '{elf_name}' for '{}' ({runner:?})",
+                args.chip
+            );
+            continue;
+        }
+
+        if runner == Runner::Serial {
+            if crate::serial_runner::run_test(&elf_name, args.chip, 1, || Ok(elf_path)).is_err() {
+                failed.push(elf_name);
+            }
+            continue;
+        }
 
         for test_filter in test_filters {
             log::info!("Running test '{}' for '{}'", elf_name, args.chip);

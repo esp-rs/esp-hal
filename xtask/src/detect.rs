@@ -35,7 +35,58 @@ pub fn rescan_with_espflash() -> Result<Option<Chip>> {
     pick_connected(identify(espflash_ports()))
 }
 
+/// Returns the port in `ESPFLASH_PORT`, else asks espflash which UART bridge `chip` is on, and
+/// puts that into `ESPFLASH_PORT` for the next call. `None` if no bridge has the chip, an error if
+/// `ESPFLASH_PORT` is a USB-Serial-JTAG port.
+pub fn uart_port_of(chip: Chip) -> Result<Option<String>> {
+    if let Ok(port) = std::env::var("ESPFLASH_PORT")
+        && !port.is_empty()
+    {
+        // `--port` of espflash follows symlinks, like the ones in `/dev/serial/by-id`.
+        let resolved = std::fs::canonicalize(&port)
+            .map_or_else(|_| port.clone(), |path| path.to_string_lossy().into_owned());
+        let resolved = normalize_port(&resolved);
+        if list_ports()
+            .iter()
+            .any(|listed| listed.usb_serial_jtag && listed.name == resolved)
+        {
+            anyhow::bail!(
+                "ESPFLASH_PORT is {port}, a USB-Serial-JTAG port. Serial tests read UART0, set \
+                 ESPFLASH_PORT to the UART bridge of the {chip}."
+            );
+        }
+        return Ok(Some(port));
+    }
+
+    let bridges = list_ports()
+        .into_iter()
+        .filter(|port| !port.usb_serial_jtag)
+        .map(|port| port.name)
+        .collect();
+    let devices = identify(bridges)
+        .into_iter()
+        .filter(|device| device.chip == chip)
+        .collect::<Vec<_>>();
+    let found = devices.len();
+    match select(devices)? {
+        Some(ConnectedDevice {
+            via: Connection::Serial(port),
+            ..
+        }) => Ok(Some(port)),
+        Some(_) => unreachable!("espflash only finds serial ports"),
+        None if found > 1 => {
+            anyhow::bail!("{found} UART bridges have a {chip}. Set ESPFLASH_PORT to one of them.")
+        }
+        None => Ok(None),
+    }
+}
+
 fn pick_connected(devices: Vec<ConnectedDevice>) -> Result<Option<Chip>> {
+    Ok(select(devices)?.map(|device| device.chip))
+}
+
+/// Picks one of `devices`, and tells the tools to use it.
+fn select(devices: Vec<ConnectedDevice>) -> Result<Option<ConnectedDevice>> {
     let device = match devices.len() {
         0 => return Ok(None),
         1 => devices.into_iter().next().unwrap(),
@@ -46,7 +97,7 @@ fn pick_connected(devices: Vec<ConnectedDevice>) -> Result<Option<Chip>> {
     };
     export_connection(&device);
     log::info!("Using connected chip {device}");
-    Ok(Some(device.chip))
+    Ok(Some(device))
 }
 
 /// `Ok(None)` when there is nobody to ask. Cancelling the prompt is an answer of its own, and stops
@@ -215,9 +266,19 @@ fn espflash_board_info(port: &str) -> Option<Chip> {
 }
 
 fn espflash_ports() -> Vec<String> {
+    list_ports().into_iter().map(|port| port.name).collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ListedPort {
+    name: String,
+    usb_serial_jtag: bool,
+}
+
+fn list_ports() -> Vec<ListedPort> {
     let Some(output) = run_cli(
         "espflash",
-        &["list-ports", "--name-only", "--skip-update-check"],
+        &["list-ports", "--skip-update-check"],
         SHORT_TIMEOUT,
     ) else {
         return Vec::new();
@@ -229,22 +290,38 @@ fn espflash_ports() -> Vec<String> {
         );
         return Vec::new();
     }
-    let mut ports = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let line = line.trim();
-        if line.is_empty() {
+    parse_list_ports(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Parses the lines of `espflash list-ports`, `<port> <PID>:<VID> <manufacturer> <product>`.
+fn parse_list_ports(text: &str) -> Vec<ListedPort> {
+    let mut ports = Vec::<ListedPort>::new();
+    for line in text.lines() {
+        let mut columns = line.split_whitespace();
+        let Some(name) = columns.next() else {
+            continue;
+        };
+        let name = normalize_port(name);
+        if ports.iter().any(|port| port.name == name) {
             continue;
         }
-        // `/dev/cu.foo` and `/dev/tty.foo` are the same UART on macOS, prefer `cu`.
-        let port = match line.strip_prefix("/dev/tty.") {
-            Some(rest) => format!("/dev/cu.{rest}"),
-            None => line.to_string(),
-        };
-        if !ports.contains(&port) {
-            ports.push(port);
-        }
+        let usb_serial_jtag = columns
+            .next()
+            .is_some_and(|id| id.eq_ignore_ascii_case("1001:303a"));
+        ports.push(ListedPort {
+            name,
+            usb_serial_jtag,
+        });
     }
     ports
+}
+
+/// `/dev/cu.foo` and `/dev/tty.foo` are the same UART on macOS, prefer `cu`.
+fn normalize_port(name: &str) -> String {
+    match name.strip_prefix("/dev/tty.") {
+        Some(rest) => format!("/dev/cu.{rest}"),
+        None => name.to_string(),
+    }
 }
 
 fn run_cli(program: &str, args: &[&str], timeout: Duration) -> Option<std::process::Output> {
@@ -341,4 +418,32 @@ fn parse_probe_list_line(line: &str) -> Option<ProbeRef> {
         name: name.to_string(),
         selector,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_usb_serial_jtag_from_uart_bridges() {
+        let text = "\
+/dev/cu.usbmodem11301    1001:303A  Espressif     USB JTAG/serial debug unit
+/dev/cu.usbserial-1110   EA60:10C4  Silicon Labs  CP2102N USB to UART Bridge Controller
+/dev/tty.usbmodem11301   1001:303A  Espressif     USB JTAG/serial debug unit
+/dev/tty.usbserial-1110  EA60:10C4  Silicon Labs  CP2102N USB to UART Bridge Controller
+";
+        assert_eq!(
+            parse_list_ports(text),
+            [
+                ListedPort {
+                    name: "/dev/cu.usbmodem11301".to_string(),
+                    usb_serial_jtag: true,
+                },
+                ListedPort {
+                    name: "/dev/cu.usbserial-1110".to_string(),
+                    usb_serial_jtag: false,
+                },
+            ]
+        );
+    }
 }

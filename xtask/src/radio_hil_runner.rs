@@ -1,8 +1,6 @@
 use std::{
-    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -225,49 +223,16 @@ fn spawn_harness_and_wait_until_ready(
         .spawn()
         .map_err(|e| anyhow!("[HARNESS] failed to spawn probe-rs run: {e}"))?;
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| anyhow!("[HARNESS] could not capture probe-rs stdout"))?;
-
-    let (ready_tx, ready_rx) = mpsc::channel::<()>();
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        let mut signaled = false;
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    print!("[HARNESS] {line}");
-                    if !signaled && line.contains(HARNESS_READY_MARKER) {
-                        let _ = ready_tx.send(());
-                        signaled = true;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-    });
-
-    match ready_rx.recv_timeout(boot_timeout) {
-        Ok(()) => {
+    match crate::wait_for_line(&mut child, "[HARNESS] ", boot_timeout, |line| {
+        line.contains(HARNESS_READY_MARKER)
+    }) {
+        Ok(_) => {
             log::info!("[HARNESS] firmware booted; starting DUT");
             Ok(child)
         }
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!(
-                "[HARNESS] firmware did not signal readiness within {}s",
-                boot_timeout.as_secs()
-            );
-        }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("[HARNESS] probe-rs exited before firmware signaled readiness");
+        Err(error) => {
+            terminate_child(&mut child, "HARNESS");
+            Err(error.context("[HARNESS] firmware did not signal readiness"))
         }
     }
 }

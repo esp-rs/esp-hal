@@ -1,8 +1,10 @@
 use std::{
     collections::HashMap,
     fs,
+    io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
 };
@@ -31,6 +33,7 @@ pub mod git;
 pub mod metadata;
 pub mod pr_changelog;
 pub mod resolve;
+pub mod serial_runner;
 
 /// GitHub repository used for all `gh` CLI calls.
 pub const UPSTREAM_REPO: &str = "esp-rs/esp-hal";
@@ -1196,6 +1199,40 @@ pub(crate) fn run_command_with_output_timeout(
         }
 
         thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Prints each line that `child` writes to its piped stdout after `prefix`, and returns the first
+/// line that `matches` accepts. The lines after it are still printed.
+pub(crate) fn wait_for_line(
+    child: &mut Child,
+    prefix: &'static str,
+    timeout: Duration,
+    matches: impl Fn(&str) -> bool + Send + 'static,
+) -> Result<String> {
+    let stdout = child.stdout.take().context("The process has no stdout")?;
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut sender = Some(sender);
+        for line in BufReader::new(stdout).split(b'\n') {
+            let Ok(line) = line else {
+                break;
+            };
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end();
+            println!("{prefix}{line}");
+            if matches(line)
+                && let Some(sender) = sender.take()
+            {
+                let _ = sender.send(line.to_string());
+            }
+        }
+    });
+
+    match receiver.recv_timeout(timeout) {
+        Ok(line) => Ok(line),
+        Err(RecvTimeoutError::Timeout) => bail!("No line matched within {} s", timeout.as_secs()),
+        Err(RecvTimeoutError::Disconnected) => bail!("The output ended before a line matched"),
     }
 }
 
