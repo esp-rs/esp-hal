@@ -1031,8 +1031,8 @@ struct SlotState {
     pins: UnsafeCell<SlotPins>,
 }
 
-// `pins` is only touched while building a slot (never by the ISR); the slot
-// value owns its `State`, mirroring the SPI driver.
+// `pins` is only touched while building or dropping a slot (never by the ISR);
+// the slot value owns its `State`, mirroring the SPI driver.
 #[cfg(sdmmc_has_gpio_matrix)]
 unsafe impl Sync for SlotState {}
 
@@ -1056,10 +1056,21 @@ fn slot_state(id: SlotId) -> &'static SlotState {
     &SLOT_STATE[id.index() as usize]
 }
 
-/// Exclusive access to a slot's pin guards (builder-time only).
+/// Exclusive access to a slot's pin guards (builder-time and drop only).
 #[cfg(sdmmc_has_gpio_matrix)]
 fn slot_pins(id: SlotId) -> &'static mut SlotPins {
     unsafe { slot_state(id).pins.as_mut_unchecked() }
+}
+
+/// Drops the pin guards of a slot when the slot is dropped.
+#[cfg(sdmmc_has_gpio_matrix)]
+struct SlotPinsGuard(SlotId);
+
+#[cfg(sdmmc_has_gpio_matrix)]
+impl Drop for SlotPinsGuard {
+    fn drop(&mut self) {
+        *slot_pins(self.0) = SlotPins::new();
+    }
 }
 
 /// Immutable per-slot routing: SDIO card-interrupt bit plus the input/output
@@ -1378,6 +1389,8 @@ impl<'d> SdHostController<'d> {
             cd_connected: false,
             wp_connected: false,
             _guard: PeripheralGuard::new(Peripheral::SdioHost),
+            #[cfg(sdmmc_has_gpio_matrix)]
+            _pins: SlotPinsGuard(slot_id(S)),
             power: None,
             _pd: PhantomData,
         })
@@ -1535,6 +1548,10 @@ for_each_iomux_function! {
 }
 
 /// A configured card slot, generic over the slot index and driver mode.
+#[cfg_attr(
+    sdmmc_has_gpio_matrix,
+    doc = "\n\nWhen the slot is dropped, the controller stops driving the pins that the slot uses through the GPIO matrix. The pins stay configured as outputs."
+)]
 pub struct Slot<'d, const S: u8, Dm: DriverMode> {
     config: SlotConfig,
     data_pins: u8,
@@ -1543,6 +1560,8 @@ pub struct Slot<'d, const S: u8, Dm: DriverMode> {
     cd_connected: bool,
     wp_connected: bool,
     _guard: PeripheralGuard,
+    #[cfg(sdmmc_has_gpio_matrix)]
+    _pins: SlotPinsGuard,
     power: Option<interconnect::OutputSignal<'d>>,
     _pd: PhantomData<(&'d mut (), Dm)>,
 }
@@ -1784,6 +1803,8 @@ impl<'d, const S: u8> Slot<'d, S, Blocking> {
             clk_connected: self.clk_connected,
             cmd_connected: self.cmd_connected,
             _guard: self._guard,
+            #[cfg(sdmmc_has_gpio_matrix)]
+            _pins: self._pins,
             power: self.power,
             cd_connected: self.cd_connected,
             wp_connected: self.wp_connected,
@@ -1807,6 +1828,8 @@ impl<'d, const S: u8> Slot<'d, S, Async> {
             clk_connected: self.clk_connected,
             cmd_connected: self.cmd_connected,
             _guard: self._guard,
+            #[cfg(sdmmc_has_gpio_matrix)]
+            _pins: self._pins,
             power: self.power,
             cd_connected: self.cd_connected,
             wp_connected: self.wp_connected,
