@@ -1817,6 +1817,7 @@ pub(super) fn release(bit: u8) {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Interface {
     mode: InterfaceType,
+    xarxa_rx_buf: xarxa::RxBuf,
 }
 
 impl Interface {
@@ -1837,6 +1838,7 @@ impl Interface {
         if try_acquire(STA_BIT) {
             Some(Self {
                 mode: InterfaceType::Station,
+                xarxa_rx_buf: xarxa::RxBuf::EMPTY,
             })
         } else {
             None
@@ -1862,6 +1864,7 @@ impl Interface {
         if try_acquire(AP_BIT) {
             Some(Self {
                 mode: InterfaceType::AccessPoint,
+                xarxa_rx_buf: xarxa::RxBuf::EMPTY,
             })
         } else {
             None
@@ -2460,31 +2463,48 @@ pub(crate) mod embassy_02 {
 }
 
 pub(crate) mod xarxa {
+    use core::hash::{Hash, Hasher};
+
     use xarxa_driver::{
         Capabilities,
         Driver,
+        DriverBuf,
         HardwareAddress,
         LinkState,
         NotSupported,
-        PacketBuf,
-        config::PACKET_BUF_SIZE,
+        RxWanted,
     };
 
     use super::*;
 
-    /// The largest frame this driver can pass on to the stack.
+    /// The buffer from the `xarxa` stack that the next received frame is copied into.
     ///
-    /// The packet pool has a fixed buffer size, so a larger configured MTU cannot be used.
-    const XARXA_MTU: usize = if MTU < PACKET_BUF_SIZE {
-        MTU
-    } else {
-        PACKET_BUF_SIZE
-    };
+    /// It is not part of the identity of the [`Interface`], so it compares equal and hashes to
+    /// nothing.
+    #[derive(Debug)]
+    #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+    pub(crate) struct RxBuf(Option<DriverBuf>);
+
+    impl RxBuf {
+        pub(crate) const EMPTY: Self = Self(None);
+    }
+
+    impl PartialEq for RxBuf {
+        fn eq(&self, _other: &Self) -> bool {
+            true
+        }
+    }
+
+    impl Eq for RxBuf {}
+
+    impl Hash for RxBuf {
+        fn hash<H: Hasher>(&self, _state: &mut H) {}
+    }
 
     impl Driver for Interface {
         fn capabilities(&self) -> Capabilities {
             let mut caps = Capabilities::default();
-            caps.max_transmission_unit = XARXA_MTU;
+            caps.max_transmission_unit = MTU;
             caps
         }
 
@@ -2507,7 +2527,24 @@ pub(crate) mod xarxa {
             Ok(())
         }
 
-        fn receive(&mut self) -> Option<PacketBuf> {
+        fn rx_wanted(&mut self) -> RxWanted {
+            // Frames wait in the receive queue, so one buffer to copy the next frame into is
+            // enough.
+            let starved = self.xarxa_rx_buf.0.is_none();
+            RxWanted {
+                count: starved as usize,
+                starved,
+            }
+        }
+
+        fn rx_give(&mut self, buf: DriverBuf) {
+            self.xarxa_rx_buf.0 = Some(buf);
+        }
+
+        fn receive(&mut self) -> Option<DriverBuf> {
+            // Without a buffer, the frame stays in the queue until the stack gives one.
+            let buffer = self.xarxa_rx_buf.0.as_mut()?;
+
             // We handle the received data outside of the lock because PacketBuffer::drop must
             // not be called in a critical section. Dropping a PacketBuffer calls
             // `esp_wifi_internal_free_rx_buffer` which will try to lock an internal mutex. If
@@ -2518,29 +2555,26 @@ pub(crate) mod xarxa {
             let data = packet.as_slice_mut();
             dump_packet_info(data);
 
-            if data.len() > PACKET_BUF_SIZE {
+            if data.len() > buffer.capacity() {
                 warn!(
                     "Dropping a {} byte frame, the packet buffer holds {} bytes",
                     data.len(),
-                    PACKET_BUF_SIZE
+                    buffer.capacity()
                 );
                 return None;
             }
 
-            // The pool is shared with the rest of the stack and can be empty. Dropping the
-            // packet is the only option, the hardware does not hold it for us.
-            let mut buffer = PacketBuf::try_new()?;
             buffer.set_len(data.len());
             buffer.copy_from_slice(data);
 
-            Some(buffer)
+            self.xarxa_rx_buf.0.take()
         }
 
         fn can_transmit(&mut self) -> bool {
             self.mode.can_send() && self.mode.link_state() == super::LinkState::Up
         }
 
-        fn transmit(&mut self, mut buffer: PacketBuf) -> Result<(), PacketBuf> {
+        fn transmit(&mut self, mut buffer: DriverBuf) -> Result<(), DriverBuf> {
             if !self.can_transmit() {
                 return Err(buffer);
             }
