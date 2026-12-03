@@ -433,6 +433,7 @@ phy_pads = ["USJ"]
 support_status = { status = "partial", issue = 6756 }
 [device.io_mux]
 support_status = { status = "partial", issue = 6758 }
+[device.bod]
 [device.temp_sensor]
 support_status = { status = "partial", issue = 6778 }
 register_block = "apb_saradc"
