@@ -9,6 +9,7 @@
 //! TWAI Tests
 //! Debug Assist Tests
 //! Temperature Sensor Tests
+//! Touch Sensor Tests
 //% CHIP_FILTER: gpio_driver_supported
 //% FEATURES: unstable embassy
 
@@ -16,6 +17,41 @@
 #![no_main]
 
 use hil_test as _;
+
+#[cfg(touch_version = "2")]
+#[embedded_test::tests(default_timeout = 3)]
+mod touch {
+    use esp_hal::{
+        peripherals::Peripherals,
+        touch::{Touch, TouchConfig, TouchPad},
+    };
+    use hil_test::assert;
+
+    #[init]
+    fn init() -> Peripherals {
+        esp_hal::init(esp_hal::Config::default())
+    }
+
+    #[test]
+    fn reading_is_proportional_to_charge_cycles(mut p: Peripherals) {
+        let (mut pin, _) = hil_test::common_test_pins!(p);
+
+        let mut read = |charge_cycles| {
+            let config = TouchConfig {
+                charge_cycles: Some(charge_cycles),
+                ..Default::default()
+            };
+            let touch = Touch::continuous_mode(p.TOUCH.reborrow(), Some(config));
+            TouchPad::new(pin.reborrow(), &touch).read()
+        };
+
+        let short = read(500);
+        let long = read(1000);
+
+        assert!(short > 0);
+        assert!((long * 10 / short).abs_diff(20) <= 2);
+    }
+}
 
 #[cfg(temp_sensor_driver_supported)]
 #[embedded_test::tests(default_timeout = 3)]

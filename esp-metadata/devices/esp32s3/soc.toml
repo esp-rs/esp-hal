@@ -98,6 +98,7 @@ peripherals = [
     { name = "FLASH", virtual = true },
     { name = "GPIO_DEDICATED", virtual = true },
     { name = "PSRAM", virtual = true },
+    { name = "TOUCH", virtual = true },
     { name = "ULP_RISCV_CORE", virtual = true },
     { name = "WIFI", virtual = true, interrupts = { mac = "WIFI_MAC", pwr = "WIFI_PWR" }, stable = true },
     { name = "IPC", virtual = true },
@@ -326,7 +327,8 @@ has_sclk_enable = true
 support_status = { status = "partial", issue = 6783 }
 
 [device.touch]
-support_status = { status = "not_supported", issue = 1905 }
+support_status = { status = "partial", issue = 1905 }
+version = 2
 
 [device.ds]
 support_status = { status = "not_supported", issue = 884 }
