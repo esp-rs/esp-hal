@@ -100,8 +100,7 @@ pub(super) fn read_fifo(register_block: &RegisterBlock) -> u8 {
 }
 
 pub(super) fn write_fifo(register_block: &RegisterBlock, data: u8) {
-    let peri_offset =
-        register_block as *const _ as usize - crate::peripherals::I2C0::ptr() as usize;
+    let peri_offset = register_block.as_ptr() as usize - crate::peripherals::I2C0::ADDRESS;
     let fifo_ptr =
         (property!("i2c_master.i2c0_data_register_ahb_address") + peri_offset) as *mut u32;
     unsafe {

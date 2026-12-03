@@ -272,7 +272,7 @@ fn regi2c_enable_block(bit_mask: u32) -> usize {
         return 0;
     }
 
-    let i2c_ana_mst = unsafe { &*crate::pac::I2C_ANA_MST::PTR };
+    let i2c_ana_mst = crate::pac::I2C_ANA_MST::regs();
     let conf2 = i2c_ana_mst.ana_conf2().read().ana_conf2().bits();
     let i2c_sel_set = conf2 & (bit_mask << CONF2_SLAVE_SEL_SHIFT) != 0;
 

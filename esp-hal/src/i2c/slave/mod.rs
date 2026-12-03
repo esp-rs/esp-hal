@@ -1048,7 +1048,7 @@ for_each_i2c_master!(
                     );
 
                     static PERIPHERAL: Info = Info {
-                        register_block: crate::peripherals::$inst::ptr(),
+                        register_block: crate::peripherals::$inst::regs(),
                         peripheral: crate::system::Peripheral::$peri,
                         interrupt: crate::peripherals::Interrupt::$interrupt,
                         async_handler: [<i2c $id _irq_handler>],

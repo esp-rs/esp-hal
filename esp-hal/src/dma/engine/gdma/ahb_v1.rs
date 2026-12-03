@@ -1,27 +1,26 @@
 use super::*;
-use crate::RegisterToggle;
 
 impl AhbGdmaTxChannel<'_> {
     #[inline(always)]
-    pub(super) fn ch(&self) -> &pac::dma::ch::CH {
+    pub(super) fn ch(&self) -> pac::dma::ch::CH {
         DMA::regs().ch(self.0.info.channel as usize)
     }
 
     #[cfg(any(esp32c2, esp32c3))]
     #[inline(always)]
-    pub(super) fn int(&self) -> &pac::dma::int_ch::INT_CH {
+    pub(super) fn int(&self) -> pac::dma::int_ch::INT_CH {
         DMA::regs().int_ch(self.0.info.channel as usize)
     }
 
     #[inline(always)]
     #[cfg(any(esp32c6, esp32h2))]
-    pub(super) fn int(&self) -> &pac::dma::out_int_ch::OUT_INT_CH {
+    pub(super) fn int(&self) -> pac::dma::out_int_ch::OUT_INT_CH {
         DMA::regs().out_int_ch(self.0.info.channel as usize)
     }
 
     #[cfg(esp32s3)]
     #[inline(always)]
-    pub(super) fn int(&self) -> &pac::dma::ch::out_int::OUT_INT {
+    pub(super) fn int(&self) -> pac::dma::ch::out_int::OUT_INT {
         DMA::regs().ch(self.0.info.channel as usize).out_int()
     }
 }
@@ -256,25 +255,25 @@ impl InterruptAccess<DmaTxInterrupt> for AhbGdmaTxChannel<'_> {
 
 impl AhbGdmaRxChannel<'_> {
     #[inline(always)]
-    fn ch(&self) -> &pac::dma::ch::CH {
+    fn ch(&self) -> pac::dma::ch::CH {
         DMA::regs().ch(self.0.info.channel as usize)
     }
 
     #[cfg(any(esp32c2, esp32c3))]
     #[inline(always)]
-    fn int(&self) -> &pac::dma::int_ch::INT_CH {
+    fn int(&self) -> pac::dma::int_ch::INT_CH {
         DMA::regs().int_ch(self.0.info.channel as usize)
     }
 
     #[inline(always)]
     #[cfg(any(esp32c6, esp32h2))]
-    fn int(&self) -> &pac::dma::in_int_ch::IN_INT_CH {
+    fn int(&self) -> pac::dma::in_int_ch::IN_INT_CH {
         DMA::regs().in_int_ch(self.0.info.channel as usize)
     }
 
     #[cfg(esp32s3)]
     #[inline(always)]
-    fn int(&self) -> &pac::dma::ch::in_int::IN_INT {
+    fn int(&self) -> pac::dma::ch::in_int::IN_INT {
         DMA::regs().ch(self.0.info.channel as usize).in_int()
     }
 }

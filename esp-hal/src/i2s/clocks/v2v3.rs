@@ -23,7 +23,9 @@ impl I2sInstance {
         match self {
             Self::I2s0 => crate::peripherals::I2S0::regs(),
             #[cfg(soc_has_i2s1)]
-            Self::I2s1 => unsafe { &*crate::peripherals::I2S1::PTR.cast::<RegisterBlock>() },
+            Self::I2s1 => unsafe {
+                &*core::ptr::from_ref(crate::peripherals::I2S1::regs()).cast::<RegisterBlock>()
+            },
         }
     }
 

@@ -40,7 +40,7 @@
 //! # {after_snippet}
 //! ```
 
-use crate::{RegisterToggle, peripherals::LP_ANA, soc::regi2c};
+use crate::{peripherals::LP_ANA, soc::regi2c};
 
 /// The bit in `LP_ANA_FIB_ENABLE` that leaves mode1 under analog control while it is set.
 const FIB_BOD_MODE1: u32 = 1 << 1;
