@@ -32,7 +32,7 @@ impl SleepTimeConfig {
     pub fn light_sleep(pd_flags: PowerDownFlags) -> Self {
         let mut this = Self::new(false);
 
-        let sw = Self::LIGHT_SLEEP_TIME_OVERHEAD_US; // TODO
+        let sw = Self::LIGHT_SLEEP_TIME_OVERHEAD_US + super::wakeup_software_time_us();
         let hw = this.pmu_sleep_calculate_hw_wait_time(pd_flags);
 
         this.sleep_time_adjustment = sw + hw;

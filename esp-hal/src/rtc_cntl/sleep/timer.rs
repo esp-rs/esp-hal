@@ -174,6 +174,18 @@ pub(crate) fn restore_after_limit(clamp: LimitClamp) {
     }
 }
 
+/// Returns the alarm time if the alarm is armed and its time is after `start` and not after `end`,
+/// in RTC counter ticks.
+#[cfg(feature = "rt")]
+pub(crate) fn alarm_between(start: u64, end: u64) -> Option<u64> {
+    if !super::enabled_sources().contains(WakeupSource::Timer) {
+        return None;
+    }
+
+    let target = target_ticks();
+    (start < target && target <= end).then_some(target)
+}
+
 /// Reads the comparator target, in RTC counter ticks.
 fn target_ticks() -> u64 {
     let regs = RTC_TIMER::regs();
