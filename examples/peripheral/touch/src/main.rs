@@ -6,7 +6,7 @@
 //! GPIO pins 2 and 4 must be connected to a touch pad (usually a larger copper
 //! pad on a PCB).
 
-//% CHIP_FILTER: touch_driver_supported
+//% CHIP_FILTER: touch_driver_supported && touch_version == "1"
 
 #![no_std]
 #![no_main]

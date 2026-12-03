@@ -448,6 +448,7 @@ unstable_driver! {
     #[cfg(sdm_driver_supported)]
     pub mod sdm;
     #[cfg(touch_driver_supported)]
+    #[cfg_attr(touch_version = "2", path = "touch/v2.rs")]
     pub mod touch;
     #[cfg(soc_has_trace0)]
     pub mod trace;
