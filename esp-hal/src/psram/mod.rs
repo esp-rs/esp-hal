@@ -59,8 +59,8 @@ cfg_select! {
         pub(crate) use self::oct_hex::chip as implem;
     }
     psram_driver = "quad" => {
-        mod quad;
-        pub(crate) use self::quad::chip as implem;
+        pub(crate) mod quad;
+        pub(crate) use self::quad as implem;
     }
     psram_driver = "xtensa" => {
         mod xtensa;
