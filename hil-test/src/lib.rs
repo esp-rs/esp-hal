@@ -28,8 +28,7 @@ pub use esp_log;
 /// Installs the logger on the serial port that probe-rs reads: USB-Serial-JTAG where the chip has
 /// it, otherwise UART0 on its default TX pin. Moves the fields it uses out of `$peripherals`.
 ///
-/// The drivers are unstable, so this does nothing unless the test enables `unstable`. It also does
-/// nothing with `log-rtt`.
+/// This does nothing unless the test enables `unstable`. It also does nothing with `log-rtt`.
 #[macro_export]
 macro_rules! init_logger {
     ($peripherals:expr) => {

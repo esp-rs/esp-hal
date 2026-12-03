@@ -27,7 +27,7 @@ esp-backtrace = { path = "../../esp-backtrace", features = [
     "panic-handler",
     "log-04",
 ] }
-esp-bootloader-esp-idf = { path = "../../esp-bootloader-esp-idf" }
+esp-bootloader-esp-idf = { path = "../../esp-bootloader-esp-idf", features = ["unstable-hal"] }
 esp-hal = { path = "../../esp-hal", default-features = false, features = [
     "rt",
     "exception-handler",

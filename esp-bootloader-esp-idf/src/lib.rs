@@ -9,6 +9,9 @@
 //! - read the partition table
 //! - conveniently use a partition to read and write flash contents
 //!
+//! Partition table, flash and OTA access needs the `unstable-hal` feature. It uses unstable esp-hal
+//! APIs, so the application must also enable `esp-hal/unstable`.
+//!
 //! ## Examples
 //!
 //! ### Populating the Application Descriptor
@@ -108,28 +111,28 @@ use core::cell::UnsafeCell;
 // MUST be the first module
 mod fmt;
 
-#[cfg(all(not(feature = "std"), flash_driver_supported))]
+#[cfg(all(not(feature = "std"), flash_apis))]
 mod rom;
-#[cfg(all(not(feature = "std"), flash_driver_supported))]
+#[cfg(all(not(feature = "std"), flash_apis))]
 pub(crate) use rom as crypto;
 
 #[cfg(feature = "std")]
 mod non_rom;
-#[cfg(embedded_test)]
+#[cfg(all(embedded_test, flash_apis))]
 pub use crypto::Crc32 as Crc32ForTesting;
 #[cfg(feature = "std")]
 pub(crate) use non_rom as crypto;
 
-#[cfg(flash_driver_supported)]
+#[cfg(flash_apis)]
 mod flash;
 
-#[cfg(flash_driver_supported)]
+#[cfg(flash_apis)]
 pub mod partitions;
 
-#[cfg(flash_driver_supported)]
+#[cfg(flash_apis)]
 pub mod ota;
 
-#[cfg(flash_driver_supported)]
+#[cfg(flash_apis)]
 pub mod ota_updater;
 
 // We run tests on the host which happens to be MacOS machines and mach-o

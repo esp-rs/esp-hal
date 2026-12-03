@@ -12,14 +12,15 @@ license = "MIT OR Apache-2.0"
 
 [package.metadata.espressif]
 chip-features-matter = true
-doc-config = { features = ["defmt", "validation"] }
+doc-config = { features = ["defmt", "validation", "unstable-hal", "esp-hal/unstable"] }
 check-configs = [
     { features = [] },
     { features = ["log-04"] },
-    { features = ["defmt", "validation"] },
+    { features = ["unstable-hal", "esp-hal/unstable"] },
+    { features = ["defmt", "validation", "unstable-hal", "esp-hal/unstable"] },
 ]
 clippy-configs = [
-    { features = ["defmt", "validation"] },
+    { features = ["defmt", "validation", "unstable-hal", "esp-hal/unstable"] },
 ]
 host-test-configs = [
     { features = ["std", "embedded-storage"], cargo-args = ["--lib", "--tests"], test-args = ["--test-threads=1"] },
@@ -53,7 +54,7 @@ esp-config = { version = "0.8.0", path = "../esp-config", features = ["build"] }
 esp-metadata-generated = { version = "0.6.0", path = "../esp-metadata-generated", features = ["build-script"] }
 
 [target.'cfg(any(target_arch = "riscv32", target_arch = "xtensa"))'.dependencies]
-esp-hal = { version = "~1.2.0", path = "../esp-hal", default-features = false, features = ["unstable"] }
+esp-hal = { version = "~1.2.0", path = "../esp-hal", default-features = false }
 
 # Make doctests & host-tests work together:
 [target.'cfg(any(target_arch = "riscv32", target_arch = "xtensa"))'.dev-dependencies]
@@ -74,7 +75,13 @@ defmt = ["dep:defmt"]
 # Replace ROM functions with pure Rust implementations, needed for tests.
 std = ["dep:crc", "dep:md-5"]
 
-## Implement traits from `embedded-storage` for [`crate::partitions::FlashRegion`].
+## Enable the flash, partition table and OTA APIs ([`crate::partitions`], [`crate::ota`] and
+## [`crate::ota_updater`]). They use unstable esp-hal APIs, so the application must enable
+## `esp-hal/unstable`.
+unstable-hal = ["esp-hal/requires-unstable"]
+
+## Implement traits from `embedded-storage` for [`crate::partitions::FlashRegion`]. Needs
+## `unstable-hal`.
 embedded-storage = ["dep:embedded-storage"]
 
 #! ### Chip selection
