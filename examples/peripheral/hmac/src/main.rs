@@ -82,8 +82,6 @@ fn main() -> ! {
 
     esp_log::init_uart!(peripherals);
 
-    let mut sha_backend = ShaBackend::new(peripherals.SHA.reborrow());
-
     // Set sw key
     let key = [0_u8; 32].as_ref();
 
@@ -105,7 +103,7 @@ fn main() -> ! {
         let soft_time = pre_sw_hash.elapsed();
 
         // Use the hardware to see if we can get the same result, and compare the timing
-        let mut hw_hmac = Hmac::new(peripherals.HMAC.reborrow());
+        let mut hw_hmac = Hmac::new(peripherals.HMAC.reborrow(), peripherals.SHA.reborrow());
         hw_hmac.init();
         let hw_time = if block!(hw_hmac.configure(HmacPurpose::ToUser, KeyId::Key0)).is_ok() {
             let pre_hw_hmac = Instant::now();
@@ -124,6 +122,9 @@ fn main() -> ! {
             None
         };
         core::mem::drop(hw_hmac);
+
+        // The SHA backend can take `SHA` only after the `Hmac` is dropped.
+        let mut sha_backend = ShaBackend::new(peripherals.SHA.reborrow());
 
         // Now let's try a hybrid approach using the SHA peripheral with a software HMAC
         // implementation
