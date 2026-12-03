@@ -904,6 +904,11 @@ driver_configs![
             name: "Analog Voltage Comparator",
             properties: {}
         },
+        BodProperties {
+            driver: bod,
+            name: "Brownout detector",
+            properties: {}
+        },
         DacProperties {
             driver: dac,
             name: "DAC",

@@ -171,6 +171,7 @@ For a detailed per-chip support matrix, see the [documentation index](https://do
 | ------------------------- |:------:|
 | ADC                       | 🚧     |
 | Analog Voltage Comparator | ❌     |
+| Brownout detector         | 🚧     |
 | DAC                       | 🚧     |
 | Temperature sensor        | 🚧     |
 | Touch                     | 🚧     |
