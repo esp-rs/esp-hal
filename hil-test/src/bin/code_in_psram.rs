@@ -329,20 +329,16 @@ mod tests {
     #[cfg(all(dma_can_access_psram, dma_supports_mem2mem, soc_has_dma_axi_ch1))]
     #[test]
     fn test_dma_reads_psram_static() {
-        use esp_hal::dma::{BurstConfig, ExternalBurstConfig, Mem2Mem};
+        use esp_hal::dma::Mem2Mem;
 
         let peripherals = esp_hal::init(esp_hal::Config::default());
-        let mem2mem = Mem2Mem::new(peripherals.DMA_AXI_CH1);
+        let mut mem2mem = Mem2Mem::new(peripherals.DMA_AXI_CH1);
+        let config = esp_hal::dma::AxiGdmaConfig::default()
+            .with_external_burst(esp_hal::dma::AxiExternalBurst::Size64);
+        mem2mem.apply_dma_config(&config).unwrap();
         let (rx_buffer, rx_descriptors, _, tx_descriptors) = esp_hal::dma_buffers!(4096);
         let mut mem2mem = mem2mem
-            .with_descriptors(
-                rx_descriptors,
-                tx_descriptors,
-                BurstConfig {
-                    external_memory: ExternalBurstConfig::Size64,
-                    internal_memory: Default::default(),
-                },
-            )
+            .with_descriptors(rx_descriptors, tx_descriptors, None)
             .unwrap();
 
         let source = unsafe { &mut (*addr_of_mut!(DMA_SOURCE)).0 };
