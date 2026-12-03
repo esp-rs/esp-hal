@@ -35,6 +35,7 @@ pub enum PartitionType {
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum RawPartitionType {
     /// Application.
     App = 0,
@@ -50,6 +51,7 @@ pub enum RawPartitionType {
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, strum::FromRepr)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum AppPartitionSubType {
     /// Factory image.
     Factory = 0,
@@ -87,9 +89,18 @@ pub enum AppPartitionSubType {
     Ota15,
     /// Test image.
     Test,
+    /// ESP-TEE app slot 0.
+    Tee0    = 0x30,
+    /// ESP-TEE app slot 1.
+    Tee1,
 }
 
 impl AppPartitionSubType {
+    /// Whether this is one of the OTA slots [`Self::Ota0`] to [`Self::Ota15`].
+    pub(crate) fn is_ota(&self) -> bool {
+        (Self::Ota0 as u8..=Self::Ota15 as u8).contains(&(*self as u8))
+    }
+
     pub(crate) fn ota_app_number(&self) -> u8 {
         *self as u8 - OTA_SUBTYPE_OFFSET
     }
@@ -114,6 +125,7 @@ impl TryFrom<u8> for AppPartitionSubType {
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, strum::FromRepr)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum DataPartitionSubType {
     /// Data partition which stores information about the currently selected OTA
     /// app slot. This partition should be 0x2000 bytes in size. Refer to
@@ -133,12 +145,17 @@ pub enum DataPartitionSubType {
     /// Implicitly used for data partitions with unspecified (empty) subtype,
     /// but it is possible to explicitly mark them as undefined as well.
     Undefined,
+    /// ESPHTTPD partition.
+    EspHttpd = 0x80,
     /// FAT Filesystem Support.
     Fat      = 0x81,
     /// SPIFFS Filesystem.
     Spiffs   = 0x82,
     ///  LittleFS filesystem.
     LittleFs = 0x83,
+    /// Data partition which stores information about the currently selected
+    /// ESP-TEE app slot. This partition should be 0x2000 bytes in size.
+    TeeOta   = 0x90,
 }
 
 impl TryFrom<u8> for DataPartitionSubType {
@@ -153,12 +170,16 @@ impl TryFrom<u8> for DataPartitionSubType {
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, strum::FromRepr)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum BootloaderPartitionSubType {
     /// It is the so-called 2nd stage bootloader.
-    Primary = 0,
+    Primary  = 0,
     /// It is a temporary bootloader partition used by the bootloader OTA update
     /// functionality for downloading a new image.
-    Ota     = 1,
+    Ota      = 1,
+    /// Recovery bootloader. If the primary bootloader fails to load, the ROM
+    /// bootloader loads this one from the address set in eFuse.
+    Recovery = 2,
 }
 
 impl TryFrom<u8> for BootloaderPartitionSubType {
@@ -173,6 +194,7 @@ impl TryFrom<u8> for BootloaderPartitionSubType {
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, strum::FromRepr)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum PartitionTablePartitionSubType {
     /// It is the primary partition table.
     Primary = 0,

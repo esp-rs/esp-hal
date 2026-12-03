@@ -97,6 +97,7 @@ impl OtaDataSlot {
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash, strum::FromRepr)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u32)]
+#[non_exhaustive]
 pub enum OtaImageState {
     /// New image, waiting for its first boot under application rollback.
     ///
@@ -233,7 +234,7 @@ pub struct Ota<'a, 'd> {
 
 impl<'a, 'd> Ota<'a, 'd> {
     /// Creates a new [Ota] instance from the given [AutoFlashRegion] and the count of OTA app
-    /// partitions (not including "firmware" and "test" partitions).
+    /// partitions (not including "firmware", "test" and TEE partitions).
     ///
     /// # Errors
     /// A [Error::InvalidPartition] if the given flash region
@@ -307,8 +308,8 @@ impl<'a, 'd> Ota<'a, 'd> {
     ///
     /// # Errors
     ///
-    /// [Error::InvalidArgument] if [AppPartitionSubType::Test] is given or if the OTA app partition
-    /// number exceeds the value given to the constructor.
+    /// [Error::InvalidArgument] if `app` is neither [AppPartitionSubType::Factory] nor an OTA app
+    /// partition, or if the OTA app partition number exceeds the value given to the constructor.
     pub fn set_current_app_partition(&mut self, app: AppPartitionSubType) -> Result<(), Error> {
         if app == AppPartitionSubType::Factory {
             write_slot(&mut self.flash, SLOT0_DATA_OFFSET, &[0xffu8; 0x20])?;
@@ -316,9 +317,10 @@ impl<'a, 'd> Ota<'a, 'd> {
             return Ok(());
         }
 
-        if app == AppPartitionSubType::Test {
+        if !app.is_ota() {
             // cannot switch to the test partition - it's a partition
-            // which special built bootloaders will boot depending on the state of a pin
+            // which special built bootloaders will boot depending on the state of a pin.
+            // TEE app slots are selected through the TEE OTA data partition instead.
             return Err(Error::InvalidArgument);
         }
 
@@ -708,6 +710,11 @@ mod tests {
 
         assert_eq!(
             sut.set_current_app_partition(AppPartitionSubType::Test),
+            Err(crate::partitions::Error::InvalidArgument)
+        );
+
+        assert_eq!(
+            sut.set_current_app_partition(AppPartitionSubType::Tee0),
             Err(crate::partitions::Error::InvalidArgument)
         );
     }

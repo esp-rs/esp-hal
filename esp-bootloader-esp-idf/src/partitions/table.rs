@@ -361,6 +361,10 @@ mod tests {
             },
             pt.get_partition(4).unwrap().partition_type()
         );
+        assert_eq!(
+            PartitionType::App(AppPartitionSubType::Tee0),
+            pt.get_partition(5).unwrap().partition_type()
+        );
 
         let custom = pt
             .find_partition(PartitionType::Custom {
