@@ -28,6 +28,8 @@ pub use esp_log;
 /// Installs the logger on the serial port that probe-rs reads: USB-Serial-JTAG where the chip has
 /// it, otherwise UART0 on its default TX pin. Moves the fields it uses out of `$peripherals`.
 ///
+/// A serial test logs on UART0, where the serial test runner reads.
+///
 /// This does nothing unless the test enables `unstable`. It also does nothing with `log-rtt`.
 #[macro_export]
 macro_rules! init_logger {
@@ -41,7 +43,7 @@ macro_rules! init_logger {
         cfg_select! {
             // `esp_log::init_usb!` uses the pins of the default PHY, but the eFuse of some boards
             // selects the other one.
-            soc_has_usb_device => {
+            all(soc_has_usb_device, not(feature = "serial-test")) => {
                 static WRITER: static_cell::StaticCell<
                     esp_hal::usb::usb_serial_jtag::UsbSerialJtagTx<'static, esp_hal::Blocking>,
                 > = static_cell::StaticCell::new();
@@ -57,6 +59,45 @@ macro_rules! init_logger {
     }};
 }
 
+/// Reports that the serial test passed, and stops it. A panic reports a failure.
+///
+/// The result goes through the logger, so the test reports nothing before [`init_logger!`].
+#[cfg(feature = "serial-test")]
+pub fn pass() -> ! {
+    hil_test_report(format_args!("PASS"))
+}
+
+#[cfg(feature = "serial-test")]
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    // The `Display` of `PanicInfo` puts the message on a line of its own, after the location.
+    match info.location() {
+        Some(location) => hil_test_report(format_args!(
+            "FAIL: panicked at {location}: {}",
+            info.message()
+        )),
+        None => hil_test_report(format_args!("FAIL: panicked: {}", info.message())),
+    }
+}
+
+/// `defmt::panic!`, for example in esp-hal, logs its message and calls this instead of the panic
+/// handler.
+#[cfg(feature = "serial-test")]
+#[defmt::panic_handler]
+fn defmt_panic() -> ! {
+    hil_test_report(format_args!("FAIL: defmt panic, see the log above"))
+}
+
+/// The serial test runner of xtask tells the serial tests from the other ELFs by this symbol.
+#[cfg(feature = "serial-test")]
+#[unsafe(no_mangle)]
+#[inline(never)]
+fn hil_test_report(result: core::fmt::Arguments<'_>) -> ! {
+    defmt::println!("HIL-TEST-RESULT: {}", defmt::Display2Format(&result));
+    loop {}
+}
+
+#[cfg(not(feature = "serial-test"))]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // Without a debugger, a semihosting call raises a debug exception that panics again. On
@@ -87,25 +128,27 @@ unsafe impl defmt::Logger for Logger {
     unsafe fn write(_bytes: &[u8]) {}
 }
 
-#[cfg(feature = "defmt")]
+// A serial test reports the message of the panic, which the defmt macros do not pass to the panic
+// handler.
+#[cfg(all(feature = "defmt", not(feature = "serial-test")))]
 #[macro_export]
 macro_rules! assert {
     ($($t:tt)*) => { defmt::assert!($($t)*) }
 }
 
-#[cfg(feature = "defmt")]
+#[cfg(all(feature = "defmt", not(feature = "serial-test")))]
 #[macro_export]
 macro_rules! assert_eq {
     ($($t:tt)*) => { defmt::assert_eq!($($t)*) }
 }
 
-#[cfg(feature = "defmt")]
+#[cfg(all(feature = "defmt", not(feature = "serial-test")))]
 #[macro_export]
 macro_rules! assert_ne {
     ($($t:tt)*) => { defmt::assert_ne!($($t)*) }
 }
 
-#[cfg(feature = "defmt")]
+#[cfg(all(feature = "defmt", not(feature = "serial-test")))]
 #[macro_export]
 macro_rules! assert_matches {
     ($left:expr, $pattern:pat $(if $guard:expr)? $(,)?) => {
@@ -122,25 +165,25 @@ macro_rules! panic {
     ($($t:tt)*) => { defmt::panic!($($t)*) }
 }
 
-#[cfg(not(feature = "defmt"))]
+#[cfg(any(not(feature = "defmt"), feature = "serial-test"))]
 #[macro_export]
 macro_rules! assert {
     ($($t:tt)*) => { ::core::assert!($($t)*) }
 }
 
-#[cfg(not(feature = "defmt"))]
+#[cfg(any(not(feature = "defmt"), feature = "serial-test"))]
 #[macro_export]
 macro_rules! assert_eq {
     ($($t:tt)*) => { ::core::assert_eq!($($t)*) }
 }
 
-#[cfg(not(feature = "defmt"))]
+#[cfg(any(not(feature = "defmt"), feature = "serial-test"))]
 #[macro_export]
 macro_rules! assert_ne {
     ($($t:tt)*) => { ::core::assert_ne!($($t)*) }
 }
 
-#[cfg(not(feature = "defmt"))]
+#[cfg(any(not(feature = "defmt"), feature = "serial-test"))]
 #[macro_export]
 macro_rules! assert_matches {
     ($($t:tt)*) => { ::core::assert_matches!($($t)*) }
@@ -377,6 +420,7 @@ pub use executor::Executor;
 /// Disabling the watchdogs prevents the firmware reset loop if no debugger is attached. The
 /// function must not depend on esp-hal drivers, because a driver that is broken or half-initialized
 /// must not stop the tests from running.
+#[cfg(not(feature = "serial-test"))]
 #[embedded_test::setup]
 fn init_rtt_and_disable_watchdogs() {
     disable_crypto_like_secure_boot();

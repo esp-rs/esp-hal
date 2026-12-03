@@ -216,6 +216,47 @@ If the test is supported by all the targets, you can omit the header. See [`xtas
 
 6. Write some documentation at the top of the `tests/$PERIPHERAL.rs` file with the pins being used and the required connections, if applicable.
 
+## Serial tests
+
+probe-rs cannot run a test that stops the JTAG link or resets the chip, for example a test of light
+or deep sleep. Such a test is a plain `#[main]` program with the `serial-test` feature, which
+reports its result on UART0:
+
+```rust
+//% FEATURES: unstable serial-test
+
+#[esp_hal::main]
+fn main() -> ! {
+    let peripherals = esp_hal::init(esp_hal::Config::default());
+    hil_test::init_logger!(peripherals);
+    // ...
+    assert!(ok, "what went wrong");
+    hil_test::pass()
+}
+```
+
+`hil_test::pass()` reports a pass, and a panic reports a failure with its message. The result goes
+through the logger, so the test reports nothing before `hil_test::init_logger!`.
+
+xtask runs a serial test with `espflash flash --monitor` through the UART bridge of the board, and
+skips the test if no UART bridge has the chip. It uses `ESPFLASH_PORT` if set, otherwise it asks
+espflash which UART bridge has the chip. `ESPFLASH_PORT` cannot be a USB-Serial-JTAG port. With
+several boards of the chip connected, a terminal gets a prompt and anything else gets an error, so
+set `ESPFLASH_PORT`. USB-Serial-JTAG would not do: a
+light sleep stops it, and it cannot reset a chip in deep sleep. The serial tests run after the
+probe-rs tests. `elfs --runner serial` or `--runner probe-rs` runs only the ELFs of one runner.
+
+After a serial test, xtask erases the header of the app and resets the chip, so that the next
+probe-rs test finds it awake. The chip cannot stay in the ROM bootloader instead: the resets of
+probe-rs do not read the boot mode pins again, so the chip would wait for a download.
+
+espflash puts its terminal in raw mode, so xtask starts it without a terminal, and Ctrl+C does not
+reach it. On Linux it ends with xtask. Elsewhere, stop an espflash that outlives xtask yourself,
+because it keeps the port open.
+
+The serial tests need espflash 4.5 or newer on `PATH`, and 4.7 for the ESP32-C61, ESP32-H4 and
+ESP32-S31.
+
 ## Logging in tests
 
 The tests print [defmt] logs. The default `log-serial` feature prints them through `esp-log`,
