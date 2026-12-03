@@ -217,7 +217,7 @@ pub(crate) fn follow_mpll_rate(mpll: MpllClkConfig) {
         !crate::system::Cpu::other().any(crate::system::multi_core::is_running),
         "The other core runs. Park it, then call `configure_mpll_clk_parked`"
     );
-    retime(timing_for_mpll(mpll), mpll);
+    crate::rom::regi2c::REGI2C_LOCK.lock(|| retime(timing_for_mpll(mpll), mpll));
 }
 
 /// Moves PSRAM to `new`, and the MPLL to `mpll`, with the caches suspended.
@@ -243,7 +243,7 @@ fn retime(new: PsramTimingParams, mpll: MpllClkConfig) {
         w.core_clk_en().clear_bit();
         w.pll_clk_en().clear_bit()
     });
-    crate::soc::clocks::set_mpll_rate(mpll);
+    crate::soc::clocks::set_mpll_rate_unlocked(mpll);
     // The presets divide their MPLL rates, see `timing_for_mpll`.
     let _ = oct_hex::set_bus_clock_from(mpll.value() / 1_000_000, new.clock);
     HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| unsafe {
@@ -370,6 +370,7 @@ mod start {
         // masked, and `main` has not started, so no `ClockTree::with` is active. `clocks` does not
         // leave this function.
         let clocks = unsafe { ClockTree::unlocked() };
+        crate::soc::regi2c::configure_master_clock_unlocked();
         crate::soc::clocks::mpll_clk_early_init(clocks, MPLL);
         enable_psram_mspi();
         reset_psram_mspi();

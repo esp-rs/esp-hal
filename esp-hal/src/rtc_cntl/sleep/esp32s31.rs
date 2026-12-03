@@ -917,7 +917,7 @@ pub(crate) fn pmu_sleep_finish(saved: &SavedState) {
     if let Some(mpll) = saved.mpll {
         // The MPLL must have power before the rate is set.
         clocks::set_mpll_power(true);
-        clocks::set_mpll_frequency(mpll);
+        clocks::set_mpll_frequency_unlocked(mpll);
         if psram {
             set_psram_clock_for_sleep(false);
         }

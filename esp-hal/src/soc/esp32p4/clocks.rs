@@ -275,7 +275,8 @@ fn enable_pll_f240m_impl(_clocks: &mut ClockTree, en: bool) {
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
     set_mpll_power(en);
     if en {
-        set_mpll_frequency(unwrap!(clocks.mpll_clk).value() / 1_000_000);
+        let mpll_mhz = unwrap!(clocks.mpll_clk).value() / 1_000_000;
+        crate::rom::regi2c::REGI2C_LOCK.lock(|| set_mpll_frequency_unlocked(mpll_mhz));
     }
 }
 
@@ -289,8 +290,10 @@ pub(crate) fn set_mpll_power(on: bool) {
 }
 
 /// Light sleep calls this function with the caches suspended, so the function must be inlined.
+///
+/// The caller must hold [`REGI2C_LOCK`](crate::rom::regi2c::REGI2C_LOCK).
 #[inline(always)]
-pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
+pub(crate) fn set_mpll_frequency_unlocked(mpll_mhz: u32) {
     // Calibration starts before the analog configuration is written, and stops
     // after the PLL reports that calibration ended.
     // Ref: IDF clk_ll_mpll_set_config_v1 (esp32p4).
@@ -298,18 +301,18 @@ pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
         .ana_pll_ctrl0()
         .modify(|_, w| w.mspi_cal_stop().clear_bit());
 
-    regi2c::I2C_MPLL_DHREF_DHREF.write_field(3);
+    regi2c::I2C_MPLL_DHREF_DHREF.write_field_unlocked(3);
 
-    let rstb = regi2c::I2C_MPLL_IR_CAL_RSTB.read();
-    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg(rstb & 0xDF);
-    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg(rstb | (1 << 5));
+    let rstb = regi2c::I2C_MPLL_IR_CAL_RSTB.read_unlocked();
+    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg_unlocked(rstb & 0xDF);
+    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg_unlocked(rstb | (1 << 5));
 
     // div = freq_mhz/20 - 1, ref_div = 1 -> MPLL = XTAL(40) * (div+1) / (ref_div+1)
     let ref_div: u8 = 1;
     // The arithmetic wraps, because the overflow panic path is in flash.
     let div = (mpll_mhz / 20).wrapping_sub(1) as u8;
     let div_val: u8 = (div << 3) | ref_div;
-    regi2c::I2C_MPLL_DIV_REG_ADDR.write_reg(div_val);
+    regi2c::I2C_MPLL_DIV_REG_ADDR.write_reg_unlocked(div_val);
 
     while HP_SYS_CLKRST::regs()
         .ana_pll_ctrl0()

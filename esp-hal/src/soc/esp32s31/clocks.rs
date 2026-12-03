@@ -278,7 +278,8 @@ pub(crate) fn recalibrate_cpll(clocks: &ClockTree) {
 
 /// Returns the PLL_F25M divider, the PLL_F50M divider, and the MPLL feedback divider for `mpll`.
 ///
-/// PLL_F25M and PLL_F50M = MPLL / (div + 1). [`set_mpll_frequency`] gives the MPLL formula.
+/// PLL_F25M and PLL_F50M = MPLL / (div + 1). [`set_mpll_frequency_unlocked`] gives the MPLL
+/// formula.
 #[inline(always)]
 const fn mpll_dividers(mpll: MpllClkConfig) -> (u8, u8, u8) {
     match mpll {
@@ -302,30 +303,33 @@ fn set_mpll_dividers(mpll: MpllClkConfig) {
         .modify(|_, w| w.sel().set_bit());
 }
 
-/// Starts the MPLL at `mpll`. The function is inlined and cannot panic, for the code-in-PSRAM
-/// start-up.
+/// Powers the MPLL up for `mpll`, before [`set_mpll_frequency_unlocked`] sets the rate. The
+/// function is inlined and cannot panic, for the code-in-PSRAM start-up.
 #[inline(always)]
-fn start_mpll(mpll: MpllClkConfig) {
+fn power_up_mpll(mpll: MpllClkConfig) {
     psram_phy_ldo_init();
     set_mpll_dividers(mpll);
     set_mpll_power(true);
-    set_mpll_frequency(mpll);
 }
 
 /// Moves the running MPLL to `mpll`, and keeps PLL_F25M and PLL_F50M at 25 and 50 MHz.
 ///
 /// The PSRAM retime calls this function with the caches suspended, so the function is inlined.
+///
+/// The caller must hold [`REGI2C_LOCK`](crate::rom::regi2c::REGI2C_LOCK).
 #[inline(always)]
-pub(crate) fn set_mpll_rate(mpll: MpllClkConfig) {
+pub(crate) fn set_mpll_rate_unlocked(mpll: MpllClkConfig) {
     set_mpll_dividers(mpll);
     set_mpll_power(false);
     set_mpll_power(true);
-    set_mpll_frequency(mpll);
+    set_mpll_frequency_unlocked(mpll);
 }
 
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
     if en {
-        start_mpll(unwrap!(clocks.mpll_clk));
+        let mpll = unwrap!(clocks.mpll_clk);
+        power_up_mpll(mpll);
+        crate::rom::regi2c::REGI2C_LOCK.lock(|| set_mpll_frequency_unlocked(mpll));
     } else {
         set_mpll_power(false);
     }
@@ -339,7 +343,8 @@ fn configure_mpll_clk_early_impl(_clocks: &mut ClockTree, _config: MpllClkConfig
 #[inline(always)]
 fn enable_mpll_clk_early_impl(clocks: &mut ClockTree) {
     if let Some(config) = clocks.mpll_clk {
-        start_mpll(config);
+        power_up_mpll(config);
+        set_mpll_frequency_unlocked(config);
     }
 }
 
@@ -377,20 +382,21 @@ pub(crate) fn set_mpll_power(on: bool) {
 ///
 /// MPLL = XTAL * (fb_div + 1) / (ref_div + 1), with ref_div 1.
 ///
-/// Ref: [IDF `clk_ll_mpll_set_config` (esp32s31)](https://github.com/espressif/esp-idf/blob/27506a49bc919926f546e325d5f5334ba23db316/components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h#L527-L545)
-///
-/// Callers run with the caches suspended or before the code is in PSRAM. So the function is
+/// The caller must hold [`REGI2C_LOCK`](crate::rom::regi2c::REGI2C_LOCK), or run before `main`.
+/// Some callers run with the caches suspended or before the code is in PSRAM. So the function is
 /// inlined, cannot panic, and calls only RAM code.
+///
+/// Ref: [IDF `clk_ll_mpll_set_config` (esp32s31)](https://github.com/espressif/esp-idf/blob/27506a49bc919926f546e325d5f5334ba23db316/components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h#L527-L545)
 #[inline(always)]
-pub(crate) fn set_mpll_frequency(mpll: MpllClkConfig) {
+pub(crate) fn set_mpll_frequency_unlocked(mpll: MpllClkConfig) {
     // Analog settings IDF writes before each calibration.
-    regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field(3);
-    regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field(1);
+    regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field_unlocked(3);
+    regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field_unlocked(1);
     LP_AON_CLK_RST::regs()
         .mspi_div()
         .modify(|_, w| unsafe { w.mspi_fb_div().bits(9) });
-    regi2c::I2C_MPLL_DHREF.write_field(3);
-    regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field(0);
+    regi2c::I2C_MPLL_DHREF.write_field_unlocked(3);
+    regi2c::I2C_MPLL_IR_CAL_ENX_CAP.write_field_unlocked(0);
 
     // Calibration starts before the divider is written, and stops after the PLL reports that it
     // ended.
@@ -468,7 +474,7 @@ fn configure_mpll_clk_impl(
     if psram_on_mpll(clocks) {
         crate::psram::implem::follow_mpll_rate(new_config);
     } else {
-        set_mpll_rate(new_config);
+        crate::rom::regi2c::REGI2C_LOCK.lock(|| set_mpll_rate_unlocked(new_config));
     }
 }
 
