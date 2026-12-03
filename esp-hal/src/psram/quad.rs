@@ -201,14 +201,8 @@ fn mspi_timing_enter_high_speed_mode(
     flash_clock_reg: u32,
     psram_clock_reg: u32,
 ) {
-    super::mspi_timing_config_set_flash_clock(
-        flash_clock_reg,
-        MspiTimingSpeedMode::MspiTimingSpeedModeNormalPerf,
-    );
-    super::mspi_timing_config_set_psram_clock(
-        psram_clock_reg,
-        MspiTimingSpeedMode::MspiTimingSpeedModeNormalPerf,
-    );
+    super::mspi_timing_config_set_flash_clock(flash_clock_reg);
+    super::mspi_timing_config_set_psram_clock(psram_clock_reg);
 
     #[cfg(psram_has_timing_tuning)]
     if config.ram_frequency.need_timing_tuning() {
@@ -486,14 +480,8 @@ fn mspi_timing_enter_low_speed_mode(low_speed_clock_reg: u32) {
     // Currently we only need to change these clocks on chips with timing tuning
     // Should be extended to other no-timing-tuning chips if needed. e.g.:
     // we still need to turn down Flash / PSRAM clock speed at a certain period of time
-    super::mspi_timing_config_set_flash_clock(
-        low_speed_clock_reg,
-        MspiTimingSpeedMode::MspiTimingSpeedModeLowPerf,
-    );
-    super::mspi_timing_config_set_psram_clock(
-        low_speed_clock_reg,
-        MspiTimingSpeedMode::MspiTimingSpeedModeLowPerf,
-    );
+    super::mspi_timing_config_set_flash_clock(low_speed_clock_reg);
+    super::mspi_timing_config_set_psram_clock(low_speed_clock_reg);
 
     #[cfg(psram_has_timing_tuning)]
     {

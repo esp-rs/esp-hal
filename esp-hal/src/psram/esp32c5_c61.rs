@@ -96,25 +96,6 @@ mod chip {
         80
     }
 
-    // The clock tree sets the core clock.
-    #[cfg(soc_has_clock_node_mspi_function_clock)]
-    #[inline(always)]
-    pub(crate) fn mspi_timing_ll_set_core_clock(_core_clk_mhz: u32) {}
-
-    /// Sets MSPI_FAST_CLK's high-speed divider (valid when SOC_ROOT clock source is PLL).
-    #[cfg(not(soc_has_clock_node_mspi_function_clock))]
-    #[inline(always)]
-    pub(crate) fn mspi_timing_ll_set_core_clock(core_clk_mhz: u32) {
-        let divider = match core_clk_mhz {
-            80 => 6,
-            _ => panic!("Invalid core clock"),
-        };
-
-        crate::peripherals::PCR::regs()
-            .mspi_clk_conf()
-            .modify(|_, w| unsafe { w.mspi_fast_div_num().bits(divider - 1) });
-    }
-
     pub(super) fn enable_cache_buses() {
         CACHE::regs().cache_ctrl().modify(|_, w| {
             w.cache_shut_bus0().clear_bit();
@@ -167,13 +148,10 @@ mod chip {
         }
     }
 
+    // The bootloader sets XTAL_X2_CLK as the MSPI core clock. Flash also uses this clock.
     pub(super) fn core_clock_for_mode(_speed_mode: MspiTimingSpeedMode) -> u32 {
         64
     }
-
-    // The bootloader sets XTAL_X2_CLK as the MSPI core clock. Flash also uses this clock.
-    #[inline(always)]
-    pub(crate) fn mspi_timing_ll_set_core_clock(_core_clk_mhz: u32) {}
 
     pub(super) fn enable_cache_buses() {
         // Each core has its own instruction and data bus.
@@ -189,7 +167,7 @@ mod chip {
 }
 
 pub use chip::{FlashFreq, SpiRamFreq};
-use chip::{core_clock_for_mode, enable_cache_buses, mspi_timing_ll_set_core_clock};
+use chip::{core_clock_for_mode, enable_cache_buses};
 #[cfg(soc_has_clock_node_mspi_function_clock)]
 pub(crate) use clock_tree::set_core_clock;
 #[cfg(psram_has_timing_tuning)]
@@ -517,10 +495,7 @@ fn clock_reg(freq_mhz: u32, speed_mode: MspiTimingSpeedMode) -> u32 {
 }
 
 #[ram(unstable(checked))]
-fn mspi_timing_config_set_flash_clock(reg_val: u32, speed_mode: MspiTimingSpeedMode) {
-    // SPI0 and SPI1 share the register for core clock. So we only set SPI0 here.
-    mspi_timing_ll_set_core_clock(core_clock_for_mode(speed_mode));
-
+fn mspi_timing_config_set_flash_clock(reg_val: u32) {
     mspi_timing_ll_set_flash_clock(0, reg_val);
     mspi_timing_ll_set_flash_clock(1, reg_val);
 }
@@ -550,11 +525,7 @@ fn mspi_timing_ll_set_flash_clock(mspi_id: u32, clock_conf: u32) {
 }
 
 #[ram(unstable(checked))]
-fn mspi_timing_config_set_psram_clock(reg_val: u32, speed_mode: MspiTimingSpeedMode) {
-    // bool control_both_mspi = true
-    // SPI0 and SPI1 share the register for core clock. So we only set SPI0 here.
-    mspi_timing_ll_set_core_clock(core_clock_for_mode(speed_mode));
-
+fn mspi_timing_config_set_psram_clock(reg_val: u32) {
     mspi_timing_ll_set_psram_clock(reg_val);
 }
 

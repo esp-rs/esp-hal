@@ -636,6 +636,14 @@ macro_rules! property {
         ::soc::clocks::SpiFunctionClockConfig::PllF160m, crate
         ::soc::clocks::SpiFunctionClockConfig::RcFast]
     };
+    ("clock_tree.mspi.function_clock.sclk") => {
+        [crate ::soc::clocks::MspiFunctionClockSclk::Xtal, crate
+        ::soc::clocks::MspiFunctionClockSclk::RcFast, crate
+        ::soc::clocks::MspiFunctionClockSclk::PllF480m]
+    };
+    ("clock_tree.mspi.function_clock.div_num") => {
+        (0, 255)
+    };
     ("clock_tree.adc.function_clock") => {
         [crate ::soc::clocks::AdcFunctionClockConfig::Xtal, crate
         ::soc::clocks::AdcFunctionClockConfig::RcFast, crate
@@ -1326,6 +1334,22 @@ macro_rules! for_each_sw_interrupt {
 ///         todo!()
 ///     }
 /// }
+/// impl MspiInstance {
+///     // MSPI_FUNCTION_CLOCK
+///
+///     fn enable_function_clock_impl(self, _clocks: &mut ClockTree, _en: bool) {
+///         todo!()
+///     }
+///
+///     fn configure_function_clock_impl(
+///         self,
+///         _clocks: &mut ClockTree,
+///         _old_config: Option<MspiFunctionClockConfig>,
+///         _new_config: MspiFunctionClockConfig,
+///     ) {
+///         todo!()
+///     }
+/// }
 /// impl SpiInstance {
 ///     // SPI_FUNCTION_CLOCK
 ///
@@ -1437,6 +1461,11 @@ macro_rules! define_clock_tree_types {
         #[cfg_attr(feature = "defmt", derive(defmt::Format))]
         pub enum I2sInstance {
             I2s0 = 0,
+        }
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+        pub enum MspiInstance {
+            Spi0 = 0,
         }
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -1754,6 +1783,47 @@ macro_rules! define_clock_tree_types {
             /// Selects `RX_CLK`.
             Rx,
         }
+        #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+        pub enum MspiFunctionClockSclk {
+            #[default]
+            /// Selects `XTAL_CLK`.
+            Xtal,
+            /// Selects `RC_FAST_CLK`.
+            RcFast,
+            /// Selects `PLL_CLK`.
+            PllF480m,
+        }
+        /// Configures the `SPI0_FUNCTION_CLOCK` clock node.
+        ///
+        /// The output is calculated as `OUTPUT = sclk / (div_num + 1)`.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+        pub struct MspiFunctionClockConfig {
+            sclk: MspiFunctionClockSclk,
+            div_num: u32,
+        }
+        impl MspiFunctionClockConfig {
+            /// Creates a new configuration for the FUNCTION_CLOCK clock node.
+            ///
+            /// ## Panics
+            ///
+            /// Panics if the div_num value is outside the
+            /// valid range (0 ..= 255).
+            pub const fn new(sclk: MspiFunctionClockSclk, div_num: u32) -> Self {
+                ::core::assert!(
+                    div_num <= 255,
+                    "`SPI0_FUNCTION_CLOCK` div_num must be between 0 and 255 (inclusive)."
+                );
+                Self { sclk, div_num }
+            }
+            pub fn sclk(self) -> MspiFunctionClockSclk {
+                self.sclk
+            }
+            pub fn div_num(self) -> u32 {
+                self.div_num as u32
+            }
+        }
         /// The list of clock signals that the `SPI2_FUNCTION_CLOCK` multiplexer can output.
         #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
         #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -1899,6 +1969,7 @@ macro_rules! define_clock_tree_types {
             i2s_tx_clk: [Option<I2sClkConfig>; 1],
             i2s_rx_clk: [Option<I2sClkConfig>; 1],
             i2s_mclk_out: [Option<I2sMclkOutConfig>; 1],
+            mspi_function_clock: [Option<MspiFunctionClockConfig>; 1],
             spi_function_clock: [Option<SpiFunctionClockConfig>; 1],
             timg_function_clock: [Option<TimgFunctionClockConfig>; 2],
             timg_wdt_clock: [Option<TimgWdtClockConfig>; 2],
@@ -1930,6 +2001,7 @@ macro_rules! define_clock_tree_types {
             pub(crate) i2s_tx_clk_refcount: [u32; 1],
             pub(crate) i2s_rx_clk_refcount: [u32; 1],
             pub(crate) i2s_mclk_out_refcount: [u32; 1],
+            pub(crate) mspi_function_clock_refcount: [u32; 1],
             pub(crate) spi_function_clock_refcount: [u32; 1],
             pub(crate) timg_function_clock_refcount: [u32; 2],
             pub(crate) timg_wdt_clock_refcount: [u32; 2],
@@ -2002,6 +2074,10 @@ macro_rules! define_clock_tree_types {
             pub fn i2s0_mclk_out(&self) -> Option<I2sMclkOutConfig> {
                 self.i2s_mclk_out[I2sInstance::I2s0 as usize]
             }
+            /// Returns the current configuration of the SPI0_FUNCTION_CLOCK clock tree node
+            pub fn spi0_function_clock(&self) -> Option<MspiFunctionClockConfig> {
+                self.mspi_function_clock[MspiInstance::Spi0 as usize]
+            }
             /// Returns the current configuration of the SPI2_FUNCTION_CLOCK clock tree node
             pub fn spi2_function_clock(&self) -> Option<SpiFunctionClockConfig> {
                 self.spi_function_clock[SpiInstance::Spi2 as usize]
@@ -2068,6 +2144,7 @@ macro_rules! define_clock_tree_types {
                 i2s_tx_clk: [None; 1],
                 i2s_rx_clk: [None; 1],
                 i2s_mclk_out: [None; 1],
+                mspi_function_clock: [None; 1],
                 spi_function_clock: [None; 1],
                 timg_function_clock: [None; 2],
                 timg_wdt_clock: [None; 2],
@@ -2099,6 +2176,7 @@ macro_rules! define_clock_tree_types {
                 i2s_tx_clk_refcount: [0; 1],
                 i2s_rx_clk_refcount: [0; 1],
                 i2s_mclk_out_refcount: [0; 1],
+                mspi_function_clock_refcount: [0; 1],
                 spi_function_clock_refcount: [0; 1],
                 timg_function_clock_refcount: [0; 2],
                 timg_wdt_clock_refcount: [0; 2],
@@ -2135,6 +2213,8 @@ macro_rules! define_clock_tree_types {
         static I2S_RX_CLK_FREQ_CACHE: [::core::sync::atomic::AtomicU32; 1] =
             [const { ::core::sync::atomic::AtomicU32::new(0) }; 1];
         static I2S_MCLK_OUT_FREQ_CACHE: [::core::sync::atomic::AtomicU32; 1] =
+            [const { ::core::sync::atomic::AtomicU32::new(0) }; 1];
+        static MSPI_FUNCTION_CLOCK_FREQ_CACHE: [::core::sync::atomic::AtomicU32; 1] =
             [const { ::core::sync::atomic::AtomicU32::new(0) }; 1];
         static SPI_FUNCTION_CLOCK_FREQ_CACHE: [::core::sync::atomic::AtomicU32; 1] =
             [const { ::core::sync::atomic::AtomicU32::new(0) }; 1];
@@ -3518,6 +3598,85 @@ macro_rules! define_clock_tree_types {
                 I2S_MCLK_OUT_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
         }
+        impl MspiInstance {
+            pub fn configure_function_clock(
+                self,
+                clocks: &mut ClockTree,
+                config: MspiFunctionClockConfig,
+            ) {
+                let old_config = clocks.mspi_function_clock[self as usize].replace(config);
+                refresh_mspi_function_clock_downstream(clocks, self);
+                let active = clocks.mspi_function_clock_refcount[self as usize] > 0;
+                if active {
+                    match config.sclk {
+                        MspiFunctionClockSclk::Xtal => request_xtal_clk(clocks),
+                        MspiFunctionClockSclk::RcFast => request_rc_fast_clk(clocks),
+                        MspiFunctionClockSclk::PllF480m => request_pll_clk(clocks),
+                    }
+                }
+                self.configure_function_clock_impl(clocks, old_config, config);
+                if active && let Some(old_config) = old_config {
+                    match old_config.sclk {
+                        MspiFunctionClockSclk::Xtal => release_xtal_clk(clocks),
+                        MspiFunctionClockSclk::RcFast => release_rc_fast_clk(clocks),
+                        MspiFunctionClockSclk::PllF480m => release_pll_clk(clocks),
+                    }
+                }
+            }
+            pub fn function_clock_config(
+                self,
+                clocks: &mut ClockTree,
+            ) -> Option<MspiFunctionClockConfig> {
+                clocks.mspi_function_clock[self as usize]
+            }
+            pub fn request_function_clock(self, clocks: &mut ClockTree) {
+                trace!("Requesting {:?}::FUNCTION_CLOCK", self);
+                if increment_reference_count(
+                    &mut clocks.mspi_function_clock_refcount[self as usize],
+                ) {
+                    trace!("Enabling {:?}::FUNCTION_CLOCK", self);
+                    match unwrap!(clocks.mspi_function_clock[self as usize]).sclk {
+                        MspiFunctionClockSclk::Xtal => request_xtal_clk(clocks),
+                        MspiFunctionClockSclk::RcFast => request_rc_fast_clk(clocks),
+                        MspiFunctionClockSclk::PllF480m => request_pll_clk(clocks),
+                    }
+                    self.enable_function_clock_impl(clocks, true);
+                }
+            }
+            pub fn release_function_clock(self, clocks: &mut ClockTree) {
+                trace!("Releasing {:?}::FUNCTION_CLOCK", self);
+                if decrement_reference_count(
+                    &mut clocks.mspi_function_clock_refcount[self as usize],
+                ) {
+                    trace!("Disabling {:?}::FUNCTION_CLOCK", self);
+                    self.enable_function_clock_impl(clocks, false);
+                    match unwrap!(clocks.mspi_function_clock[self as usize]).sclk {
+                        MspiFunctionClockSclk::Xtal => release_xtal_clk(clocks),
+                        MspiFunctionClockSclk::RcFast => release_rc_fast_clk(clocks),
+                        MspiFunctionClockSclk::PllF480m => release_pll_clk(clocks),
+                    }
+                }
+            }
+            pub fn function_clock_config_frequency(config: MspiFunctionClockConfig) -> u32 {
+                (match config.sclk {
+                    MspiFunctionClockSclk::Xtal => xtal_clk_frequency(),
+                    MspiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
+                    MspiFunctionClockSclk::PllF480m => pll_clk_frequency(),
+                } / (config.div_num() + 1))
+            }
+            #[inline(always)]
+            pub fn function_clock_frequency(self) -> u32 {
+                MSPI_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
+                    .load(::core::sync::atomic::Ordering::Acquire)
+            }
+            pub fn function_clock_source_frequency(sclk: MspiFunctionClockSclk) -> u32 {
+                match sclk {
+                    MspiFunctionClockSclk::Xtal => xtal_clk_frequency(),
+                    MspiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
+                    MspiFunctionClockSclk::PllF480m => pll_clk_frequency(),
+                }
+            }
+        }
         impl SpiInstance {
             pub fn configure_function_clock(
                 self,
@@ -4080,6 +4239,9 @@ macro_rules! define_clock_tree_types {
                 refresh_i2s_tx_clk_downstream(clocks, child_instance);
                 refresh_i2s_rx_clk_downstream(clocks, child_instance);
             }
+            for child_instance in [MspiInstance::Spi0] {
+                refresh_mspi_function_clock_downstream(clocks, child_instance);
+            }
             for child_instance in [SpiInstance::Spi2] {
                 refresh_spi_function_clock_downstream(clocks, child_instance);
             }
@@ -4108,6 +4270,9 @@ macro_rules! define_clock_tree_types {
             }
             for child_instance in [I2cInstance::I2c0] {
                 refresh_i2c_function_clock_downstream(clocks, child_instance);
+            }
+            for child_instance in [MspiInstance::Spi0] {
+                refresh_mspi_function_clock_downstream(clocks, child_instance);
             }
             for child_instance in [SpiInstance::Spi2] {
                 refresh_spi_function_clock_downstream(clocks, child_instance);
@@ -4245,6 +4410,14 @@ macro_rules! define_clock_tree_types {
             if let Some(config) = clocks.i2s_mclk_out[instance as usize] {
                 I2S_MCLK_OUT_FREQ_CACHE[instance as usize].store(
                     instance.mclk_out_config_frequency(config),
+                    ::core::sync::atomic::Ordering::Release,
+                );
+            }
+        }
+        fn refresh_mspi_function_clock_downstream(clocks: &mut ClockTree, instance: MspiInstance) {
+            if let Some(config) = clocks.mspi_function_clock[instance as usize] {
+                MSPI_FUNCTION_CLOCK_FREQ_CACHE[instance as usize].store(
+                    MspiInstance::function_clock_config_frequency(config),
                     ::core::sync::atomic::Ordering::Release,
                 );
             }
