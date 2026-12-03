@@ -296,6 +296,7 @@ instances = [
 
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "quad"
 extmem_origin = 0x42000000
 has_timing_tuning = true
 
