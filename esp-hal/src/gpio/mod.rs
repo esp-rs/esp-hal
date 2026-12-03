@@ -419,6 +419,7 @@ pub trait TouchPin: Pin {
     fn set_touch(&self, _: private::Internal);
 
     /// Reads the pin's touch measurement register.
+    #[cfg(touch_version = "1")]
     #[doc(hidden)]
     fn touch_measurement(&self, _: private::Internal) -> u16;
 
@@ -427,6 +428,7 @@ pub trait TouchPin: Pin {
     fn touch_nr(&self, _: private::Internal) -> u8;
 
     /// Sets a pins touch threshold for interrupts.
+    #[cfg(touch_version = "1")]
     #[doc(hidden)]
     fn set_threshold(&self, threshold: u16, _: private::Internal);
 }

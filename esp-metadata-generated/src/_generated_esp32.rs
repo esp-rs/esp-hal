@@ -430,6 +430,12 @@ macro_rules! property {
     ("dac.resolution", str) => {
         stringify!(8)
     };
+    ("touch.version") => {
+        1
+    };
+    ("touch.version", str) => {
+        stringify!(1)
+    };
     ("ledc.version") => {
         1
     };
