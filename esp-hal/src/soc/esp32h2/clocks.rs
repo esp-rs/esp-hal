@@ -16,7 +16,7 @@
 
 use crate::{
     peripherals::{I2C_ANA_MST, LP_CLKRST, PCR, PMU, TIMG0},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    soc::{regi2c, update_bus_clocks, xtal32k},
 };
 
 define_clock_tree_types!();
@@ -78,8 +78,16 @@ impl ClockConfig {
             self.xtal_clk = Some(XtalClkConfig::_32);
         }
 
-        with_single_bus_clock_update(|| self.apply(clocks));
+        self.apply(clocks);
     }
+}
+
+// BUS_CLOCK_UPDATE
+
+fn bus_clock_update_exit_impl(_group: &mut BusClockUpdate<'_>) {
+    // "When selecting the clock source of HP_ROOT_CLK, or configuring the clock divisor for CPU_CLK
+    // and AHB_CLK ..."
+    update_bus_clocks();
 }
 
 // XTAL_CLK
@@ -235,7 +243,7 @@ fn enable_hp_root_clk_impl(_clocks: &mut ClockTree, _en: bool) {
 }
 
 fn configure_hp_root_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<HpRootClkConfig>,
     new_config: HpRootClkConfig,
 ) {
@@ -247,14 +255,13 @@ fn configure_hp_root_clk_impl(
             HpRootClkConfig::RcFast => 2,
         })
     });
-
-    // "When selecting the clock source of HP_ROOT_CLK, or configuring the clock divisor for CPU_CLK
-    // and AHB_CLK ..."
-    update_bus_clocks();
 }
 
 // Idle frequency scaling. These functions write the registers, but do not change the
 // configuration that the clock tree stores.
+//
+// One bus clock update applies the root clock and both dividers together, so that CPU_CLK stays
+// an integer multiple of AHB_CLK.
 
 /// Switches HP_ROOT_CLK to XTAL_CLK if it is the PLL, with configured dividers that
 /// [`restore_cpu_clock`] can restore. Returns whether the clock changed.
@@ -270,19 +277,25 @@ pub(crate) fn switch_cpu_clock_to_xtal(clocks: &mut ClockTree) -> bool {
     {
         return false;
     }
-    // CPU_CLK must stay an integer multiple of AHB_CLK after each step.
-    configure_hp_root_clk_impl(clocks, None, HpRootClkConfig::Xtal);
-    configure_cpu_clk_impl(clocks, None, CpuClkConfig::new(0));
-    configure_ahb_clk_impl(clocks, None, AhbClkConfig::new(0));
+    clocks.bus_clock_update(|group| {
+        configure_hp_root_clk_impl(group, None, HpRootClkConfig::Xtal);
+        configure_cpu_clk_impl(group, None, CpuClkConfig::new(0));
+        configure_ahb_clk_impl(group, None, AhbClkConfig::new(0));
+    });
     true
 }
 
 /// Restores HP_ROOT_CLK and the CPU and AHB dividers that the clock tree configures.
 #[cfg(idle_frequency_scaling)]
 pub(crate) fn restore_cpu_clock(clocks: &mut ClockTree) {
-    configure_ahb_clk_impl(clocks, None, unwrap!(clocks.ahb_clk()));
-    configure_cpu_clk_impl(clocks, None, unwrap!(clocks.cpu_clk()));
-    configure_hp_root_clk_impl(clocks, None, unwrap!(clocks.hp_root_clk()));
+    let ahb_clk = unwrap!(clocks.ahb_clk());
+    let cpu_clk = unwrap!(clocks.cpu_clk());
+    let hp_root_clk = unwrap!(clocks.hp_root_clk());
+    clocks.bus_clock_update(|group| {
+        configure_ahb_clk_impl(group, None, ahb_clk);
+        configure_cpu_clk_impl(group, None, cpu_clk);
+        configure_hp_root_clk_impl(group, None, hp_root_clk);
+    });
 }
 
 // CPU_CLK
@@ -292,17 +305,13 @@ fn enable_cpu_clk_impl(_clocks: &mut ClockTree, _en: bool) {
 }
 
 fn configure_cpu_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<CpuClkConfig>,
     new_config: CpuClkConfig,
 ) {
     PCR::regs()
         .cpu_freq_conf()
         .modify(|_, w| unsafe { w.cpu_div_num().bits(new_config.divisor() as u8) });
-
-    // "When selecting the clock source of HP_ROOT_CLK, or configuring the clock divisor for CPU_CLK
-    // and AHB_CLK ..."
-    update_bus_clocks();
 }
 
 // AHB_CLK
@@ -312,17 +321,13 @@ fn enable_ahb_clk_impl(_clocks: &mut ClockTree, _en: bool) {
 }
 
 fn configure_ahb_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<AhbClkConfig>,
     new_config: AhbClkConfig,
 ) {
     PCR::regs()
         .ahb_freq_conf()
         .modify(|_, w| unsafe { w.ahb_div_num().bits(new_config.divisor() as u8) });
-
-    // "When selecting the clock source of HP_ROOT_CLK, or configuring the clock divisor for CPU_CLK
-    // and AHB_CLK ..."
-    update_bus_clocks();
 }
 
 // APB_CLK

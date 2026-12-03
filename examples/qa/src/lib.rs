@@ -1,4 +1,9 @@
-//! Shared parts of the qa examples: the console, the progress across resets, and the free flash.
+//! Shared parts of the qa examples:
+//!
+//! - the console
+//! - the progress across resets
+//! - the free flash
+//! - whether the build places code in PSRAM
 
 #![no_std]
 
@@ -12,27 +17,51 @@ use esp_hal::{
     system::Cpu,
 };
 
-/// Bytes in `.dram2_uninit` for the selected chip.
-pub const DRAM2_UNINIT_SIZE: usize = {
-    let range: core::ops::Range<usize> = esp_metadata_generated::memory_range!("DRAM2_UNINIT");
-    range.end - range.start
-};
+/// Returns whether the build places code in PSRAM. On some chips, flash and PSRAM share one
+/// address range, so the address of the code does not show it.
+pub fn code_in_psram() -> bool {
+    cfg!(code_in_psram)
+}
 
 #[doc(hidden)]
 pub mod __private {
-    pub use esp_hal::time::{Duration, Instant};
-    pub use esp_println::println;
+    pub use esp_hal::{
+        time::{Duration, Instant},
+        uart::UartTx,
+    };
+    pub use log::info;
 }
 
-/// Prints a line and waits 20 ms for the UART to send it. A light sleep or a reset loses unsent
+/// Logs a line and waits 20 ms for the UART to send it. A light sleep or a reset loses unsent
 /// UART data, and 20 ms sends about 230 bytes at 115200 baud.
 #[macro_export]
 macro_rules! report {
     ($($arg:tt)*) => {{
-        $crate::__private::println!($($arg)*);
+        $crate::__private::info!($($arg)*);
         let end = $crate::__private::Instant::now() + $crate::__private::Duration::from_millis(20);
         while $crate::__private::Instant::now() < end {}
     }};
+}
+
+/// Returns a `UartTx` on UART0's default TX pin. Takes the `Peripherals` returned by
+/// `esp_hal::init`, and moves the fields it needs out of it.
+#[macro_export]
+macro_rules! console_uart {
+    ($peripherals:ident) => {
+        $crate::__private::UartTx::new($peripherals.UART0, ::core::default::Default::default())
+            .unwrap()
+            .with_tx(::core::cfg_select! {
+                feature = "esp32" => $peripherals.GPIO1,
+                feature = "esp32c2" => $peripherals.GPIO20,
+                feature = "esp32c3" => $peripherals.GPIO21,
+                any(feature = "esp32c5", feature = "esp32c61") => $peripherals.GPIO11,
+                feature = "esp32c6" => $peripherals.GPIO16,
+                any(feature = "esp32h2", feature = "esp32h4") => $peripherals.GPIO24,
+                feature = "esp32p4" => $peripherals.GPIO37,
+                feature = "esp32s31" => $peripherals.GPIO58,
+                any(feature = "esp32s2", feature = "esp32s3") => $peripherals.GPIO43,
+            })
+    };
 }
 
 /// The progress of a run of checks or phases, kept across resets in a [`ProgressWord`].
@@ -164,4 +193,22 @@ pub fn free_flash(flash: &mut Flash<'_, Blocking>) -> Range<u32> {
         "no free space after the image in the booted partition"
     );
     first..last
+}
+
+/// Returns the flash offset of `count` 64 KiB blocks in a row, at a random place in [`free_flash`].
+/// Each run then wears other blocks.
+///
+/// # Panics
+///
+/// Panics as [`free_flash`] does, and when the free space holds fewer than `count` blocks.
+pub fn scratch_blocks(flash: &mut Flash<'_, Blocking>, count: u32) -> u32 {
+    const BLOCK: u32 = 0x1_0000;
+
+    let free = free_flash(flash);
+    let blocks = free.len() as u32 / BLOCK;
+    assert!(
+        blocks >= count,
+        "the free flash holds fewer than {count} blocks of 64 KiB"
+    );
+    free.start + esp_hal::rng::Rng::new().random() % (blocks - count + 1) * BLOCK
 }

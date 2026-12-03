@@ -13,13 +13,13 @@ MEMORY
     */
 
     ICACHE : ORIGIN = 0x4037C000, LENGTH = 16K
-    /* Instruction RAM */
-    IRAM : ORIGIN = 0x4037C000 + LENGTH(ICACHE), LENGTH = 186k
+    /* Instruction RAM. Same memory as DRAM, on the instruction bus. */
+    IRAM : ORIGIN = 0x4037C000 + LENGTH(ICACHE), LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
     /* Data RAM */
-    DRAM : ORIGIN = 0x3FCA0000, LENGTH = 186k
+    DRAM : ORIGIN = ${DRAM_START}, LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
 
     /* memory available after the 2nd stage bootloader is finished */
-    dram2_seg ( RW )       : ORIGIN = ORIGIN(DRAM) + LENGTH(DRAM), len = 0x3fcdeb70 - (ORIGIN(DRAM) + LENGTH(DRAM))
+    dram2_seg ( RW )       : ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 
     /* External flash
 

@@ -84,6 +84,11 @@ pub(crate) struct SchedulerState {
     /// boot core, because a thread-mode executor can be created before the main task starts the
     /// scheduler. Use `time_driver.is_some()` to tell the two cases apart.
     pub(crate) active_cores: ActiveCores,
+
+    /// Set by a refused automatic light sleep, cleared by each scheduler run. While set, the idle
+    /// hook makes no new attempt, so the cores do not keep parking and waking each other.
+    #[cfg(all(sleep_light_sleep, multi_core))]
+    pub(crate) light_sleep_refused: bool,
 }
 
 pub(crate) struct CpuState {
@@ -165,6 +170,9 @@ impl SchedulerState {
             per_cpu: [const { CpuState::new() }; Cpu::COUNT],
 
             active_cores: ActiveCores::Single(Cpu::ProCpu),
+
+            #[cfg(all(sleep_light_sleep, multi_core))]
+            light_sleep_refused: false,
         }
     }
 
@@ -281,6 +289,11 @@ impl SchedulerState {
 
         let cpu = Cpu::current();
         let current_cpu = cpu as usize;
+
+        #[cfg(all(sleep_light_sleep, multi_core))]
+        {
+            self.light_sleep_refused = false;
+        }
 
         if !self.per_cpu[cpu as usize].to_delete.is_empty() {
             self.delete_marked_tasks(cpu, current_sp as usize);
@@ -493,12 +506,14 @@ impl SchedulerState {
                         self.mark_for_deletion(cpu, task_to_delete);
                         task::schedule_other_core();
                     } else {
+                        task_to_delete.set_state(TaskState::Deleted);
                         self.delete_task(task_to_delete);
                     }
                 }
                 _ => {
                     // On a single CPU, a task that is not the current task does not run, so its
                     // stack is not in use.
+                    task_to_delete.set_state(TaskState::Deleted);
                     self.delete_task(task_to_delete);
                 }
             }

@@ -17,7 +17,8 @@ doc-config = { features = ["esp-hal/unstable", "esp-hal/rt", "esp-alloc/global-a
     { if = 'wifi_driver_supported', features = ["wifi", "wifi-eap", "esp-now", "sniffer"] },
     { if = 'wifi_driver_supported && wifi_csi_supported', features = ["csi"] },
     { if = 'bt_driver_supported', features = ["ble"] },
-    { if = 'ieee802154_driver_supported', features = ["ieee802154", "__docs_build"] },
+    { if = 'bt_bredr', features = ["bredr"] },
+    { if = 'ieee802154_driver_supported', features = ["ieee802154"] },
     { if = 'wifi_driver_supported && bt_driver_supported', features = ["coex"] },
     { if = 'wifi_driver_supported || bt_driver_supported || ieee802154_driver_supported', features = ["unstable"] },
 ] }
@@ -39,7 +40,9 @@ check-configs = [
     { features = ["esp-hal/unstable", "esp-hal/rt", "unstable", "defmt", "wifi", "wifi-eap", "esp-now", "sniffer"], if = 'wifi_driver_supported' },
     { features = ["esp-hal/unstable", "esp-hal/rt", "unstable", "wifi", "wifi-eap", "esp-now", "sniffer"], env = { ESP_RADIO_CONFIG_WIFI_SOFTAP_SUPPORT = "false" }, if = 'wifi_driver_supported' },
     { features = ["esp-hal/unstable", "esp-hal/rt", "unstable", "ble"], if = 'bt_driver_supported' },
+    { features = ["esp-hal/unstable", "esp-hal/rt", "unstable", "bredr"], if = 'bt_bredr' },
     { features = ["esp-hal/unstable", "esp-hal/rt", "unstable", "ieee802154"], if = 'ieee802154_driver_supported' },
+    { features = ["esp-hal/unstable", "esp-hal/rt", "unstable", "wifi", "ieee802154"], if = 'wifi_driver_supported && ieee802154_driver_supported' },
     { features = ["esp-hal/unstable", "esp-hal/rt", "unstable", "defmt", "wifi", "wifi-eap", "esp-now", "sniffer", "ble", "coex"], if = 'wifi_driver_supported && bt_driver_supported' },
     { features = ["esp-hal/unstable", "esp-hal/rt", "wifi-eap", "unstable"], if = 'wifi_driver_supported' },
 ]
@@ -47,9 +50,10 @@ clippy-configs = [
     { features = ["esp-hal/rt"] },
     { features = ["esp-hal/unstable", "esp-hal/rt", "wifi", "wifi-eap", "unstable"], if = 'wifi_driver_supported', append = [
         { features = ["ble"], if = 'bt_driver_supported' },
+        { features = ["ieee802154"], if = 'ieee802154_driver_supported' },
     ] },
-    # `ieee802154` cannot be combined with `wifi`, so it needs a config of its own.
     { features = ["esp-hal/unstable", "esp-hal/rt", "unstable", "ieee802154"], if = 'ieee802154_driver_supported' },
+    { features = ["esp-hal/unstable", "esp-hal/rt", "unstable", "bredr"], if = 'bt_bredr' },
 ]
 
 [lib]
@@ -84,29 +88,29 @@ byte = { version = "0.2.7", optional = true }
 ieee802154 = { version = "0.6.1", optional = true }
 embassy-sync = "0.8"
 # Make sure these are aligned with esp-phy's dependencies, too!
-esp-wifi-sys-esp32 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32c2 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32c3 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32c5 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32c6 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32c61 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32h2 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32h4 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32s2 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32s3 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
-esp-wifi-sys-esp32s31 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "5afc3a3" }
+esp-wifi-sys-esp32 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32c2 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32c3 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32c5 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32c6 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32c61 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32h2 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32h4 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32s2 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32s3 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
+esp-wifi-sys-esp32s31 = { version = "0.3.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys.git", rev = "34d9bb1" }
 
-esp32   = { version = "0.42", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c2 = { version = "0.31", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c3 = { version = "0.34", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c5 = { version = "0.4",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c6 = { version = "0.25", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c61 = { version = "0.5", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32h2 = { version = "0.21", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32h4 = { version = "0.1",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32s2 = { version = "0.33", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32s3 = { version = "0.37", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32s31 = { version = "0.3", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
+esp32   = { version = "0.42", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c2 = { version = "0.31", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c3 = { version = "0.34", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c5 = { version = "0.4",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c6 = { version = "0.25", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c61 = { version = "0.5", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32h2 = { version = "0.21", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32h4 = { version = "0.1",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32s2 = { version = "0.33", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32s3 = { version = "0.37", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32s31 = { version = "0.3", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
 
 # Optional dependencies enabling ecosystem features
 embedded-io-06 = { package = "embedded-io", version = "0.6", default-features = false, optional = true }
@@ -117,6 +121,14 @@ embassy-net-driver-02 = { package = "embassy-net-driver", version = "0.2.0", opt
 xarxa-driver = { version = "0.1.0", features = ["async"], optional = true }
 bt-hci = { version = "0.9.0", optional = true }
 bt-hci-transport = { version = "0.1.0", optional = true }
+
+# The ESP32-S31 BR/EDR controller asks the host for its memory pool and its pairing crypto. The
+# ESP32 controller does both itself, so its `bredr` builds compile these without using them.
+rlsf = { version = "0.2", default-features = false, optional = true }
+p192 = { version = "0.13", default-features = false, features = ["arithmetic"], optional = true }
+p256 = { version = "0.13", default-features = false, features = ["arithmetic"], optional = true }
+sha2 = { version = "0.10", default-features = false, optional = true }
+hmac = { version = "0.12", default-features = false, optional = true }
 
 # Logging interfaces, they are mutually exclusive so they need to be behind separate features.
 defmt = { version = "1.1", optional = true, features = ["alloc"] }
@@ -358,6 +370,21 @@ ble = [
 ]
 #DOC_ENDIF
 
+#DOC_IF has("bt_bredr")
+## Enable Bluetooth Classic (BR/EDR) next to BLE, see `Config::with_bredr_max_connections`.
+##
+## ⚠️ This feature is considered unstable.
+bredr = [
+    "ble",
+    "dep:rlsf",
+    "dep:p192",
+    "dep:p256",
+    "dep:sha2",
+    "dep:hmac",
+    "esp-wifi-sys-esp32s31?/bredr",
+]
+#DOC_ENDIF
+
 #DOC_IF has("bt_driver_supported") && has("wifi_driver_supported")
 ## Software controls Wi-Fi/Bluetooth coexistence.
 ## Only valid if both Wi-Fi and BLE are enabled.
@@ -376,7 +403,7 @@ csi = ["__has_unstable_feature_enabled"]
 
 #DOC_IF has("ieee802154_driver_supported")
 ## Enable IEEE 802.15.4.
-## Cannot be used together with Wi-Fi.
+## Can be enabled together with `wifi`, but only one of the two can run at a time.
 ##
 ## ⚠️ This feature is considered unstable.
 ieee802154 = [
@@ -457,10 +484,6 @@ unstable = [
 ## For development you can enable the `unstable` and the chip feature by adding esp-radio as a dev-dependency.
 requires-unstable = []
 
-# These features are considered private and unstable. They are not covered by
-# semver guarantees and may change or be removed without notice.
-__docs_build = []
-
 [package.metadata.docs.rs]
 features = [
   "esp32c6",
@@ -476,3 +499,7 @@ default-target = "riscv32imac-unknown-none-elf"
 # `esp-rom-sys` https://github.com/esp-rs/esp-hal/issues/4675#issuecomment-4267119170
 [package.metadata.cargo-machete]
 ignored = ["esp-rom-sys"]
+
+[lints.cargo]
+# False positives for dependencies that only some configurations use.
+unused_dependencies = "allow"

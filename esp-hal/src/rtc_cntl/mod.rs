@@ -127,6 +127,8 @@ unstable_module! {
     #[cfg(modem_retention = "regdma")]
     #[doc(hidden)]
     pub mod regdma;
+    #[cfg(bod_driver_supported)]
+    pub mod brownout;
 }
 
 cfg_select! {

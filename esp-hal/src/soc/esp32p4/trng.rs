@@ -1,6 +1,7 @@
 use crate::{
     peripherals::{APB_SARADC, HP_SYS_CLKRST, LP_ADC, PMU, RNG},
     soc::regi2c,
+    system::{Peripheral, PeripheralClockControl},
 };
 
 // `I2C_SAR_ADC_INIT_CODE_VAL`, see <https://github.com/espressif/esp-idf/blob/8d7d8aef588/components/bootloader_support/src/bootloader_random_esp32p4.c#L17>
@@ -29,10 +30,7 @@ pub(crate) fn ensure_randomness() {
     let apb_saradc = APB_SARADC::regs();
     let lp_adc = LP_ADC::regs();
 
-    clkrst.hp_rst_en2().modify(|_, w| w.rst_en_adc().set_bit());
-    clkrst
-        .hp_rst_en2()
-        .modify(|_, w| w.rst_en_adc().clear_bit());
+    PeripheralClockControl::reset(Peripheral::ApbSarAdc);
 
     clkrst
         .soc_clk_ctrl2()

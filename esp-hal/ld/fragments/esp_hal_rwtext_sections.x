@@ -11,3 +11,13 @@
   *:esp_rom_spiflash.*(.literal .text .literal.* .text.*)
   . = ALIGN(4);
 } > RWTEXT
+
+#IF ESP_HAL_CONFIG_CODE_IN_PSRAM
+/* `_pre_init_trap`, in RAM, because flash is unmapped before the interrupts are set up. A CLIC
+   `mtvec` needs a base aligned to 64 bytes. */
+.abort : ALIGN(64)
+{
+  KEEP(*(.text.abort));
+  . = ALIGN(4);
+} > RWTEXT
+#ENDIF

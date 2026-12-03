@@ -1,9 +1,6 @@
 # ESP32-S31 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32s31"
@@ -12,7 +9,6 @@ target = "riscv32imafc-unknown-none-elf"
 cores  = 2
 datasheet = "https://www.espressif.com/sites/default/files/documentation/esp32-s31_datasheet_en.pdf"
 trm       = "https://www.espressif.com/sites/default/files/documentation/esp32-s31_technical_reference_manual_en.pdf"
-support_note = "In early stages of development."
 
 [device.mmu]
 page_size = 0x10000
@@ -41,11 +37,8 @@ has_swd_watchdog = true
 has_bus_clock_update = true
 
 # SOC_DRAM_LOW = 0x2F000000, SOC_DRAM_HIGH = 0x2F080000 (from soc.h)
-# SOC_ROM_STACK_START = 0x2F07CFB0 (from soc.h)
 memory_map = { ranges = [
     { name = "dram", start = 0x2F00_0000, end = 0x2F08_0000 },
-    # start address from the 2nd stage bootloader's linker script: https://github.com/espressif/esp-idf/blob/383dda6c182/components/bootloader/subproject/main/ld/esp32s31/bootloader.memory.ld.in#L52
-    { name = "dram2_uninit", start = 0x2F06_CFB0, end = 0x2F07_CFB0 },
     { name = "irom", start = 0x4000_0000, end = 0x5000_0000 },
     { name = "drom", start = 0x4000_0000, end = 0x5000_0000 },
 ] }
@@ -615,10 +608,12 @@ support_status = { status = "partial", issue = 6750 }
 # IDF `porting_btdm` (nested config + `esp_*` VHCI), not the ESP32/C3/S3 OSI table
 controller = "btdm2"
 requires_fast_cpu = true
+bredr = true
 
 [device.phy]
 support_status = "partial"
 combo_module = false
+hw_freq_hop = true
 
 [device.ledc]
 support_status = "not_supported"
@@ -635,6 +630,8 @@ extmem_origin = 0x5000_0000
 idle_low_speed_switch = true
 octal_spi = true
 has_timing_tuning = true
+supports_code_in_psram = true
+separate_window = true
 
 [device.dma2d]
 support_status = "partial"

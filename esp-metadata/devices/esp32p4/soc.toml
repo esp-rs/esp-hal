@@ -1,9 +1,6 @@
 # ESP32-P4 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32p4"
@@ -45,9 +42,9 @@ internal_memory_cached = true
 has_swd_watchdog = true
 has_bus_clock_update = true
 
+# SOC_DRAM_HIGH = 0x4FFC0000 (from soc.h). The start skips the default 256 KB of L2 cache.
 memory_map = { ranges = [
-    { name = "dram", start = 0x4FF4_0000, end = 0x4FFA_DFC0 },
-    { name = "dram2_uninit", start = 0x4FFA_DFC0, end = 0x4FFB_EFC0 },
+    { name = "dram", start = 0x4FF4_0000, end = 0x4FFC_0000 },
     { name = "irom", start = 0x4000_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x4000_0000, end = 0x4400_0000 },
 ] }
@@ -584,9 +581,12 @@ algo = {
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
 extmem_origin = 0x4800_0000
+idle_low_speed_switch = true
 hex_spi = true
 octal_spi = true
+separate_window = true
 has_timing_tuning = true
+supports_code_in_psram = true
 
 [device.rsa]
 version = 3

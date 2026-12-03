@@ -1,9 +1,6 @@
 # ESP32-C61 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32c61"
@@ -39,8 +36,6 @@ has_apb_frequency_reduction = true
 
 memory_map = { ranges = [
     { name = "dram", start = 0x4080_0000, end = 0x4085_0000 },
-    # bootloader_iram_loader_seg_start up to SOC_ROM_STACK_START: https://github.com/espressif/esp-idf/blob/v6.1/components/bootloader/subproject/main/ld/esp32c61/bootloader.memory.ld.in
-    { name = "dram2_uninit", start = 0x4083_E670, end = 0x4084_E670 },
     { name = "irom", start = 0x4200_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x4200_0000, end = 0x4400_0000 },
 ] }
@@ -403,3 +398,4 @@ requires_fast_cpu = true
 [device.phy]
 support_status = "partial"
 combo_module = true
+hw_freq_hop = true

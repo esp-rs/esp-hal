@@ -23,9 +23,10 @@ mod tests {
 
     #[test]
     fn trng_is_available_while_radio_is_enabled(p: Peripherals) {
+        hil_test::init_logger!(p);
         assert!(Trng::try_new().is_err());
 
-        let radio = Ieee802154::new(p.IEEE802154);
+        let radio = Ieee802154::new(p.IEEE802154).unwrap();
         let trng = Trng::try_new().unwrap();
 
         let mut values = [0u8; 16];

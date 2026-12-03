@@ -6,7 +6,9 @@ use crate::{
 define_regi2c! {
     master: REGI2C_SDIO_PLL(0x62, 0) {}
     master: REGI2C_MSPI(0x63, 0) {
-        reg: I2C_MPLL_IR_CAL_RSTB(1) {}
+        reg: I2C_MPLL_IR_CAL_RSTB(1) {
+            field: I2C_MPLL_IR_CAL_EXT_CAP(1..0)
+        }
         reg: I2C_MPLL_DIV_REG_ADDR(2) {}
         reg: I2C_MPLL_DHREF(3) {
             field: I2C_MPLL_DHREF_DHREF(5..4)
@@ -94,8 +96,29 @@ const REGI2C_RTC_ADDR_MASK: u32 = 0xFF;
 const REGI2C_RTC_SLAVE_ID_SHIFT: u32 = 0;
 const REGI2C_RTC_SLAVE_ID_MASK: u32 = 0xFF;
 
-/// Selects the I2C master for the given analog block.
-fn regi2c_enable_block(block: u8) {
+/// Returns the master select bit of `block`, or 0 for an unknown block.
+///
+/// With a variable `block`, the `match` uses a jump table in `.rodata`. The code-in-PSRAM start-up
+/// sets the MPLL before `.rodata` is mapped, so this function runs at the call site, where `block`
+/// is a constant.
+#[inline(always)]
+fn block_select_bit(block: u8) -> u32 {
+    match block {
+        v if v == REGI2C_DIG_REG.master => REGI2C_DIG_REG_MST_SEL as u32,
+        v if v == REGI2C_CPU_PLL.master => REGI2C_PLL_CPU_MST_SEL as u32,
+        v if v == REGI2C_SDIO_PLL.master => REGI2C_PLL_SDIO_MST_SEL as u32,
+        v if v == REGI2C_BIAS.master => REGI2C_BIAS_MST_SEL as u32,
+        v if v == REGI2C_MSPI.master => REGI2C_MSPI_XTAL_MST_SEL as u32,
+        v if v == REGI2C_SYS_PLL.master => REGI2C_PLL_SYS_MST_SEL as u32,
+        v if v == REGI2C_PLLA.master => REGI2C_PLLA_MST_SEL as u32,
+        v if v == REGI2C_SAR_I2C.master => REGI2C_SAR_I2C_MST_SEL as u32,
+        _ => 0,
+    }
+}
+
+/// Selects the I2C master for the analog block of `sel_bit`.
+#[inline(always)]
+fn regi2c_enable_block(sel_bit: u32) {
     // Enable I2C master clock
     LP_PERI::regs()
         .clk_en()
@@ -116,18 +139,9 @@ fn regi2c_enable_block(block: u8) {
         .ana_conf1()
         .modify(|_, w| unsafe { w.ana_conf1().bits(0) });
 
-    // Set the master select bit for this block
-    let sel_bit: u32 = match block {
-        v if v == REGI2C_DIG_REG.master => REGI2C_DIG_REG_MST_SEL as u32,
-        v if v == REGI2C_CPU_PLL.master => REGI2C_PLL_CPU_MST_SEL as u32,
-        v if v == REGI2C_SDIO_PLL.master => REGI2C_PLL_SDIO_MST_SEL as u32,
-        v if v == REGI2C_BIAS.master => REGI2C_BIAS_MST_SEL as u32,
-        v if v == REGI2C_MSPI.master => REGI2C_MSPI_XTAL_MST_SEL as u32,
-        v if v == REGI2C_SYS_PLL.master => REGI2C_PLL_SYS_MST_SEL as u32,
-        v if v == REGI2C_PLLA.master => REGI2C_PLLA_MST_SEL as u32,
-        v if v == REGI2C_SAR_I2C.master => REGI2C_SAR_I2C_MST_SEL as u32,
-        _ => return,
-    };
+    if sel_bit == 0 {
+        return;
+    }
 
     LP_I2C_ANA_MST::regs()
         .ana_conf2()
@@ -135,7 +149,7 @@ fn regi2c_enable_block(block: u8) {
 }
 
 /// Waits for I2C bus to become idle.
-#[inline]
+#[inline(always)]
 fn wait_i2c_idle() {
     while LP_I2C_ANA_MST::regs()
         .i2c0_ctrl()
@@ -148,8 +162,20 @@ fn wait_i2c_idle() {
 }
 
 /// Reads an analog I2C register.
+#[inline(always)]
 pub(crate) fn regi2c_read(block: u8, _host_id: u8, reg_add: u8) -> u8 {
-    regi2c_enable_block(block);
+    read(block_select_bit(block), block, reg_add)
+}
+
+/// Writes an analog I2C register.
+#[inline(always)]
+pub(crate) fn regi2c_write(block: u8, _host_id: u8, reg_add: u8, data: u8) {
+    write(block_select_bit(block), block, reg_add, data)
+}
+
+#[crate::ram(unstable(checked))]
+fn read(sel_bit: u32, block: u8, reg_add: u8) -> u8 {
+    regi2c_enable_block(sel_bit);
     wait_i2c_idle();
 
     // Build read command: slave_id[7:0] | addr[15:8]
@@ -166,9 +192,9 @@ pub(crate) fn regi2c_read(block: u8, _host_id: u8, reg_add: u8) -> u8 {
     ((val >> REGI2C_RTC_DATA_SHIFT) & REGI2C_RTC_DATA_MASK) as u8
 }
 
-/// Writes an analog I2C register.
-pub(crate) fn regi2c_write(block: u8, _host_id: u8, reg_add: u8, data: u8) {
-    regi2c_enable_block(block);
+#[crate::ram(unstable(checked))]
+fn write(sel_bit: u32, block: u8, reg_add: u8, data: u8) {
+    regi2c_enable_block(sel_bit);
     wait_i2c_idle();
 
     // Build write command: slave_id[7:0] | addr[15:8] | data[23:16] | wr_cntl[24]

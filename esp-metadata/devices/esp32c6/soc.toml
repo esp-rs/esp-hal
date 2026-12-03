@@ -1,9 +1,6 @@
 # ESP32-C6 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32c6"
@@ -35,7 +32,6 @@ has_apb_frequency_reduction = true
 
 memory_map = { ranges = [
     { name = "dram", start = 0x4080_0000, end = 0x4088_0000 },
-    { name = "dram2_uninit", start = 0x4086_E610, end = 0x4087_E610 },
     { name = "irom", start = 0x4200_0000, end = 0x4300_0000 },
     { name = "drom", start = 0x4200_0000, end = 0x4300_0000 },
 ] }
@@ -437,6 +433,7 @@ phy_pads = ["USJ"]
 support_status = { status = "partial", issue = 6756 }
 [device.io_mux]
 support_status = { status = "partial", issue = 6758 }
+[device.bod]
 [device.temp_sensor]
 support_status = { status = "partial", issue = 6778 }
 register_block = "apb_saradc"
@@ -466,3 +463,4 @@ requires_fast_cpu = true
 
 [device.phy]
 combo_module = true
+hw_freq_hop = true

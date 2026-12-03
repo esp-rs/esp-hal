@@ -1,9 +1,6 @@
 # ESP32-S2 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32s2"
@@ -27,7 +24,6 @@ has_md5_bsd = true
 [device.soc]
 memory_map = { ranges = [
     { name = "dram", start = 0x3FFB_0000, end = 0x4000_0000 },
-    { name = "dram2_uninit", start = 0x3FFD_E000, end = 0x4000_0000 },
     { name = "irom", start = 0x4008_0000, end = 0x4080_0000 },
     { name = "drom", start = 0x3F00_0000, end = 0x3F40_0000 },
 ] }

@@ -20,6 +20,7 @@ use crate::{
     dma::{
         CHUNK_SIZE,
         Channel,
+        DmaConfigError,
         DmaDescriptor,
         DmaEligiblePeripheral,
         DmaRxBuf,
@@ -388,7 +389,17 @@ impl<'d> SpiDma<'d, Async> {
 
                 self.0.state.waker.register(cx.waker());
                 self.0.enable_listen(Self::DONE_EVENTS, true);
-                Poll::Pending
+
+                // On some chips the interrupt enable bit and the interrupt status bit are in the
+                // same register. If the transfer ends while we enable the interrupt, the
+                // read-modify-write clears the status bit, and the peripheral does not request an
+                // interrupt. Check the peripheral again to detect this case.
+                if self.0.busy() {
+                    Poll::Pending
+                } else {
+                    self.0.clear_interrupts(Self::DONE_EVENTS);
+                    Poll::Ready(())
+                }
             }
         }
         impl Drop for Fut {
@@ -1445,6 +1456,16 @@ aligned, otherwise the driver requires copying the entire buffer."
         self.driver().apply_config(config)
     }
 
+    /// Applies a DMA configuration to both halves of the DMA channel.
+    ///
+    /// # Errors
+    ///
+    /// [`DmaConfigError`] when the channel cannot apply the configuration.
+    #[instability::unstable]
+    pub fn apply_dma_config(&mut self, config: &DmaConfig) -> Result<(), DmaConfigError> {
+        self.channel.apply_config(config)
+    }
+
     fn transfer_buffers_dma(
         &mut self,
         read_bytes: usize,
@@ -2097,5 +2118,7 @@ with_spi_master_dma_engine! {
 
         // Proxy type so that the type-erased DMA channel can be named in the driver, regardless of the DMA engine.
         type SpiMasterErased<'d> = crate::dma::$any_channel<'d>;
+
+        crate::dma::driver_dma_config!($engine);
     };
 }

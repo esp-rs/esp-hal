@@ -340,6 +340,9 @@ macro_rules! property {
     ("bt.requires_fast_cpu") => {
         true
     };
+    ("bt.bredr") => {
+        false
+    };
     ("wifi.has_wifi6") => {
         true
     };
@@ -369,6 +372,9 @@ macro_rules! property {
     };
     ("phy.combo_module") => {
         false
+    };
+    ("phy.hw_freq_hop") => {
+        true
     };
     ("adc.controller") => {
         "digital"
@@ -563,6 +569,12 @@ macro_rules! property {
         false
     };
     ("psram.hex_spi") => {
+        false
+    };
+    ("psram.supports_code_in_psram") => {
+        false
+    };
+    ("psram.separate_window") => {
         false
     };
     ("psram.has_timing_tuning") => {
@@ -1141,7 +1153,9 @@ macro_rules! for_each_dma_engine {
     ($($pattern:tt => $code:tt;)*) => {
         macro_rules! _for_each_inner_dma_engine { $(($pattern) => $code;)* ($other : tt)
         => {} } _for_each_inner_dma_engine!(("AHB_GDMA"));
+        _for_each_inner_dma_engine!(("AHB_GDMA", 0, 1, 2, 3, 4, 5));
         _for_each_inner_dma_engine!((all("AHB_GDMA")));
+        _for_each_inner_dma_engine!((priority("AHB_GDMA", 0, 1, 2, 3, 4, 5)));
     };
 }
 #[macro_export]
@@ -1582,7 +1596,7 @@ macro_rules! for_each_sw_interrupt {
 /// }
 ///
 /// fn configure_hp_root_clk_impl(
-///     _clocks: &mut ClockTree,
+///     _group: &mut BusClockUpdate<'_>,
 ///     _old_config: Option<HpRootClkConfig>,
 ///     _new_config: HpRootClkConfig,
 /// ) {
@@ -1592,7 +1606,7 @@ macro_rules! for_each_sw_interrupt {
 /// // CPU_CLK
 ///
 /// fn configure_cpu_clk_impl(
-///     _clocks: &mut ClockTree,
+///     _group: &mut BusClockUpdate<'_>,
 ///     _old_config: Option<CpuClkConfig>,
 ///     _new_config: CpuClkConfig,
 /// ) {
@@ -1602,7 +1616,7 @@ macro_rules! for_each_sw_interrupt {
 /// // AHB_CLK
 ///
 /// fn configure_ahb_clk_impl(
-///     _clocks: &mut ClockTree,
+///     _group: &mut BusClockUpdate<'_>,
 ///     _old_config: Option<AhbClkConfig>,
 ///     _new_config: AhbClkConfig,
 /// ) {
@@ -1724,6 +1738,12 @@ macro_rules! for_each_sw_interrupt {
 ///     _old_config: Option<TimgCalibrationClockConfig>,
 ///     _new_config: TimgCalibrationClockConfig,
 /// ) {
+///     todo!()
+/// }
+///
+/// // BUS_CLOCK_UPDATE update group
+///
+/// fn bus_clock_update_exit_impl(_group: &mut BusClockUpdate<'_>) {
 ///     todo!()
 /// }
 ///
@@ -2046,15 +2066,13 @@ macro_rules! define_clock_tree_types {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[cfg_attr(feature = "defmt", derive(defmt::Format))]
         pub enum XtalClkConfig {
-            /// 40 MHz
-            _40,
             /// 48 MHz
             _48,
         }
         impl XtalClkConfig {
+            #[inline(always)]
             pub fn value(&self) -> u32 {
                 match self {
-                    XtalClkConfig::_40 => 40000000,
                     XtalClkConfig::_48 => 48000000,
                 }
             }
@@ -3020,6 +3038,7 @@ macro_rules! define_clock_tree_types {
         pub fn xtal_clk_config_frequency(config: XtalClkConfig) -> u32 {
             config.value()
         }
+        #[inline(always)]
         pub fn xtal_clk_frequency() -> u32 {
             XTAL_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3039,6 +3058,7 @@ macro_rules! define_clock_tree_types {
                 release_xtal_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_clk_frequency() -> u32 {
             480000000
         }
@@ -3064,6 +3084,7 @@ macro_rules! define_clock_tree_types {
         pub const fn rc_fast_clk_nominal_frequency() -> u32 {
             20000000
         }
+        #[inline(always)]
         pub fn rc_fast_clk_frequency() -> u32 {
             RC_FAST_CLK_FREQUENCY.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3100,6 +3121,7 @@ macro_rules! define_clock_tree_types {
             }
         }
         #[cfg(use_xtal32k)]
+        #[inline(always)]
         pub fn xtal32k_clk_frequency() -> u32 {
             32768
         }
@@ -3117,6 +3139,7 @@ macro_rules! define_clock_tree_types {
                 enable_osc_slow_clk_impl(clocks, false);
             }
         }
+        #[inline(always)]
         pub fn osc_slow_clk_frequency() -> u32 {
             32768
         }
@@ -3139,6 +3162,7 @@ macro_rules! define_clock_tree_types {
         pub const fn rc_slow_clk_nominal_frequency() -> u32 {
             130000
         }
+        #[inline(always)]
         pub fn rc_slow_clk_frequency() -> u32 {
             RC_SLOW_CLK_FREQUENCY.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3174,6 +3198,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f12m_frequency() -> u32 {
             (pll_clk_frequency() / 40)
         }
@@ -3196,6 +3221,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f20m_frequency() -> u32 {
             (pll_clk_frequency() / 24)
         }
@@ -3218,6 +3244,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f40m_frequency() -> u32 {
             (pll_clk_frequency() / 12)
         }
@@ -3240,6 +3267,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f48m_frequency() -> u32 {
             (pll_clk_frequency() / 10)
         }
@@ -3262,6 +3290,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f60m_frequency() -> u32 {
             (pll_clk_frequency() / 8)
         }
@@ -3284,6 +3313,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f80m_frequency() -> u32 {
             (pll_clk_frequency() / 6)
         }
@@ -3300,6 +3330,7 @@ macro_rules! define_clock_tree_types {
             enable_pll_f120m_impl(clocks, false);
             release_pll_clk(clocks);
         }
+        #[inline(always)]
         pub fn pll_f120m_frequency() -> u32 {
             (pll_clk_frequency() / 4)
         }
@@ -3322,6 +3353,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f160m_frequency() -> u32 {
             (pll_clk_frequency() / 3)
         }
@@ -3344,13 +3376,18 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f240m_frequency() -> u32 {
             (pll_clk_frequency() / 2)
         }
         pub fn pll_f240m_source_frequency() -> u32 {
             pll_clk_frequency()
         }
-        pub fn configure_hp_root_clk(clocks: &mut ClockTree, new_selector: HpRootClkConfig) {
+        pub fn configure_hp_root_clk(
+            group: &mut BusClockUpdate<'_>,
+            new_selector: HpRootClkConfig,
+        ) {
+            let clocks = &mut *group.clocks;
             let old_selector = clocks.hp_root_clk.replace(new_selector);
             refresh_hp_root_clk_downstream(clocks);
             let active = clocks.hp_root_clk_refcount > 0;
@@ -3362,13 +3399,18 @@ macro_rules! define_clock_tree_types {
                     HpRootClkConfig::PllF240m => request_pll_f240m(clocks),
                 }
             }
-            configure_hp_root_clk_impl(clocks, old_selector, new_selector);
+            configure_hp_root_clk_impl(group, old_selector, new_selector);
             if active && let Some(old_selector) = old_selector {
-                match old_selector {
-                    HpRootClkConfig::Xtal => release_xtal_clk(clocks),
-                    HpRootClkConfig::RcFast => release_rc_fast_clk(clocks),
-                    HpRootClkConfig::PllF160m => release_pll_f160m(clocks),
-                    HpRootClkConfig::PllF240m => release_pll_f240m(clocks),
+                if group.hp_root_clk_release.is_none() {
+                    group.hp_root_clk_release = Some(old_selector);
+                } else {
+                    let clocks = &mut *group.clocks;
+                    match old_selector {
+                        HpRootClkConfig::Xtal => release_xtal_clk(clocks),
+                        HpRootClkConfig::RcFast => release_rc_fast_clk(clocks),
+                        HpRootClkConfig::PllF160m => release_pll_f160m(clocks),
+                        HpRootClkConfig::PllF240m => release_pll_f240m(clocks),
+                    }
                 }
             }
         }
@@ -3409,19 +3451,21 @@ macro_rules! define_clock_tree_types {
                 HpRootClkConfig::PllF240m => pll_f240m_frequency(),
             }
         }
+        #[inline(always)]
         pub fn hp_root_clk_frequency() -> u32 {
             HP_ROOT_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
         pub fn hp_root_clk_source_frequency(source: HpRootClkConfig) -> u32 {
             hp_root_clk_config_frequency(source)
         }
-        pub fn configure_cpu_clk(clocks: &mut ClockTree, config: CpuClkConfig) {
+        pub fn configure_cpu_clk(group: &mut BusClockUpdate<'_>, config: CpuClkConfig) {
+            let clocks = &mut *group.clocks;
             let old_config = clocks.cpu_clk.replace(config);
             refresh_cpu_clk_downstream(clocks);
             if old_config.is_none() {
                 request_hp_root_clk(clocks);
             }
-            configure_cpu_clk_impl(clocks, old_config, config);
+            configure_cpu_clk_impl(group, old_config, config);
         }
         pub fn cpu_clk_config(clocks: &mut ClockTree) -> Option<CpuClkConfig> {
             clocks.cpu_clk
@@ -3431,19 +3475,21 @@ macro_rules! define_clock_tree_types {
         pub fn cpu_clk_config_frequency(config: CpuClkConfig) -> u32 {
             (hp_root_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn cpu_clk_frequency() -> u32 {
             CPU_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
         pub fn cpu_clk_source_frequency() -> u32 {
             hp_root_clk_frequency()
         }
-        pub fn configure_ahb_clk(clocks: &mut ClockTree, config: AhbClkConfig) {
+        pub fn configure_ahb_clk(group: &mut BusClockUpdate<'_>, config: AhbClkConfig) {
+            let clocks = &mut *group.clocks;
             let old_config = clocks.ahb_clk.replace(config);
             refresh_ahb_clk_downstream(clocks);
             if old_config.is_none() {
                 request_hp_root_clk(clocks);
             }
-            configure_ahb_clk_impl(clocks, old_config, config);
+            configure_ahb_clk_impl(group, old_config, config);
         }
         pub fn ahb_clk_config(clocks: &mut ClockTree) -> Option<AhbClkConfig> {
             clocks.ahb_clk
@@ -3453,6 +3499,7 @@ macro_rules! define_clock_tree_types {
         pub fn ahb_clk_config_frequency(config: AhbClkConfig) -> u32 {
             (hp_root_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn ahb_clk_frequency() -> u32 {
             AHB_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3485,6 +3532,7 @@ macro_rules! define_clock_tree_types {
         pub fn apb_clk_config_frequency(config: ApbClkConfig) -> u32 {
             (ahb_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn apb_clk_frequency() -> u32 {
             APB_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3501,6 +3549,7 @@ macro_rules! define_clock_tree_types {
             enable_xtal_d2_clk_impl(clocks, false);
             release_xtal_clk(clocks);
         }
+        #[inline(always)]
         pub fn xtal_d2_clk_frequency() -> u32 {
             (xtal_clk_frequency() / 2)
         }
@@ -3561,6 +3610,7 @@ macro_rules! define_clock_tree_types {
                 LpFastClkConfig::Xtal => xtal_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn lp_fast_clk_frequency() -> u32 {
             LP_FAST_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3626,6 +3676,7 @@ macro_rules! define_clock_tree_types {
                 LpSlowClkConfig::OscSlow => osc_slow_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn lp_slow_clk_frequency() -> u32 {
             LP_SLOW_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3642,6 +3693,7 @@ macro_rules! define_clock_tree_types {
             enable_ble_lp_xtal_clk_impl(clocks, false);
             release_xtal_clk(clocks);
         }
+        #[inline(always)]
         pub fn ble_lp_xtal_clk_frequency() -> u32 {
             100000
         }
@@ -3658,6 +3710,7 @@ macro_rules! define_clock_tree_types {
             enable_ble_lp_rc_slow_clk_impl(clocks, false);
             release_rc_slow_clk(clocks);
         }
+        #[inline(always)]
         pub fn ble_lp_rc_slow_clk_frequency() -> u32 {
             (rc_slow_clk_frequency() / 5)
         }
@@ -3723,6 +3776,7 @@ macro_rules! define_clock_tree_types {
                 BleLpClkConfig::Xtal32k => xtal32k_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn ble_lp_clk_frequency() -> u32 {
             BLE_LP_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3739,6 +3793,7 @@ macro_rules! define_clock_tree_types {
             enable_crypto_pll_div_impl(clocks, false);
             release_pll_clk(clocks);
         }
+        #[inline(always)]
         pub fn crypto_pll_div_frequency() -> u32 {
             (pll_clk_frequency() / 3)
         }
@@ -3799,6 +3854,7 @@ macro_rules! define_clock_tree_types {
                 CryptoClkConfig::PllF480m => crypto_pll_div_frequency(),
             }
         }
+        #[inline(always)]
         pub fn crypto_clk_frequency() -> u32 {
             CRYPTO_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3839,6 +3895,7 @@ macro_rules! define_clock_tree_types {
                 IomuxFunctionClockConfig::PllF80m => pll_f80m_frequency(),
             }
         }
+        #[inline(always)]
         pub fn iomux_function_clock_frequency() -> u32 {
             IOMUX_FUNCTION_CLOCK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3916,6 +3973,7 @@ macro_rules! define_clock_tree_types {
                 TimgCalibrationClockConfig::Xtal32kClk => xtal32k_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn timg_calibration_clock_frequency() -> u32 {
             TIMG_CALIBRATION_CLOCK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3986,6 +4044,7 @@ macro_rules! define_clock_tree_types {
                     AdcFunctionClockConfig::PllF80m => pll_f80m_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 ADC_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4013,6 +4072,7 @@ macro_rules! define_clock_tree_types {
                     release_iomux_function_clock(clocks);
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 iomux_function_clock_frequency()
             }
@@ -4079,6 +4139,7 @@ macro_rules! define_clock_tree_types {
                     I2cFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
                 } / (config.div_num() + 1))
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 I2C_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4150,6 +4211,7 @@ macro_rules! define_clock_tree_types {
                     / (((config.div_num() * config.div_a()) + config.div_b()) as u64))
                     as u32
             }
+            #[inline(always)]
             pub fn tx_clk_frequency(self) -> u32 {
                 I2S_TX_CLK_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
@@ -4219,6 +4281,7 @@ macro_rules! define_clock_tree_types {
                     / (((config.div_num() * config.div_a()) + config.div_b()) as u64))
                     as u32
             }
+            #[inline(always)]
             pub fn rx_clk_frequency(self) -> u32 {
                 I2S_RX_CLK_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
@@ -4282,6 +4345,7 @@ macro_rules! define_clock_tree_types {
                     I2sMclkOutConfig::Rx => self.rx_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn mclk_out_frequency(self) -> u32 {
                 I2S_MCLK_OUT_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
@@ -4341,6 +4405,7 @@ macro_rules! define_clock_tree_types {
                     ParlIoClkConfig::PllF240m => pll_f240m_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn rx_clock_frequency(self) -> u32 {
                 PARL_IO_RX_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4402,6 +4467,7 @@ macro_rules! define_clock_tree_types {
                     ParlIoClkConfig::PllF240m => pll_f240m_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn tx_clock_frequency(self) -> u32 {
                 PARL_IO_TX_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4431,6 +4497,7 @@ macro_rules! define_clock_tree_types {
                     release_apb_clk(clocks);
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 apb_clk_frequency()
             }
@@ -4493,6 +4560,7 @@ macro_rules! define_clock_tree_types {
                     RmtSclkConfig::PllF80m => pll_f80m_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn sclk_frequency(self) -> u32 {
                 RMT_SCLK_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
@@ -4569,6 +4637,7 @@ macro_rules! define_clock_tree_types {
                     SpiFunctionClockConfig::RcFast => rc_fast_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 SPI_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4643,6 +4712,7 @@ macro_rules! define_clock_tree_types {
                     TimgFunctionClockConfig::PllF80m => pll_f80m_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 TIMG_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4708,6 +4778,7 @@ macro_rules! define_clock_tree_types {
                     TimgWdtClockConfig::RcFastClk => rc_fast_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn wdt_clock_frequency(self) -> u32 {
                 TIMG_WDT_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4777,6 +4848,7 @@ macro_rules! define_clock_tree_types {
                     TwaiFunctionClockConfig::PllF80m => pll_f80m_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 TWAI_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4851,6 +4923,7 @@ macro_rules! define_clock_tree_types {
                     UartFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
                 } / (config.div_num() + 1))
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 UART_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4904,6 +4977,7 @@ macro_rules! define_clock_tree_types {
                 ((self.function_clock_frequency() * 16)
                     / ((config.integral() * 16) + config.fractional()))
             }
+            #[inline(always)]
             pub fn baud_rate_generator_frequency(self) -> u32 {
                 UART_BAUD_RATE_GENERATOR_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4959,12 +5033,79 @@ macro_rules! define_clock_tree_types {
                     TsensSclkConfig::Xtal => xtal_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn sclk_frequency(self) -> u32 {
                 TSENS_SCLK_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
             pub fn sclk_source_frequency(source: TsensSclkConfig) -> u32 {
                 Self::sclk_config_frequency(source)
             }
+        }
+        /// Proof that the code runs inside `ClockTree::bus_clock_update`, for the nodes of the
+        /// `BUS_CLOCK_UPDATE` update group.
+        pub struct BusClockUpdate<'a> {
+            clocks: &'a mut ClockTree,
+            hp_root_clk_release: Option<HpRootClkConfig>,
+        }
+        impl BusClockUpdate<'_> {
+            #[inline(never)]
+            fn finish(mut self) {
+                bus_clock_update_exit_impl(&mut self);
+                let clocks = &mut *self.clocks;
+                if let Some(old_selector) = self.hp_root_clk_release {
+                    match old_selector {
+                        HpRootClkConfig::Xtal => release_xtal_clk(clocks),
+                        HpRootClkConfig::RcFast => release_rc_fast_clk(clocks),
+                        HpRootClkConfig::PllF160m => release_pll_f160m(clocks),
+                        HpRootClkConfig::PllF240m => release_pll_f240m(clocks),
+                    }
+                }
+            }
+        }
+        impl ClockTree {
+            /// Runs `f` with a [`BusClockUpdate`], then applies its changes to the
+            /// `BUS_CLOCK_UPDATE` update group with one update.
+            ///
+            /// The multiplexers of the group keep the sources they used before `f` until
+            /// the update applies.
+            ///
+            /// The update runs when `f` returns `()` or `true`.
+            /// `f` must return `false` only when it changed nothing.
+            /// On `false`, the old sources stay requested.
+            pub fn bus_clock_update<R: UpdateGroupResult>(
+                &mut self,
+                f: impl FnOnce(&mut BusClockUpdate<'_>) -> R,
+            ) -> R {
+                let mut group = BusClockUpdate {
+                    clocks: self,
+                    hp_root_clk_release: None,
+                };
+                let result = f(&mut group);
+                if result.needs_update() {
+                    group.finish();
+                }
+                result
+            }
+        }
+        /// Return type of an update group closure.
+        pub trait UpdateGroupResult: update_group_result::Sealed {
+            /// Returns whether the update runs.
+            fn needs_update(&self) -> bool;
+        }
+        impl UpdateGroupResult for () {
+            fn needs_update(&self) -> bool {
+                true
+            }
+        }
+        impl UpdateGroupResult for bool {
+            fn needs_update(&self) -> bool {
+                *self
+            }
+        }
+        mod update_group_result {
+            pub trait Sealed {}
+            impl Sealed for () {}
+            impl Sealed for bool {}
         }
         /// Clock tree configuration.
         ///
@@ -5005,15 +5146,17 @@ macro_rules! define_clock_tree_types {
                 if let Some(config) = self.xtal_clk {
                     configure_xtal_clk(clocks, config);
                 }
-                if let Some(config) = self.hp_root_clk {
-                    configure_hp_root_clk(clocks, config);
-                }
-                if let Some(config) = self.cpu_clk {
-                    configure_cpu_clk(clocks, config);
-                }
-                if let Some(config) = self.ahb_clk {
-                    configure_ahb_clk(clocks, config);
-                }
+                clocks.bus_clock_update(|group| {
+                    if let Some(config) = self.hp_root_clk {
+                        configure_hp_root_clk(group, config);
+                    }
+                    if let Some(config) = self.cpu_clk {
+                        configure_cpu_clk(group, config);
+                    }
+                    if let Some(config) = self.ahb_clk {
+                        configure_ahb_clk(group, config);
+                    }
+                });
                 if let Some(config) = self.apb_clk {
                     configure_apb_clk(clocks, config);
                 }
@@ -5699,12 +5842,6 @@ macro_rules! memory_range {
     };
     (size as str, "DRAM") => {
         "393216"
-    };
-    ("DRAM2_UNINIT") => {
-        0x4084E5A0..0x4085E5A0
-    };
-    (size as str, "DRAM2_UNINIT") => {
-        "65536"
     };
     ("IROM") => {
         0x42000000..0x44000000

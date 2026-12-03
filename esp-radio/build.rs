@@ -38,11 +38,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    #[cfg(not(feature = "__docs_build"))]
-    if cfg!(feature = "ieee802154") && (cfg!(feature = "wifi") || cfg!(feature = "wifi-eap")) {
-        panic!("\n\n802.15.4 and Wi-Fi won't work together\n\n");
-    }
-
     if (cfg!(feature = "ble")
         || cfg!(feature = "coex")
         || cfg!(feature = "csi")
@@ -54,12 +49,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         && !suppress_panics
     {
         panic!(
-            "\n\nThe `unstable` feature was not provided, but is required for the following features: `ble`, `coex`, `csi`, `esp-now`, `ieee802154`, `sniffer`, `wifi-eap`.\n\n"
+            "\n\nThe `unstable` feature was not provided, but is required for the following features: `ble`, `bredr`, `coex`, `csi`, `esp-now`, `ieee802154`, `sniffer`, `wifi-eap`.\n\n"
         )
     }
 
     if cfg!(feature = "csi") && !chip.contains("wifi_csi_supported") {
         panic!("\n\nCSI is not supported on this target.\n\n");
+    }
+
+    if cfg!(feature = "bredr") && !chip.contains("bt_bredr") {
+        panic!("\n\nBluetooth Classic (BR/EDR) is not supported on this target.\n\n");
     }
 
     // Log and defmt are mutually exclusive features. The main technical reason is

@@ -163,11 +163,15 @@ fn main() -> ! {
 //! must not call code in flash. The documentation of each operation with this requirement links to
 //! this section.
 //!
-//! To use these operations, build esp-hal at `opt-level` 2 or 3 in each profile. At other levels,
-//! the link can fail with `prohibited cross reference from '.rwtext.checked'` and the
-//! name of a helper function. GNU ld, the default linker for the ESP32, ESP32-S2 and ESP32-S3,
-//! finds only some of these calls. The link can then pass, and the chip locks up at run time. The
-//! `Cargo.toml` of the application can set the level for esp-hal only:
+//! To use these operations, build esp-hal at `opt-level` 2 or 3 in each profile. At `opt-level` 0
+//! or 1, each of these operations panics. At `opt-level` `s` or `z`, the link can fail with
+//! `prohibited cross reference from '.rwtext.checked'` and the name of a helper function.
+#![cfg_attr(
+    xtensa,
+    doc = "GNU ld, the default linker for the ESP32, ESP32-S2 and ESP32-S3, finds only some of these",
+    doc = "calls. The link can then pass, and the chip locks up at run time."
+)]
+//! The `Cargo.toml` of the application can set the level for esp-hal only:
 //!
 //! ```toml
 //! [profile.dev.package.esp-hal]
@@ -180,7 +184,13 @@ fn main() -> ! {
 //! With `-Z stack-protector`, the code of these operations is instrumented too. If it detects
 //! stack corruption while the caches are suspended, the panic handler cannot run, because it lives
 //! in flash, and the chip locks up instead of reporting the corruption.
-//!
+#![cfg_attr(
+    psram_supports_code_in_psram,
+    doc = "",
+    doc = "The `code-in-psram` option needs this level in every build, because its start-up runs",
+    doc = "in every firmware. The build stops at `opt-level` 0 or 1."
+)]
+#![doc = ""]
 //! ## Don't use `core::mem::forget`
 //!
 //! You should never use `core::mem::forget` on any type defined in [esp crates].
@@ -511,6 +521,19 @@ WARNING: use --release
   peripherals or devices.
 "}
 
+/// Panics if esp-hal is built at `opt-level` 0 or 1, because `operation` needs `opt-level` 2 or 3.
+#[inline(always)]
+#[track_caller]
+pub(crate) fn needs_optimized_build(operation: &str) {
+    if cfg!(is_debug_build) {
+        panic!(
+            "{} needs esp-hal built at opt-level 2 or 3. See \"Optimization level\" in the esp-hal \
+             documentation.",
+            operation
+        );
+    }
+}
+
 /// A marker trait for driver modes.
 ///
 /// Different driver modes offer different features and different API. Using
@@ -659,6 +682,15 @@ pub mod __macro_implementation {
 
     pub const fn assert_is_uninit<T: super::Uninit>() {}
 
+    // A PSRAM static needs the code-in-PSRAM start-up, which maps PSRAM before `main`, then copies
+    // or zeroes the static.
+    #[instability::unstable]
+    pub const fn assert_psram_available() {
+        if !cfg!(code_in_psram) {
+            core::panic!("`ram(unstable(psram))` needs the `code-in-psram` option");
+        }
+    }
+
     #[cfg(feature = "rt")]
     #[cfg(riscv)]
     pub use esp_riscv_rt::entry as __entry;
@@ -801,6 +833,9 @@ pub fn init(config: Config) -> Peripherals {
     let mut peripherals = Peripherals::take();
 
     crate::clock::init(config.clock_config());
+
+    #[cfg(code_in_psram)]
+    crate::psram::adopt_started_psram();
 
     // RTC domain must be enabled before we try to disable
     let mut rtc = crate::rtc_cntl::Rtc::new(peripherals.RTC_TIMER.reborrow());

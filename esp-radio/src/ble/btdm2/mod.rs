@@ -16,7 +16,7 @@ use core::{
 
 use esp_phy::PhyInitGuard;
 
-use super::{Config, ReceivedPacket, in_isr};
+use super::{Config, in_isr};
 use crate::{
     compat::{
         self,
@@ -45,6 +45,8 @@ use crate::{
     time::{blob_ticks_to_micros, blob_ticks_to_millis, millis_to_blob_ticks},
 };
 
+#[cfg(feature = "bredr")]
+mod bredr;
 #[cfg_attr(esp32h4, path = "os_adapter_esp32h4.rs")]
 #[cfg_attr(esp32s31, path = "os_adapter_esp32s31.rs")]
 pub(crate) mod chip_specific;
@@ -142,6 +144,8 @@ unsafe extern "C" {
     fn r_conn_stack_deinitEnv();
     fn r_conn_stack_enable() -> i32;
     fn r_conn_stack_disable();
+    #[cfg(feature = "bredr")]
+    fn r_sched_txn_bredrIsEnabled(en: bool);
     fn bt_bb_v2_init_cmplx(value: u8);
     fn coex_pti_v2();
     fn bt_bb_get_tx_pwr_table(length: *mut u8) -> *const i8;
@@ -184,6 +188,8 @@ struct HciDriverPacket {
 }
 
 const HCI_DRIVER_TYPE_CMD: u8 = 0x01;
+#[cfg(feature = "bredr")]
+const HCI_DRIVER_TYPE_EVT: u8 = 0x04;
 
 unsafe extern "C" fn osi_assert(ln: u32, fn_name: *const c_void, param1: u32, param2: u32) {
     unsafe {
@@ -237,7 +243,18 @@ fn eventq_depth(cfg: *mut esp_bt_controller_config_t) -> u16 {
     let mut elem = OsalElemNum::default();
     // On failure `elem` stays zeroed, leaving us with IDF's seed.
     unsafe { r_ble_ll_get_npl_element_info(&raw mut (*cfg).ble, &mut elem) };
+    #[cfg(feature = "bredr")]
+    if bredr_configured(cfg) {
+        elem.evt_count = elem.evt_count.saturating_add(bredr::EXTRA_EVENTS);
+    }
     elem.evt_count.saturating_add(113)
+}
+
+/// Whether `cfg` asks for the BR/EDR controller.
+#[cfg(feature = "bredr")]
+fn bredr_configured(cfg: *const esp_bt_controller_config_t) -> bool {
+    let mode = unsafe { (*cfg).btdm.bluetooth_mode };
+    u32::from(mode) & esp_bt_mode_t_ESP_BT_MODE_CLASSIC_BT != 0
 }
 
 fn ble_stack_init(cfg: *mut esp_bt_controller_config_t) -> i32 {
@@ -312,6 +329,12 @@ fn ble_stack_deinit() {
 
 fn ble_stack_enable() -> i32 {
     unsafe {
+        // Without this flag, the BLE transaction scheduler runs a BLE-only PHY-idle busy-wait
+        // whenever BR/EDR holds the radio and hits an assertion (`btdm_sched.c:1928`).
+        // See <https://github.com/espressif/esp-idf/blob/4dbfecac7e3/components/bt/porting_btdm/controller/ble/src/ble.c#L1510-L1513>.
+        #[cfg(feature = "bredr")]
+        r_sched_txn_bredrIsEnabled(bredr::enabled());
+
         let res = r_base_stack_enable();
         if res != 0 {
             return res;
@@ -345,6 +368,8 @@ fn bt_controller_deinit() {
         }
 
         r_ble_hci_trans_cfg_hs(None, core::ptr::null(), None, core::ptr::null());
+        #[cfg(feature = "bredr")]
+        bredr::stack_deinit();
         ble_stack_deinit();
         r_btdm_hci_fc_env_deinit();
         r_btdm_task_deinit();
@@ -406,6 +431,12 @@ fn esp_bt_controller_init(cfg: *mut esp_bt_controller_config_t) -> esp_err_t {
             return ESP_FAIL as _;
         }
 
+        #[cfg(feature = "bredr")]
+        if bredr_configured(cfg) && bredr::stack_init(cfg) != 0 {
+            bt_controller_deinit();
+            return ESP_FAIL as _;
+        }
+
         // IDF `hci_transport_init` registers this during init so
         // `r_ble_hci_trans_ll_evt_tx` has a host callback before enable.
         r_ble_hci_trans_cfg_hs(
@@ -419,6 +450,8 @@ fn esp_bt_controller_init(cfg: *mut esp_bt_controller_config_t) -> esp_err_t {
         // the previous callback pointer (often a ROM address), not an
         // error code.
         let _prev = r_btdm_hci_trans_register_tx(btdm_hci_controller_tx as *const c_void, false);
+        #[cfg(feature = "bredr")]
+        bredr::register_hci_tx();
     }
 
     set_controller_status(esp_bt_controller_status_t_ESP_BT_CONTROLLER_STATUS_INITED);
@@ -673,32 +706,20 @@ extern "C" fn wr_btdm_coex_register_ble_cb(_ty: u32, _func: *mut c_void) -> i32 
     }
 }
 
-/// Hands a complete HCI packet, indicator byte first, to the host reader.
-fn queue_rx_packet(header: &[u8], payload: &[u8]) {
-    let mut data = alloc::vec::Vec::with_capacity(header.len() + payload.len());
-    data.extend_from_slice(header);
-    data.extend_from_slice(payload);
-    queue_rx_data(data);
-}
-
-/// Hands an already assembled HCI packet, indicator byte first, to the host reader.
-fn queue_rx_data(data: alloc::vec::Vec<u8>) {
-    super::dump_packet_info(&data);
-    super::BT_STATE.with(|state| {
-        state.rx_queue.push_back(ReceivedPacket {
-            data: data.into_boxed_slice(),
-        });
-    });
-    crate::ble::controller::hci_read_data_available();
-}
-
+/// Receives the controller's events for commands sent through `r_btdm_hci_trans_rx`.
+///
+/// "Tx" is from the controller's side. These are mostly Command Complete and Command Status
+/// events, so losing one would leave the host waiting.
 extern "C" fn btdm_hci_controller_tx(pkt: *mut HciDriverPacket) -> i32 {
     let Some(pkt) = (unsafe { pkt.as_mut() }) else {
         return -1;
     };
-    queue_rx_packet(&[pkt.type_], unsafe {
-        core::slice::from_raw_parts(pkt.data, pkt.length as usize)
-    });
+    let payload = unsafe { core::slice::from_raw_parts(pkt.data, pkt.length as usize) };
+    #[cfg(feature = "bredr")]
+    if pkt.type_ == HCI_DRIVER_TYPE_EVT {
+        bredr::observe_event(payload);
+    }
+    super::queue_rx_packet([&[pkt.type_][..], payload].into_iter());
     unsafe { r_btdm_hci_trans_buf_free(core::ptr::from_mut(pkt)) };
     0
 }
@@ -706,9 +727,10 @@ extern "C" fn btdm_hci_controller_tx(pkt: *mut HciDriverPacket) -> i32 {
 unsafe extern "C" fn ble_hs_hci_rx_evt(cmd: *const u8, _arg: *const c_void) -> i32 {
     let event = unsafe { *cmd };
     let len = unsafe { *cmd.add(1) };
-    queue_rx_packet(&[0x04, event, len], unsafe {
-        core::slice::from_raw_parts(cmd.add(2), len as usize)
-    });
+    let payload = unsafe { core::slice::from_raw_parts(cmd.add(2), len as usize) };
+    #[cfg(feature = "bredr")]
+    bredr::observe_event(unsafe { core::slice::from_raw_parts(cmd, len as usize + 2) });
+    super::queue_rx_packet([&[0x04, event, len][..], payload].into_iter());
     unsafe { r_ble_hci_trans_buf_free(cmd) };
     0
 }
@@ -720,19 +742,7 @@ unsafe extern "C" fn ble_hs_rx_data(om: *const OsMbuf, _arg: *const c_void) -> i
             .map(|mbuf| unsafe { core::slice::from_raw_parts(mbuf.om_data, mbuf.om_len as usize) })
     };
 
-    let len = 1 + chain().map(<[u8]>::len).sum::<usize>();
-    let mut data = alloc::vec::Vec::new();
-    if data.try_reserve_exact(len).is_err() {
-        warn!(
-            "Out of memory, dropping a received ACL packet of {} bytes",
-            len
-        );
-        unsafe { r_os_mbuf_free_chain(om.cast_mut()) };
-        return ESP_ERR_NO_MEM as i32;
-    }
-    data.push(0x02);
-    chain().for_each(|payload| data.extend_from_slice(payload));
-    queue_rx_data(data);
+    super::queue_rx_packet(core::iter::once(&[0x02][..]).chain(chain()));
     unsafe { r_os_mbuf_free_chain(om.cast_mut()) };
     0
 }
@@ -749,8 +759,7 @@ fn send_hci_packet(packet: &[u8]) {
             // `r_ble_hci_trans_hs_cmd_tx`.
             let pkt = r_btdm_hci_trans_buf_alloc(HCI_DRIVER_TYPE_CMD, 0);
             if pkt.is_null() {
-                warn!("r_btdm_hci_trans_buf_alloc failed");
-                return;
+                super::out_of_memory("an HCI command buffer", packet.len() - 1);
             }
             (*pkt).type_ = HCI_DRIVER_TYPE_CMD;
             (*pkt).length = (packet.len() - 1) as u16;
@@ -760,14 +769,19 @@ fn send_hci_packet(packet: &[u8]) {
                 warn!("r_btdm_hci_trans_rx returned {}", res);
             }
         } else if packet[0] == DATA_TYPE_ACL {
-            let om = r_os_msys_get_pkthdr(packet.len() as u16, ACL_DATA_MBUF_LEADINGSPACE as u16);
-            if om.is_null() {
-                warn!("r_os_msys_get_pkthdr failed");
+            #[cfg(feature = "bredr")]
+            if bredr::is_acl(packet) {
+                bredr::send_acl(packet);
                 return;
             }
+            let om = r_os_msys_get_pkthdr(packet.len() as u16, ACL_DATA_MBUF_LEADINGSPACE as u16);
+            if om.is_null() {
+                super::out_of_memory("an ACL mbuf", packet.len() - 1);
+            }
+            // The append allocates further blocks when the packet does not fit the first one.
             let res = r_os_mbuf_append(om, packet.as_ptr().add(1), (packet.len() - 1) as u16);
             if res != 0 {
-                panic!("r_os_mbuf_append returned {}", res);
+                super::out_of_memory("an ACL mbuf", packet.len() - 1);
             }
             *((*om).om_data as *mut u8).add(1) = 0;
             let res = r_ble_hci_trans_hs_acl_tx(om);

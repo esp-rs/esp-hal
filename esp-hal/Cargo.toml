@@ -32,6 +32,7 @@ check-configs = [
     { features = ["unstable", "rt"], env = { ESP_HAL_CONFIG_APB_FREQUENCY_REDUCTION = "4" }, if = 'soc_has_apb_frequency_reduction' },
     { features = ["unstable", "rt"], env = { ESP_HAL_CONFIG_KEEP_UART0_ENABLED = "false" } },
     { features = ["unstable", "rt"], env = { ESP_HAL_CONFIG_KEEP_USB_SERIAL_JTAG_ENABLED = "false" }, if = 'soc_has_usb_device' },
+    { features = ["unstable", "rt"], env = { ESP_HAL_CONFIG_CODE_IN_PSRAM = "true", CARGO_PROFILE_DEV_OPT_LEVEL = "2" }, if = 'psram_supports_code_in_psram' },
     { features = ["unstable", "rt", "__usb_otg"],   if = 'usb_otg_driver_supported' },
     { features = ["unstable", "rt", "__bluetooth"], if = 'bt_driver_supported' },
     { features = ["unstable", "rt", "__sdmmc"],     if = 'sdmmc_driver_supported' },
@@ -47,6 +48,8 @@ clippy-configs = [
         { if = 'sdmmc_driver_supported', features = ["__sdmmc"] },
         { if = 'sleep_idle_frequency_scaling', env = { ESP_HAL_CONFIG_IDLE_FREQUENCY_SCALING = "true" } },
     ] },
+    # For the opt-level, see lib.rs, Optimization level.
+    { features = ["unstable", "rt", "embassy-time-05"], env = { ESP_HAL_CONFIG_CODE_IN_PSRAM = "true", CARGO_PROFILE_DEV_OPT_LEVEL = "2" }, if = 'psram_supports_code_in_psram' },
 ]
 
 [package.metadata.docs.rs]
@@ -59,7 +62,7 @@ bench = false
 test  = false
 
 [dependencies]
-bytemuck                 = { version = "1.24", features = ["zeroable_maybe_uninit"] }
+bytemuck                 = { version = "1.24", features = ["min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 critical-section         = { version = "1", features = ["restore-state-u32"], optional = true }
 embedded-hal             = "1.0.0"
 embedded-hal-async       = "1.0.0"
@@ -127,18 +130,18 @@ ufmt-write               = { version = "0.1", optional = true }
 # IMPORTANT:
 # Each supported device MUST have its PAC included below along with a
 # corresponding feature.
-esp32   = { version = "0.42", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c2 = { version = "0.31", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c3 = { version = "0.34", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c5 = { version = "0.4",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c6 = { version = "0.25", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32c61 = { version = "0.5", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32h2 = { version = "0.21", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32h4 = { version = "0.1",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32s2 = { version = "0.33", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32s3 = { version = "0.37", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32s31 = { version = "0.3", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
-esp32p4 = { version = "0.4",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "0ea555f" }
+esp32   = { version = "0.42", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c2 = { version = "0.31", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c3 = { version = "0.34", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c5 = { version = "0.4",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c6 = { version = "0.25", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32c61 = { version = "0.5", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32h2 = { version = "0.21", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32h4 = { version = "0.1",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32s2 = { version = "0.33", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32s3 = { version = "0.37", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32s31 = { version = "0.3", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
+esp32p4 = { version = "0.4",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "fbfc276" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 riscv            = { version = "0.15.0" }
@@ -151,7 +154,6 @@ xtensa-lx-rt     = { version = "0.23.0", path = "../xtensa-lx-rt", optional = tr
 [build-dependencies]
 esp-metadata-generated = { version = "0.6.0", path = "../esp-metadata-generated", features = ["build-script"] }
 esp-config   = { version = "0.8.0", path = "../esp-config", features = ["build"] }
-somni-template = { version = "0.3.1", optional = true }
 
 [dev-dependencies]
 crypto-bigint = { version = "0.7.5", default-features = false }
@@ -182,7 +184,6 @@ __ethernet = [
 rt = [
     "dep:xtensa-lx-rt",
     "dep:esp-riscv-rt",
-    "dep:somni-template",
     "esp32?/rt",
     "esp32c2?/rt",
     "esp32c3?/rt",

@@ -17,7 +17,7 @@
 
 use crate::{
     peripherals::{I2C_ANA_MST, LP_CLKRST, MODEM_LPCON, PCR, PMU},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    soc::{regi2c, update_bus_clocks, xtal32k},
 };
 
 define_clock_tree_types!();
@@ -111,16 +111,18 @@ impl ClockConfig {
     }
 
     pub(crate) fn configure(mut self, clocks: &mut ClockTree) {
-        // FIXME: we ignore user XTAL configuration, but we shouldn't offer it in the first place.
-        // PCR_CLK_XTAL_FREQ updates its value based on EFUSE_XTAL_48M_SEL.
-        self.xtal_clk = if PCR::regs().sysclk_conf().read().clk_xtal_freq().bits() == 40 {
-            Some(XtalClkConfig::_40)
-        } else {
-            Some(XtalClkConfig::_48)
-        };
+        if self.xtal_clk.is_none() {
+            self.xtal_clk = Some(XtalClkConfig::_48);
+        }
 
-        with_single_bus_clock_update(|| self.apply(clocks));
+        self.apply(clocks);
     }
+}
+
+// BUS_CLOCK_UPDATE
+
+fn bus_clock_update_exit_impl(_group: &mut BusClockUpdate<'_>) {
+    update_bus_clocks();
 }
 
 // XTAL_CLK
@@ -145,7 +147,7 @@ pub(crate) fn reconfigure_pll(clocks: &mut ClockTree) {
     }
 }
 
-fn enable_pll_clk_impl(clocks: &mut ClockTree, en: bool) {
+fn enable_pll_clk_impl(_clocks: &mut ClockTree, en: bool) {
     if en {
         PMU::regs().imm_hp_ck_power().write(|w| {
             w.tie_high_xpd_bb_i2c().set_bit();
@@ -178,22 +180,9 @@ fn enable_pll_clk_impl(clocks: &mut ClockTree, en: bool) {
         w.bbpll_stop_force_low().set_bit()
     });
 
-    let div7_0: u8;
-    let dr1: u8;
-    let dr3: u8;
-    match unwrap!(clocks.xtal_clk()) {
-        XtalClkConfig::_40 => {
-            div7_0 = 12;
-            dr1 = 0;
-            dr3 = 0;
-        }
-        XtalClkConfig::_48 => {
-            div7_0 = 10;
-            dr1 = 1;
-            dr3 = 1;
-        }
-    }
-
+    const DIV7_0: u8 = 10;
+    const DR1: u8 = 1;
+    const DR3: u8 = 1;
     const DIV_REF: u8 = 1; // Do not divide reference clock
     const DCHGP: u8 = 5;
     const DBIAS: u8 = 3;
@@ -207,9 +196,9 @@ fn enable_pll_clk_impl(clocks: &mut ClockTree, en: bool) {
     const I2C_BBPLL_LREF: u8 = (DCHGP << I2C_BBPLL_OC_DCHGP_LSB) | DIV_REF;
 
     regi2c::I2C_BBPLL_OC_REF.write_reg(I2C_BBPLL_LREF);
-    regi2c::I2C_BBPLL_OC_DIV_REG.write_reg(div7_0);
-    regi2c::I2C_BBPLL_OC_DR1.write_field(dr1);
-    regi2c::I2C_BBPLL_OC_DR3.write_field(dr3);
+    regi2c::I2C_BBPLL_OC_DIV_REG.write_reg(DIV7_0);
+    regi2c::I2C_BBPLL_OC_DR1.write_field(DR1);
+    regi2c::I2C_BBPLL_OC_DR3.write_field(DR3);
     regi2c::I2C_BBPLL_OC_DLREF_SEL.write_field(LREF);
     regi2c::I2C_BBPLL_OC_DHREF_SEL.write_field(HREF);
     regi2c::I2C_BBPLL_OC_VCO_DBIAS.write_field(DBIAS);
@@ -342,7 +331,7 @@ fn enable_hp_root_clk_impl(_clocks: &mut ClockTree, _en: bool) {
 }
 
 fn configure_hp_root_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<HpRootClkConfig>,
     new_config: HpRootClkConfig,
 ) {
@@ -356,8 +345,6 @@ fn configure_hp_root_clk_impl(
             HpRootClkConfig::PllF240m => 3,
         })
     });
-
-    update_bus_clocks();
 }
 
 // Idle frequency scaling. These functions write the registers, but do not change the
@@ -378,10 +365,10 @@ pub(crate) fn switch_cpu_clock_to_xtal(clocks: &mut ClockTree) -> bool {
     {
         return false;
     }
-    with_single_bus_clock_update(|| {
-        configure_hp_root_clk_impl(clocks, None, HpRootClkConfig::Xtal);
-        configure_cpu_clk_impl(clocks, None, CpuClkConfig::new(0));
-        configure_ahb_clk_impl(clocks, None, AhbClkConfig::new(0));
+    clocks.bus_clock_update(|group| {
+        configure_hp_root_clk_impl(group, None, HpRootClkConfig::Xtal);
+        configure_cpu_clk_impl(group, None, CpuClkConfig::new(0));
+        configure_ahb_clk_impl(group, None, AhbClkConfig::new(0));
     });
     true
 }
@@ -389,39 +376,38 @@ pub(crate) fn switch_cpu_clock_to_xtal(clocks: &mut ClockTree) -> bool {
 /// Restores the CPU clock that the clock tree configures.
 #[cfg(idle_frequency_scaling)]
 pub(crate) fn restore_cpu_clock(clocks: &mut ClockTree) {
-    with_single_bus_clock_update(|| {
-        configure_ahb_clk_impl(clocks, None, unwrap!(clocks.ahb_clk()));
-        configure_cpu_clk_impl(clocks, None, unwrap!(clocks.cpu_clk()));
-        configure_hp_root_clk_impl(clocks, None, unwrap!(clocks.hp_root_clk()));
+    let ahb_clk = unwrap!(clocks.ahb_clk());
+    let cpu_clk = unwrap!(clocks.cpu_clk());
+    let hp_root_clk = unwrap!(clocks.hp_root_clk());
+    clocks.bus_clock_update(|group| {
+        configure_ahb_clk_impl(group, None, ahb_clk);
+        configure_cpu_clk_impl(group, None, cpu_clk);
+        configure_hp_root_clk_impl(group, None, hp_root_clk);
     });
 }
 
 // CPU_CLK
 
 fn configure_cpu_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<CpuClkConfig>,
     new_config: CpuClkConfig,
 ) {
     PCR::regs()
         .cpu_freq_conf()
         .modify(|_, w| unsafe { w.cpu_div_num().bits(new_config.divisor() as u8) });
-
-    update_bus_clocks();
 }
 
 // AHB_CLK
 
 fn configure_ahb_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<AhbClkConfig>,
     new_config: AhbClkConfig,
 ) {
     PCR::regs()
         .ahb_freq_conf()
         .modify(|_, w| unsafe { w.ahb_div_num().bits(new_config.divisor() as u8) });
-
-    update_bus_clocks();
 }
 
 // APB_CLK

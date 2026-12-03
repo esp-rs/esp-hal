@@ -31,6 +31,15 @@ options:
     default:
       - value: false
 
+  - name: place-wifi-fast-path-in-flash
+    description: "Places in flash the parts of the Wi-Fi driver libraries that otherwise run from
+      RAM for performance. This leaves more RAM to the application, at the cost of lower Wi-Fi
+      throughput and a higher average current in Wi-Fi power-save mode. On the ESP32, code and
+      data use separate RAM, so this frees only RAM for code."
+    default:
+      - value: false
+    active: "wifi_driver_supported"
+
   - name: spi-address-workaround
     description: "Enables a workaround for the issue where SPI in
       half-duplex mode incorrectly transmits the address on a single line if the
@@ -212,12 +221,10 @@ options:
     active: "esp32p4"
 
   - name: min-chip-revision
-    description: "The minimum chip revision required for the application to run, in format: major * 100 + minor."
+    description: "The minimum chip revision required for the application to run, in format: major * 100 + minor. The default value is the minimum revision supported by esp-hal."
     default:
       - value: 300
-        if: "esp32"
-      - value: 300
-        if: "esp32p4"
+        if: "esp32 || esp32p4"
       - value: 0
 
   - name: use_rwdata_ld_hook
@@ -229,6 +236,13 @@ options:
     description: Include 'rwtext_hook.x'
     default:
       - value: false
+
+  - name: code-in-psram
+    description: "Run `.text` and `.rodata` from PSRAM. Needs esp-hal at opt-level 2 or 3. esp-hal
+      does not encrypt PSRAM."
+    default:
+      - value: false
+    active: "psram_supports_code_in_psram"
 
   - name: clear-crypto-secrets
     description: "Clear secret material (keys, exponents, intermediate results) from

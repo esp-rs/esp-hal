@@ -22,13 +22,13 @@ use esp_hal::{
     assign_resources,
     clock::{ClockConfig, CpuClock},
     i2c::master::{Config as I2cConfig, I2c},
+    jpeg::Encoder,
     lcd_cam::LcdCam,
     ram,
     system::Stack,
     time::Rate,
     timer::timg::TimerGroup,
 };
-use esp_println::println;
 use esp_rtos::CurrentThreadHandle;
 use static_cell::ConstStaticCell;
 
@@ -126,6 +126,11 @@ assign_resources! {
             ladder: GPIO42,
             boot: GPIO61,
         },
+        jpeg: JpegResources<'d> {
+            encoder: JPEG,
+            tx: DMA2D_TX_CH0,
+            rx: DMA2D_RX_CH0,
+        },
         sd: SdResources<'d> {
             sdhost: SDHOST,
             power: GPIO39,
@@ -141,12 +146,13 @@ assign_resources! {
 
 #[esp_hal::main]
 async fn main(spawner: Spawner) -> ! {
-    esp_println::logger::init_logger_from_env();
-
     let peripherals = esp_hal::init(
         esp_hal::Config::default().with_cpu_clock(ClockConfig::from(CpuClock::max())),
     );
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: 64 * 1024);
+
+    esp_log::init_uart!(peripherals);
+
+    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
     esp_alloc::heap_allocator!(size: 128 * 1024);
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
 
@@ -184,12 +190,16 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(camera::capture(camera).unwrap());
 
     let touch = Touch::new(i2c).await;
-    println!("Goodix touch controller at 0x{:02x}", touch.address());
+    log::info!("Goodix touch controller at 0x{:02x}", touch.address());
 
+    let r = resources.jpeg;
+    let mut jpeg = Encoder::new(r.encoder, r.tx, r.rx);
+    jpeg.set_timeout(Some(esp_hal::time::Duration::from_millis(500)));
     let mut app = App {
         touch,
         buttons: Buttons::new(resources.buttons),
         storage: Storage::new(resources.sd, STORE_IN_RAM),
+        jpeg,
         photos: None,
         camera: Screen::camera(),
         gallery: Screen::gallery(),
@@ -208,6 +218,7 @@ struct App {
     touch: Touch,
     buttons: Buttons,
     storage: Storage,
+    jpeg: Encoder<'static>,
     /// The photo numbers, or `None` without a card.
     photos: Option<Vec<u32>>,
     camera: Screen,
@@ -225,7 +236,7 @@ impl App {
             Err(_) => None,
         };
         if let Some(photos) = &photos {
-            println!("{} photos {PLACE}", photos.len());
+            log::info!("{} photos {PLACE}", photos.len());
         }
         self.photos = photos;
     }
@@ -319,7 +330,7 @@ impl App {
             let elapsed = report.elapsed();
             if elapsed >= Duration::from_secs(5) {
                 let (frames, dropped) = camera::take_counts();
-                println!(
+                log::info!(
                     "camera {} fps, {} incomplete frames; drawing the panel takes {}% of this core; {} late refills, {} resyncs, {} frames with LCD underruns",
                     frames as u64 * 1000 / elapsed.as_millis(),
                     dropped,
@@ -353,12 +364,12 @@ impl App {
         self.post(Some(picture.clone()), true, Mode::Camera);
 
         let started = Instant::now();
-        let jpeg = jpeg::encode(picture.pixels());
+        let jpeg = jpeg::encode(&mut self.jpeg, picture.bytes());
         let encoded = started.elapsed();
         let saved = match jpeg {
             Ok(jpeg) => match self.storage.save(number, &jpeg).await {
                 Err(storage::Error::Full) => {
-                    println!("No room for more photos {PLACE}");
+                    log::info!("No room for more photos {PLACE}");
                     self.show_message("No room for more photos");
                     self.camera_status();
                     return;
@@ -367,11 +378,11 @@ impl App {
                     .map(|()| jpeg.len())
                     .map_err(|error| format!("{error:?}")),
             },
-            Err(error) => Err(format!("{error:?}")),
+            Err(error) => Err(format!("{error}")),
         };
         match saved {
             Ok(bytes) => {
-                println!(
+                log::info!(
                     "Saved {} ({} KB): encoding took {} ms, writing {} ms",
                     storage::file_name(number),
                     bytes / 1024,
@@ -384,7 +395,7 @@ impl App {
                 self.show_message(&format!("Saved {}", storage::file_name(number)));
             }
             Err(error) => {
-                println!("Cannot save the photo: {error}");
+                log::info!("Cannot save the photo: {error}");
                 self.show_message("Cannot save the photo");
             }
         }
@@ -464,14 +475,14 @@ impl App {
         let name = storage::file_name(number);
         match self.storage.delete(number).await {
             Ok(()) => {
-                println!("Deleted {name}");
+                log::info!("Deleted {name}");
                 if let Some(photos) = &mut self.photos {
                     photos.remove(index);
                 }
                 true
             }
             Err(error) => {
-                println!("Cannot delete {name}: {error:?}");
+                log::info!("Cannot delete {name}: {error:?}");
                 self.show_message("Cannot delete the photo");
                 false
             }
@@ -511,13 +522,13 @@ impl App {
         self.message = None;
         match decoded {
             Ok(()) => {
-                println!("Loaded {name} in {} ms", started.elapsed().as_millis());
+                log::info!("Loaded {name} in {} ms", started.elapsed().as_millis());
                 let photo = Picture::new(frame);
                 self.post(Some(photo.clone()), false, Mode::Gallery);
                 Some(photo)
             }
             Err(error) => {
-                println!("Cannot load {name}: {error}");
+                log::info!("Cannot load {name}: {error}");
                 picture::give_back(frame);
                 self.show_message("Cannot load this photo");
                 self.post(None, false, Mode::Gallery);

@@ -1273,18 +1273,43 @@ mod tests {
         forwarded
     }
 
-    /// Whether the per-chip dependency of `chip` should receive `forwarded_feature`.
-    fn chip_expects_feature(chip: &str, forwarded_feature: &str) -> bool {
-        let symbol = format!("{}_driver_supported", forwarded_feature.replace('-', "_"));
-        if !Chip::all_symbols().contains(&symbol) {
-            return true;
+    /// Features of every package in the dependency graph of `package`, keyed by package name.
+    ///
+    /// Needs network access or a warm cargo cache. Without `--all-features`, `cargo metadata`
+    /// leaves out optional dependencies.
+    fn dependency_features(package: Package) -> BTreeMap<String, BTreeSet<String>> {
+        let output = Command::new(env!("CARGO"))
+            .args([
+                "metadata",
+                "--all-features",
+                "--format-version=1",
+                "--manifest-path",
+            ])
+            .arg(
+                repo_root_for_tests()
+                    .join(package.directory())
+                    .join("Cargo.toml"),
+            )
+            .output()
+            .expect("failed to run `cargo metadata`");
+        assert!(
+            output.status.success(),
+            "`cargo metadata` failed for {package}:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+
+        // Several versions of one package can be in the graph, so merge their features.
+        let mut features = BTreeMap::<String, BTreeSet<String>>::new();
+        for package in metadata["packages"].as_array().unwrap() {
+            features
+                .entry(package["name"].as_str().unwrap().to_owned())
+                .or_default()
+                .extend(package["features"].as_object().unwrap().keys().cloned());
         }
 
-        let chip = chip
-            .parse::<Chip>()
-            .unwrap_or_else(|_| panic!("unknown chip `{chip}`"));
-
-        Config::for_chip(&chip).symbols.contains(&symbol)
+        features
     }
 
     #[test]
@@ -1292,40 +1317,43 @@ mod tests {
         let mut problems = Vec::new();
 
         for package in Package::iter() {
-            let mut toml = package.toml();
-            let Some(toml) = toml.as_mut() else {
-                continue;
+            // `cargo metadata` is slow, so don't hold the shared manifest lock while it runs.
+            let (declared, forwarded) = {
+                let mut toml = package.toml();
+                let Some(toml) = toml.as_mut() else {
+                    continue;
+                };
+                (
+                    declared_chip_dependencies(toml),
+                    forwarded_chip_features(toml),
+                )
             };
+            if forwarded.is_empty() {
+                continue;
+            }
 
-            let declared = declared_chip_dependencies(toml);
+            let available = dependency_features(package);
 
-            for ((feature, prefix, forwarded_feature), chips) in forwarded_chip_features(toml) {
+            for ((feature, prefix, forwarded_feature), chips) in forwarded {
                 let Some(declared) = declared.get(&prefix) else {
                     continue;
                 };
 
                 let missing = declared
                     .difference(&chips)
-                    .filter(|chip| chip_expects_feature(chip, &forwarded_feature))
+                    .filter(|chip| {
+                        available[&format!("{prefix}{chip}")].contains(&forwarded_feature)
+                    })
                     .collect::<Vec<_>>();
                 if !missing.is_empty() {
                     problems.push(format!(
-                        "{package}: feature `{feature}` forwards `{prefix}<chip>?/{forwarded_feature}`, but not for {missing:?}"
+                        "{package}: feature `{feature}` forwards `{prefix}<chip>?/{forwarded_feature}`, but not for {missing:?}, whose dependency declares it"
                     ));
                 }
             }
         }
 
         assert!(problems.is_empty(), "{}", problems.join("\n"));
-    }
-
-    #[test]
-    fn chip_coverage_dependency_feature_support() {
-        assert!(chip_expects_feature("esp32", "wifi"));
-        assert!(!chip_expects_feature("esp32h2", "wifi"));
-        assert!(chip_expects_feature("esp32h2", "bt"));
-        assert!(!chip_expects_feature("esp32s2", "bt"));
-        assert!(chip_expects_feature("esp32s2", "defmt"));
     }
 
     #[test]

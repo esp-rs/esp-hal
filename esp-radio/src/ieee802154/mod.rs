@@ -41,23 +41,28 @@ mod raw;
 /// IEEE 802.15.4 errors
 #[derive(Display, Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
 #[instability::unstable]
-pub enum Error {
+pub enum Ieee802154Error {
     /// The requested data is bigger than available range, and/or the offset is
     /// invalid.
     Incomplete,
 
     /// The requested data content is invalid.
     BadInput,
+
+    /// The radio is in use by Wi-Fi.
+    #[cfg(feature = "wifi")]
+    InUse,
 }
 
-impl core::error::Error for Error {}
+impl core::error::Error for Ieee802154Error {}
 
-impl From<byte::Error> for Error {
+impl From<byte::Error> for Ieee802154Error {
     fn from(err: byte::Error) -> Self {
         match err {
-            byte::Error::Incomplete | byte::Error::BadOffset(_) => Error::Incomplete,
-            byte::Error::BadInput { .. } => Error::BadInput,
+            byte::Error::Incomplete | byte::Error::BadOffset(_) => Ieee802154Error::Incomplete,
+            byte::Error::BadInput { .. } => Ieee802154Error::BadInput,
         }
     }
 }
@@ -124,27 +129,40 @@ pub struct Ieee802154<'a> {
     _entropy_source_guard: EntropySourceGuard,
     _radio_stop_guard: RadioStopGuard<'a>,
     _phy_clock_guard: PhyClockGuard<'a>,
-    // This guard must stay last so the PHY is torn down (which still needs the modem clocks)
-    // before the clocks are gated off.
+    // This guard must come after the PHY guards so the PHY is torn down (which still needs the
+    // modem clocks) before the clocks are gated off.
     _radio_clock_guard: RadioClockGuard,
+    // Lets Wi-Fi start only once the radio is down.
+    #[cfg(feature = "wifi")]
+    _exclusive_radio_guard: crate::ExclusiveRadioGuard,
 }
 
 impl<'a> Ieee802154<'a> {
     /// Construct a new driver, enabling the IEEE 802.15.4 radio in the process
     ///
     /// NOTE: Coexistence with Wi-Fi is currently not supported.
+    #[cfg_attr(
+        feature = "wifi",
+        doc = "\n# Errors\n\n[`Ieee802154Error::InUse`] when Wi-Fi is running."
+    )]
     #[instability::unstable]
-    pub fn new(radio: IEEE802154<'a>) -> Self {
+    pub fn new(radio: IEEE802154<'a>) -> Result<Self, Ieee802154Error> {
+        #[cfg(feature = "wifi")]
+        let _exclusive_radio_guard =
+            crate::ExclusiveRadioGuard::try_new().ok_or(Ieee802154Error::InUse)?;
+
         let (_entropy_source_guard, _radio_stop_guard, _phy_clock_guard, _radio_clock_guard) =
             esp_ieee802154_enable(radio);
-        Self {
+        Ok(Self {
             _align: 0,
             transmit_buffer: [0u8; FRAME_SIZE],
             _entropy_source_guard,
             _radio_stop_guard,
             _phy_clock_guard,
             _radio_clock_guard,
-        }
+            #[cfg(feature = "wifi")]
+            _exclusive_radio_guard,
+        })
     }
 
     /// Set the configuration for the driver
@@ -229,7 +247,7 @@ impl<'a> Ieee802154<'a> {
 
     /// Get a received frame, if available
     #[instability::unstable]
-    pub fn received(&mut self) -> Option<Result<ReceivedFrame, Error>> {
+    pub fn received(&mut self) -> Option<Result<ReceivedFrame, Ieee802154Error>> {
         raw::ensure_receive_enabled();
         if let Some(raw) = ieee802154_poll() {
             let maybe_decoded = if raw.data[0] as usize >= raw.data.len() {
@@ -274,7 +292,7 @@ impl<'a> Ieee802154<'a> {
     /// If `cca` is true, a Clear Channel Assessment is performed before
     /// transmitting. The transmission is aborted if the channel is busy.
     #[instability::unstable]
-    pub fn transmit(&mut self, frame: &Frame, cca: bool) -> Result<(), Error> {
+    pub fn transmit(&mut self, frame: &Frame, cca: bool) -> Result<(), Ieee802154Error> {
         let frm = mac::Frame {
             header: frame.header,
             content: frame.content,
@@ -302,7 +320,7 @@ impl<'a> Ieee802154<'a> {
     /// If `cca` is true, a Clear Channel Assessment is performed before
     /// transmitting. The transmission is aborted if the channel is busy.
     #[instability::unstable]
-    pub fn transmit_raw(&mut self, frame: &[u8], cca: bool) -> Result<(), Error> {
+    pub fn transmit_raw(&mut self, frame: &[u8], cca: bool) -> Result<(), Ieee802154Error> {
         self.transmit_buffer[1..][..frame.len()].copy_from_slice(frame);
         self.transmit_buffer[0] = frame.len() as u8;
 

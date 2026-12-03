@@ -3,7 +3,7 @@ system_clocks = { clock_tree = [
     { name = "XTAL_CLK",    type = "source",  output = "40_000_000", always_on = true },
     { name = "CPLL_CLK",    type = "derived", from = "XTAL_CLK", values = "360, 400", output = "VALUE * 1_000_000" },
     { name = "SPLL_CLK",    type = "derived", from = "XTAL_CLK", output = "480 * 1_000_000" },
-    { name = "MPLL_CLK",    type = "derived", from = "XTAL_CLK", values = "320, 400, 500", output = "VALUE * 1_000_000" },
+    { name = "MPLL_CLK",    type = "derived", from = "XTAL_CLK", values = "320, 400, 500", output = "VALUE * 1_000_000", early_init = "code_in_psram" },
     { name = "RC_FAST_CLK", type = "source",                     output = "20_000_000", adjustable = "10_000_000..=30_000_000" },
 
     # Low-speed clocks
@@ -100,7 +100,7 @@ system_clocks = { clock_tree = [
         ] },
     ] },
     { group = "PSRAM", clocks = [
-        { name = "FUNCTION_CLOCK", type = "mux", variants = [
+        { name = "FUNCTION_CLOCK", type = "mux", early_init = "code_in_psram", variants = [
             { name = "XTAL", outputs = "XTAL_CLK", default = true },
             { name = "MPLL", outputs = "MPLL_CLK" },
             { name = "SPLL", outputs = "SPLL_CLK" },
@@ -235,6 +235,9 @@ system_clocks = { clock_tree = [
             { name = "PLL_F25M", outputs = "PLL_F25M" },
         ] },
     ] },
+], update_groups = [
+    # The root clock selection applies at once. The old source stays on until the dividers change.
+    { name = "BUS_CLOCK_UPDATE", nodes = ["CPU_ROOT_CLK", "CPU_CLK", "MEM_CLK", "SYS_CLK", "APB_CLK"] },
 ] }
 
 peripheral_clocks = { templates = [
@@ -331,6 +334,8 @@ peripheral_clocks = { templates = [
     { name = "ApbSarAdc", template_params = { clk_en_template = "{{apb_clk_template}} {{control}}::regs().peri_clk_ctrl23().modify(|_, w| w.adc_clk_en().bit(enable));", clk_field = "adc", rst_group = "2", rst_field = "adc" } },
     # Parallel IO -- reset asserts the parlio block plus its rx/tx subreset bits in one write.
     { name = "ParlIo", template_params = { clk_en_template = "{{sys_apb_clk_template}}", clk_field = "parlio", rst_template = "{{control}}::regs().hp_rst_en2().modify(|_, w| w.rst_en_parlio().bit(reset).rst_en_parlio_rx().bit(reset).rst_en_parlio_tx().bit(reset));" } },
+    { name = "ParlIoRx", template_params = { rst_group = "2", rst_field = "parlio_rx" } },
+    { name = "ParlIoTx", template_params = { rst_group = "2", rst_field = "parlio_tx" } },
     # LCD/CAM -- APB clock gate in SOC_CLK_CTRL3; reset in HP_RST_EN2.
     { name = "LcdCam", template_params = { clk_en_template = "{{control}}::regs().soc_clk_ctrl3().modify(|_, w| w.lcdcam_apb_clk_en().bit(enable));", rst_group = "2", rst_field = "lcdcam" } },
     # MIPI-DSI -- sys_clk in SOC_CLK_CTRL1; bridge reset in HP_RST_EN0.

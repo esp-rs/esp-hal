@@ -1,9 +1,6 @@
 # ESP32-H4 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo xtask update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32h4"
@@ -12,7 +9,6 @@ target = "riscv32imafc-unknown-none-elf"
 cores  = 2
 datasheet = "https://www.espressif.com/sites/default/files/documentation/esp32-h4_datasheet_en.pdf"
 trm       = "https://www.espressif.com/sites/default/files/documentation/esp32-h4_technical_reference_manual_en.pdf"
-support_note = "In early stages of development."
 
 [device.mmu]
 page_size = 0x10000
@@ -44,13 +40,9 @@ has_swd_watchdog = true
 has_bus_clock_update = true
 has_apb_frequency_reduction = true
 
-# SRAM_SEG_START = 0x40810000, SRAM_SEG_END = 0x4084F350
-# (from esp-idf components/esp_system/ld/esp32h4/memory.ld.in)
-# dram2_uninit: SRAM_SEG_END..SOC_ROM_STACK_START (PRO CPU stack, reclaimable)
-# SOC_ROM_STACK_START = 0x4085D350 (from soc.h)
+# SOC_DRAM_LOW = 0x40810000, SOC_DRAM_HIGH = 0x40860000 (from soc.h)
 memory_map = { ranges = [
-    { name = "dram", start = 0x4081_0000, end = 0x4084_F350 },
-    { name = "dram2_uninit", start = 0x4084_F350, end = 0x4085_D350 },
+    { name = "dram", start = 0x4081_0000, end = 0x4086_0000 },
     { name = "irom", start = 0x4200_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x4200_0000, end = 0x4400_0000 },
 ] }

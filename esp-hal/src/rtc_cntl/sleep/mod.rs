@@ -270,6 +270,10 @@ impl<'d> LowPower<'d> {
     /// reach the deep-sleep current, and it cannot know their earlier configuration. Configure
     /// those pads again if this function returns. ESP-IDF has the same limit in
     /// `esp_deep_sleep_try_to_start`.
+    ///
+    /// Sleep entry also powers down the RF of a radio that still runs, and a rejected request does
+    /// not power it up again. Shut the radio down before this call if it has to work after a
+    /// rejection. ESP-IDF has the same limit.
     #[cfg_attr(
         cpu_retention = "software",
         doc = "\n\nDeep sleep shares the entry code of light sleep. See [Optimization \
@@ -373,6 +377,8 @@ impl<'d> LowPower<'d> {
         allow_reject: bool,
         may_sleep: Option<fn() -> bool>,
     ) -> bool {
+        #[cfg(cpu_retention = "software")]
+        crate::needs_optimized_build("Sleep");
         // ESP-IDF runs `esp_light_sleep_start` inside `portENTER_CRITICAL(&light_sleep_lock)`.
         // A sleep ends when `wait_for_sleep_result` sees a wakeup or reject bit, so nothing in
         // this path needs interrupts.
@@ -489,6 +495,14 @@ impl<'d> LowPower<'d> {
             return false;
         }
 
+        // After the software checks that can stop the sleep, so that the radio keeps working when
+        // one of them does. The RF power-down needs the PLL clock, which `sleep_transition` stops.
+        // See <https://github.com/espressif/esp-idf/blob/ad20ded62a2d67a26e501fdc1905f43ba7ad6c81/components/esp_sleep/sleep_modes.c#L997-L1002>.
+        #[cfg(sleep_deep_sleep)]
+        if kind == SleepKind::Deep {
+            unsafe { __esp_phy_deep_sleep_prepare() };
+        }
+
         // A deep sleep keeps what `RtcSleepConfig::deep` asked for, because the wake resets the
         // chip and keeps no CPU state to lose.
         #[cfg(supports_cpu_power_down)]
@@ -581,6 +595,17 @@ impl<'d> LowPower<'d> {
     }
 }
 
+#[cfg(all(sleep_deep_sleep, feature = "rt"))]
+unsafe extern "C" {
+    /// Powers down the RF of a running radio before a deep sleep. `hal-defaults.x` maps it to
+    /// `__esp_phy_default_deep_sleep_prepare` unless esp-phy defines it.
+    fn __esp_phy_deep_sleep_prepare();
+}
+
+#[cfg(all(sleep_deep_sleep, feature = "rt"))]
+#[unsafe(export_name = "__esp_phy_default_deep_sleep_prepare")]
+extern "C" fn esp_phy_default_deep_sleep_prepare() {}
+
 /// Requests the sleep, and returns whether the hardware rejected the request.
 ///
 /// This part switches the CPU clock, and it can suspend the caches or power down the CPU. The code
@@ -624,10 +649,7 @@ fn sleep_transition(
         // A CPU power-down loses the dirty cache lines, and with them the writes to PSRAM.
         // See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/sleep_cache.c#L55-L72>.
         #[cfg(soc_cpu_powers_down_cache)]
-        if retention_buffer.is_some()
-            && config.pd_flags.pd_cpu()
-            && !crate::psram::psram_range().is_empty()
-        {
+        if retention_buffer.is_some() && config.pd_flags.pd_cpu() && crate::psram::in_use() {
             crate::soc::cache_writeback_all();
         }
 

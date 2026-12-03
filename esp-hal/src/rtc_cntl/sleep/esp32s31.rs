@@ -2,8 +2,8 @@
 use core::ops::Not;
 
 use crate::{
-    peripherals::{HP_ALIVE_SYS, HP_SYS_CLKRST, IOMUX_MSPI_PIN, LP_SYS as LP_AON, MEMSPI2, PMU},
-    psram::psram_range,
+    peripherals::{HP_ALIVE_SYS, HP_SYS_CLKRST, IOMUX_MSPI_PIN, LP_SYS as LP_AON, PMU},
+    psram,
     rtc_cntl::{
         Rtc,
         rtc::{HpAnalog, HpSysCntlReg, HpSysPower, LpAnalog, LpSysPower},
@@ -13,7 +13,7 @@ use crate::{
         },
     },
     soc::{
-        clocks::{self, ClockTree, CpuRootClkConfig},
+        clocks::{self, ClockTree, CpuRootClkConfig, MpllClkConfig},
         disable_apm_filters,
         xtal32k,
     },
@@ -87,7 +87,7 @@ impl AnalogSleepConfig {
         // Without the reference current, PSRAM loses its data and its mode register settings in
         // light sleep.
         // See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/port/esp32s31/pmu_sleep.c#L223-L229>.
-        if !pd_flags.pd_xtal() || !psram_range().is_empty() {
+        if !pd_flags.pd_xtal() || psram::in_use() {
             this.hp_sys.bias.set_pd_cur(false);
             this.lp_sys_sleep.bias.set_pd_cur(false);
         }
@@ -688,12 +688,14 @@ impl RtcSleepConfig {
             crate::psram::low_speed::enter();
         }
 
-        let (cpu_root_clk, mpll_mhz) = ClockTree::with(|clocks| {
+        let (cpu_root_clk, mpll) = ClockTree::with(|clocks| {
             let old = clocks.cpu_root_clk();
-            clocks::configure_cpu_root_clk(clocks, CpuRootClkConfig::Xtal);
+            clocks.bus_clock_update(|group| {
+                clocks::configure_cpu_root_clk(group, CpuRootClkConfig::Xtal)
+            });
             // The sleep steps run with the caches suspended and cannot read the clock tree. The
             // clock tree does not change while the chip sleeps.
-            (old, clocks::requested_mpll_mhz(clocks))
+            (old, clocks::requested_mpll(clocks))
         });
 
         let power = PowerSleepConfig::defaults(self.pd_flags);
@@ -752,7 +754,7 @@ impl RtcSleepConfig {
         SavedState {
             cpu_root_clk,
             psram_slowed,
-            mpll_mhz,
+            mpll,
             deep: self.deep,
         }
     }
@@ -781,9 +783,9 @@ impl RtcSleepConfig {
 pub(crate) struct SavedState {
     cpu_root_clk: Option<CpuRootClkConfig>,
     psram_slowed: bool,
-    /// The MPLL frequency in MHz that the clock tree holds during the sleep, or `None` if no clock
-    /// uses the MPLL.
-    mpll_mhz: Option<u32>,
+    /// The MPLL rate that the clock tree holds during the sleep, or `None` if no clock uses the
+    /// MPLL.
+    mpll: Option<MpllClkConfig>,
     deep: bool,
 }
 
@@ -795,7 +797,8 @@ impl SavedState {
             // be calibrated again before the CPU or the flash controller runs from it.
             clocks::recalibrate_cpll(clocks);
             if let Some(cpu_root_clk) = self.cpu_root_clk {
-                clocks::configure_cpu_root_clk(clocks, cpu_root_clk);
+                clocks
+                    .bus_clock_update(|group| clocks::configure_cpu_root_clk(group, cpu_root_clk));
             }
             if !self.deep {
                 update_modem_after_wake(clocks);
@@ -881,15 +884,13 @@ fn disable_bbpll() {
 /// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/port/esp32s31/pmu_sleep.c#L355-L398>.
 #[crate::ram(unstable(checked))]
 pub(crate) fn pmu_sleep_start(saved: &SavedState) -> bool {
-    let psram = !psram_range().is_empty();
+    let psram = psram::in_use();
     if psram {
-        // Bits 26–31 are the six FIFO-empty bits.
-        const ALL_TRANSACTION_DONE: u32 = 0xfc00_0000;
-        while MEMSPI2::regs().smem_axi_addr_ctrl().read().bits() != ALL_TRANSACTION_DONE {}
+        psram::implem::wait_for_idle();
         hold_psram_pins(true);
     }
 
-    if saved.mpll_mhz.is_some() {
+    if saved.mpll.is_some() {
         // No REGDMA backup restores the PSRAM controller clocks, so the sleep must gate the clocks.
         if psram {
             set_psram_clock_for_sleep(true);
@@ -912,11 +913,11 @@ pub(crate) fn pmu_sleep_start(saved: &SavedState) -> bool {
 pub(crate) fn pmu_sleep_finish(saved: &SavedState) {
     wait_for_efuse_idle();
 
-    let psram = !psram_range().is_empty();
-    if let Some(mpll_mhz) = saved.mpll_mhz {
+    let psram = psram::in_use();
+    if let Some(mpll) = saved.mpll {
         // The MPLL must have power before the rate is set.
         clocks::set_mpll_power(true);
-        clocks::set_mpll_frequency(mpll_mhz);
+        clocks::set_mpll_frequency(mpll);
         if psram {
             set_psram_clock_for_sleep(false);
         }
