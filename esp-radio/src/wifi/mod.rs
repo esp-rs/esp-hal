@@ -101,7 +101,6 @@ use core::{
 };
 
 use docsplay::Display;
-use embassy_sync::{blocking_mutex::raw::NoopRawMutex, waitqueue::GenericAtomicWaker};
 use enumset::{EnumSet, EnumSetType};
 use esp_config::esp_config_int;
 use esp_hal::system::Cpu;
@@ -1085,15 +1084,14 @@ static TX_QUEUE_SIZE: AtomicUsize = AtomicUsize::new(0);
 struct PacketQueue {
     queue: VecDeque<PacketBuffer>,
 
-    // NoopRawMutex is safe here because we only access the waker in the queue's critical section.
-    waker: GenericAtomicWaker<NoopRawMutex>,
+    waker: AtomicWaker,
 }
 
 impl PacketQueue {
     const fn new() -> Self {
         Self {
             queue: VecDeque::new(),
-            waker: GenericAtomicWaker::new(NoopRawMutex::new()),
+            waker: AtomicWaker::new(),
         }
     }
 

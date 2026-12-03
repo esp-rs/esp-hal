@@ -10,3 +10,16 @@ xrelease = "run --package esp-devtool --features=release -- release"
 xrel-check = "run --package esp-devtool --features=rel-check -- rel-check"
 xmcp       = "run --package esp-devtool --features=mcp -- mcp"
 install-xtask = "install --path ./xtask --all-features"
+
+[patch.crates-io]
+embassy-executor             = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-executor-macros      = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-executor-timer-queue = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-net-driver-channel   = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-sync                 = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-time                 = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-time-driver          = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-time-queue-utils     = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-usb                  = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-usb-driver           = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
+embassy-usb-synopsys-otg     = { git = "https://github.com/bugadani/embassy", rev = "c258d00534fe7806cf4ade81d908cddf793e6a16" }
