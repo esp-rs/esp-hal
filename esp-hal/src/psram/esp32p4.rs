@@ -1,10 +1,9 @@
 //! PSRAM driver for ESP32-P4.
 
-use super::{EXTMEM_ORIGIN, PsramSize};
+use super::PsramSize;
 use crate::{
     clock::ll::{ClockTree, PsramFunctionClockConfig, PsramInstance},
-    efuse,
-    peripherals::{HP_SYS, HP_SYS_CLKRST, MEMSPI2, PMU},
+    peripherals::{EFUSE, HP_SYS, HP_SYS_CLKRST, MEMSPI2, PMU},
 };
 
 mod oct_hex;
@@ -30,12 +29,17 @@ pub enum PsramMode {
 #[instability::unstable]
 pub struct PsramConfig {
     /// PSRAM interface mode.
+    ///
+    /// With `code-in-psram`, PSRAM runs in [`PsramMode::Hex`] from start-up, and this field is
+    /// ignored.
     pub mode: PsramMode,
 
     /// Size of PSRAM to map. Default: `AutoDetect` via MR2 density.
     pub size: PsramSize,
 
     /// PSRAM timing parameters. Default: 250 MHz.
+    ///
+    /// With `code-in-psram`, PSRAM runs at 250 MHz from start-up, and this field is ignored.
     pub timing: PsramTimingParams,
     // TODO: ECC enable.
     // The MSPI0 controller has a ECC engine.
@@ -132,6 +136,7 @@ impl PsramTimingParams {
 }
 
 /// Initializes PSRAM.
+#[cfg(not(code_in_psram))]
 #[crate::ram]
 pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
     psram_phy_ldo_init();
@@ -167,7 +172,7 @@ pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
     // Silicon revision 3.0 (ECO5) requires two dummy PSRAM reads + a controller
     // reset before the real MMU mapping is committed.  Port of IDF's
     // `esp_psram_p4_rev3_workaround` in `esp_psram.c`.
-    if efuse::chip_revision() == efuse::ChipRevision::from_combined(300) {
+    if is_revision_3_0() {
         debug!("Applying P4 v3.0 PSRAM workaround");
         p4_rev3_psram_workaround();
     }
@@ -177,12 +182,28 @@ pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
     true
 }
 
+#[cfg(not(code_in_psram))]
 pub(crate) fn map_psram(config: PsramConfig) -> core::ops::Range<usize> {
-    let start = EXTMEM_ORIGIN;
+    let start = super::EXTMEM_ORIGIN;
     start..start + config.size.get()
 }
 
+/// A caller runs before `.text` is in PSRAM. The function is inlined and reads the eFuse word
+/// itself.
+///
+/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/hal/esp32p4/include/hal/efuse_ll.h#L81-L90>.
+#[inline(always)]
+fn is_revision_3_0() -> bool {
+    // EFUSE_RD_MAC_SYS_2: WAFER_VERSION_MINOR [3:0], WAFER_VERSION_MAJOR_LO [5:4],
+    // WAFER_VERSION_MAJOR_HI [23].
+    let word = EFUSE::regs().rd_mac_sys2().read().bits();
+    let minor = word & 0xF;
+    let major = ((word >> 23) & 1) << 2 | ((word >> 4) & 0x3);
+    major == 3 && minor == 0
+}
+
 /// Programs the PMU external LDO regulators for the MSPI PHY.
+#[inline(always)]
 fn psram_phy_ldo_init() {
     PMU::regs()
         .ext_ldo_p0_0p1a()
@@ -230,12 +251,14 @@ fn psram_phy_ldo_init() {
     crate::rom::ets_delay_us(50);
 }
 
+#[inline(always)]
 fn enable_psram_mspi() {
     HP_SYS_CLKRST::regs()
         .soc_clk_ctrl0()
         .modify(|_, w| w.psram_sys_clk_en().set_bit());
 }
 
+#[inline(always)]
 fn reset_psram_mspi() {
     HP_SYS_CLKRST::regs().hp_rst_en0().modify(|_, w| {
         w.rst_en_dual_mspi_axi().set_bit();
@@ -251,6 +274,7 @@ fn reset_psram_mspi() {
 ///
 /// Port of IDF `esp_psram_p4_rev3_workaround` (`esp_psram.c`). Must be called
 /// after `configure_psram_mspi` and before `mmu_map_psram`.
+#[inline(always)]
 fn p4_rev3_psram_workaround() {
     // Snapshot the MSPI0 registers before the reset wipes them.
     let cache_fctrl = MEMSPI2::regs().cache_fctrl().read().bits();
@@ -311,5 +335,90 @@ fn p4_rev3_psram_workaround() {
             .smem_timing_cali()
             .write(|w| w.bits(smem_timing_cali));
         MEMSPI2::regs().smem_ac().write(|w| w.bits(smem_ac));
+    }
+}
+
+#[cfg(code_in_psram)]
+pub(crate) use start::*;
+
+/// The chip's parts of the start-up in [`super::code_in_psram`]. Every function here must be
+/// inlined into `code_in_psram::start`, because `.text` and `.rodata` are not in PSRAM yet.
+#[cfg(code_in_psram)]
+mod start {
+    use super::*;
+    use crate::{
+        clock::ll::MpllClkConfig,
+        private::panic_free::stop,
+        soc::{CACHE_MAP_L1_DCACHE, CACHE_MAP_L1_ICACHE_0, CACHE_MAP_L1_ICACHE_1},
+        system::Cpu,
+    };
+
+    /// The MPLL rate of every clock preset. The P4 cannot change the rate of the running MPLL.
+    const MPLL: MpllClkConfig = MpllClkConfig::_500;
+    const TIMING: PsramTimingParams = PsramTimingParams::MHZ_250;
+
+    #[inline(always)]
+    pub(crate) fn cache_writeback(addr: u32, size: u32) {
+        crate::soc::writeback_cache_addr_unprotected(addr, size);
+    }
+
+    #[inline(always)]
+    pub(crate) fn cache_invalidate(addr: u32, size: u32) {
+        crate::soc::invalidate_cache_addr_unprotected(
+            CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1 | CACHE_MAP_L1_DCACHE,
+            addr,
+            size,
+        );
+    }
+
+    /// Invalidates the instruction caches over `addr..addr + size`, and the L2 cache behind them.
+    /// The data cache lines of the copy are already written back, so the L2 cache holds the code.
+    #[inline(always)]
+    pub(crate) fn cache_invalidate_code(addr: u32, size: u32) {
+        crate::soc::invalidate_cache_addr_unprotected(
+            CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1,
+            addr,
+            size,
+        );
+    }
+
+    /// Holds core 1 in reset if the start-up runs on core 0, so that one core runs during the
+    /// start-up.
+    #[inline(always)]
+    pub(crate) fn park_other_core() {
+        if Cpu::current() == Cpu::ProCpu {
+            crate::soc::cpu_control::disable_core1();
+        }
+    }
+
+    /// Starts the MPLL and PSRAM through the clock tree, and maps PSRAM page i at window page i.
+    /// Returns the PSRAM size.
+    ///
+    /// PSRAM holds its function clock, and through it the MPLL, for the life of the program.
+    #[inline(always)]
+    pub(crate) fn start_psram() -> usize {
+        psram_phy_ldo_init();
+        // SAFETY: one core runs, because the other core is in reset. This core's interrupts are
+        // masked, and `main` has not started, so no `ClockTree::with` is active. `clocks` does not
+        // leave this function.
+        let clocks = unsafe { ClockTree::unlocked() };
+        crate::soc::clocks::mpll_clk_early_init(clocks, MPLL);
+        enable_psram_mspi();
+        reset_psram_mspi();
+        PsramInstance::Psram.function_clock_early_init_mpll(clocks);
+        let _ = oct_hex::set_bus_clock_from(MPLL.value() / 1_000_000, TIMING.clock);
+        oct_hex::enable_dll();
+        oct_hex::psram_pad_init(true);
+        oct_hex::set_cs_timing();
+        oct_hex::init_mr_registers(&TIMING, true);
+        let Ok(size) = oct_hex::try_psram_detect_size(&TIMING) else {
+            stop();
+        };
+        oct_hex::configure_psram_mspi(&TIMING, true);
+        if is_revision_3_0() {
+            p4_rev3_psram_workaround();
+        }
+        oct_hex::mmu_map_psram(size);
+        size
     }
 }

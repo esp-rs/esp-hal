@@ -20,6 +20,9 @@ RESERVED_L2_CACHE = ESP_HAL_L2_CACHE_SIZE;
 L2MEM_START = 0x4FF00000;
 L2_RAM_START = L2MEM_START + RESERVED_L2_CACHE;
 
+/* With code in PSRAM, `.text` and `.rodata` link in the PSRAM window. */
+ROM_WINDOW = ESP_HAL_CODE_IN_PSRAM ? 0x48000000 : 0x40000000;
+
 MEMORY
 {
     RAM : ORIGIN = L2_RAM_START, LENGTH = ${RECLAIMED_MEMORY_START} - L2_RAM_START
@@ -34,7 +37,13 @@ MEMORY
        The MMU maps up to 1024 pages of 64 KB of NOR flash, 64 MB from 0x40000000.
        See <https://github.com/espressif/esp-idf/blob/24272610b29d/components/soc/esp32p4/include/soc/ext_mem_defs.h#L34-L35>.
     */
-    ROM : ORIGIN = 0x40000000 + 0x20, LENGTH = 0x4000000 - 0x20
+    ROM : ORIGIN = ROM_WINDOW + 0x20, LENGTH = 0x4000000 - 0x20
+
+    /* The same window, for `.bss.psram` above the code. See `psram.x`. */
+    PSRAM_BSS : ORIGIN = ORIGIN(ROM), LENGTH = LENGTH(ROM)
+
+    /* With code in PSRAM, the start-up that copies the code runs from here, in the flash window. */
+    BOOT_FLASH : ORIGIN = 0x40000000 + 0x20, LENGTH = 0x10000 - 0x20
 
     /* LP SRAM (32 KB, persists over deep sleep).
 

@@ -147,26 +147,26 @@ mod tests {
     use core::ptr::{addr_of, addr_of_mut};
 
     #[cfg(esp32s31)]
+    use esp_hal::clock::{ClockConfig, ll::MpllClkConfig};
     use esp_hal::{
-        clock::{
-            ClockConfig,
-            ll::{
-                ClockTree,
-                MpllClkConfig,
-                mpll_clk_frequency,
-                release_mpll_clk,
-                request_mpll_clk,
-            },
-        },
-        psram::PsramTimingParams,
-    };
-    use esp_hal::{
+        clock::ll::{ClockTree, mpll_clk_frequency, release_mpll_clk, request_mpll_clk},
         flash::{Config, Flash},
         interrupt::{InterruptHandler, Priority},
-        psram::{Psram, PsramConfig},
+        psram::{Psram, PsramConfig, PsramTimingParams},
     };
 
     use super::*;
+
+    /// The PSRAM timing of the start-up.
+    const START_TIMING: PsramTimingParams = cfg_select! {
+        esp32s31 => PsramTimingParams::MHZ_200,
+        esp32p4 => PsramTimingParams::MHZ_250,
+    };
+    /// A PSRAM timing that differs from the start-up's.
+    const OTHER_TIMING: PsramTimingParams = cfg_select! {
+        esp32s31 => PsramTimingParams::MHZ_250,
+        esp32p4 => PsramTimingParams::MHZ_200,
+    };
 
     const WINDOW: u32 = property!("psram.extmem_origin");
     const WINDOW_SIZE: u32 = property!("mmu.entry_num") * property!("mmu.page_size");
@@ -326,16 +326,13 @@ mod tests {
     // The CPU writes the source through the cache just before the transfer. The DMA then reads the
     // written bytes only if the driver writes the cache back. The driver does so only for a buffer
     // that it treats as PSRAM. Outside `psram_range`, the driver rejects the buffer.
-    #[cfg(all(dma_can_access_psram, dma_supports_mem2mem))]
+    #[cfg(all(dma_can_access_psram, dma_supports_mem2mem, soc_has_dma_axi_ch1))]
     #[test]
     fn test_dma_reads_psram_static() {
         use esp_hal::dma::{BurstConfig, ExternalBurstConfig, Mem2Mem};
 
         let peripherals = esp_hal::init(esp_hal::Config::default());
-        let mem2mem = cfg_select! {
-            esp32s31 => Mem2Mem::new(peripherals.DMA_AXI_CH1),
-            _ => Mem2Mem::new(peripherals.DMA_CH0),
-        };
+        let mem2mem = Mem2Mem::new(peripherals.DMA_AXI_CH1);
         let (rx_buffer, rx_descriptors, _, tx_descriptors) = esp_hal::dma_buffers!(4096);
         let mut mem2mem = mem2mem
             .with_descriptors(
@@ -428,21 +425,51 @@ mod tests {
         (u32::from(fb_div) + 1) * 40_000_000 / 2
     }
 
-    /// The PSRAM bus clock in the hardware: the MPLL rate over the bus clock divider. Fails if
-    /// PSRAM does not run from the MPLL.
-    #[cfg(esp32s31)]
+    /// Fails if the MPLL does not run at `hz`.
+    fn assert_mpll_in_hardware(hz: u32) {
+        cfg_select! {
+            esp32s31 => assert_eq!(mpll_in_hardware(), hz),
+            // The rate is in an analog register, so the check reads only the clock gate.
+            esp32p4 => {
+                let _ = hz;
+                let on = esp_hal::peripherals::LP_AON_CLKRST::regs()
+                    .lp_aonclkrst_hp_clk_ctrl()
+                    .read()
+                    .lp_aonclkrst_hp_mpll_500m_clk_en()
+                    .bit_is_set();
+                assert!(on, "the MPLL clock is gated");
+            }
+        }
+    }
+
+    /// The PSRAM bus clock: the MPLL rate over the bus clock divider. Fails if PSRAM does not run
+    /// from the MPLL.
     fn psram_in_hardware() -> u32 {
-        let source = esp_hal::peripherals::HP_SYS_CLKRST::regs()
-            .psram_ctrl0()
-            .read()
-            .clk_src_sel()
-            .bits();
+        let (source, mpll) = cfg_select! {
+            esp32s31 => (
+                esp_hal::peripherals::HP_SYS_CLKRST::regs()
+                    .psram_ctrl0()
+                    .read()
+                    .clk_src_sel()
+                    .bits(),
+                mpll_in_hardware(),
+            ),
+            // The MPLL rate is in an analog register. Use the clock tree's rate.
+            esp32p4 => (
+                esp_hal::peripherals::HP_SYS_CLKRST::regs()
+                    .peri_clk_ctrl00()
+                    .read()
+                    .psram_clk_src_sel()
+                    .bits(),
+                mpll_clk_frequency(),
+            ),
+        };
         assert_eq!(source, 1, "PSRAM does not run from the MPLL");
         let bits = esp_hal::peripherals::MEMSPI2::regs()
             .sram_clk()
             .read()
             .bits();
-        mpll_in_hardware() / ((bits & 0xff) + 1)
+        mpll / ((bits & 0xff) + 1)
     }
 
     /// Asserts that the clock tree and the hardware both run the MPLL at `mpll_hz`, and PSRAM at
@@ -533,7 +560,6 @@ mod tests {
 
     // The start-up holds a reference to the MPLL. Fails if a request after `init` restarts the
     // MPLL, or if the release stops it.
-    #[cfg(esp32s31)]
     #[test]
     fn test_mpll_request_after_init() {
         let peripherals = esp_hal::init(esp_hal::Config::default());
@@ -547,42 +573,41 @@ mod tests {
         ClockTree::with(request_mpll_clk);
 
         assert_eq!(mpll_clk_frequency(), before);
-        assert_eq!(mpll_in_hardware(), before);
+        assert_mpll_in_hardware(before);
         assert_eq!(in_text(), 0x5053_524D);
         assert_pattern(heap, seed, "the heap after the MPLL request");
 
         ClockTree::with(release_mpll_clk);
 
         assert_eq!(mpll_clk_frequency(), before);
-        assert_eq!(mpll_in_hardware(), before);
+        assert_mpll_in_hardware(before);
         assert_eq!(in_text(), 0x5053_524D);
         assert_pattern(heap, seed, "the heap after the MPLL release");
     }
 
-    // Fails if `Psram::new` with another timing changes the MPLL or the read dummy. Also fails if
-    // the heap or the code stop working.
-    #[cfg(esp32s31)]
+    // Fails if `Psram::new` with another timing changes the MPLL, the PSRAM clock, or the read
+    // dummy. Also fails if the heap or the code stop working.
     #[test]
     fn test_psram_new_ignores_the_timing() {
         let peripherals = esp_hal::init(esp_hal::Config::default());
         hil_test::init_logger!(peripherals);
         let before = mpll_clk_frequency();
-        let timing = PsramTimingParams::MHZ_250;
 
         let psram = Psram::new(
             peripherals.PSRAM,
             PsramConfig {
-                timing,
+                timing: OTHER_TIMING,
                 ..PsramConfig::default()
             },
         );
 
+        assert_eq!(psram_in_hardware(), START_TIMING.clock * 1_000_000);
         let rd_dummy_bits = esp_hal::peripherals::MEMSPI2::regs()
             .cache_sctrl()
             .read()
             .sram_rdummy_cyclelen()
             .bits();
-        assert_eq!(rd_dummy_bits, PsramTimingParams::MHZ_200.rd_dummy_bits);
+        assert_eq!(rd_dummy_bits, START_TIMING.rd_dummy_bits);
 
         let (start, size) = psram.raw_parts();
         assert!(size >= UNCACHED_WORDS * 4);
@@ -591,7 +616,7 @@ mod tests {
         fill_pattern(heap, seed);
         assert_pattern(heap, seed, "the heap after Psram::new");
         assert_eq!(mpll_clk_frequency(), before);
-        assert_eq!(mpll_in_hardware(), before);
+        assert_mpll_in_hardware(before);
         assert_eq!(in_text(), 0x5053_524D);
     }
 }

@@ -4,7 +4,7 @@ use core::ops::Not;
 
 use crate::{
     peripherals::{HP_SYS_CLKRST, LP_AON_CLKRST, LP_SYS, MEMSPI2, PMU, USB_DEVICE},
-    psram::psram_range,
+    psram,
     rtc_cntl::{
         Rtc,
         rtc::{HpAnalog, HpSysCntlReg, HpSysPower, LpAnalog, LpSysPower},
@@ -1057,7 +1057,7 @@ impl RtcSleepConfig {
             psram_slowed,
             boot_from_lp_ram,
             // A deep sleep loses PSRAM, and the pad hold would outlast it.
-            psram_clk_src: (!self.deep && !psram_range().is_empty()).then(|| {
+            psram_clk_src: (!self.deep && psram::in_use()).then(|| {
                 HP_SYS_CLKRST::regs()
                     .peri_clk_ctrl00()
                     .read()
