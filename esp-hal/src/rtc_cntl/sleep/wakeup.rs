@@ -95,8 +95,11 @@ impl<'a> WrappedSleepConfig<'a> {
     #[instability::unstable]
     pub fn wakeup_latency(&self) -> Duration {
         #[cfg(sleep_has_wakeup_source_timer)]
-        if let Some(measured) = super::measured_wakeup_latency() {
-            return measured;
+        {
+            let latency_us = super::WAKEUP_LATENCY_US.load(core::sync::atomic::Ordering::Relaxed);
+            if latency_us != 0 {
+                return Duration::from_micros(u64::from(latency_us));
+            }
         }
 
         let time_us = cfg_select! {

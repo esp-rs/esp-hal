@@ -14,6 +14,8 @@
 //!    * `ULP (Ultra-Low Power)` wake
 //!    * `BT (Bluetooth) wake` - light sleep only
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use esp_sync::raw::{RawLock, SingleCoreInterruptLock};
 
 #[cfg(sleep_deep_sleep)]
@@ -598,7 +600,9 @@ impl<'d> LowPower<'d> {
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58a1436ca6311704ac0d6b4269fe99/components/esp_sleep/sleep_modes.c#L1821-L1824>.
         if !config.is_deep_sleep() && !rejected {
             let end = rtc.time_since_boot_raw();
-            store_us(&WAKEUP_SOFTWARE_TIME_US, end.wrapping_sub(after));
+            let since_us =
+                |start: u64| crate::clock::rtc_ticks_to_us(end.wrapping_sub(start)) as u32;
+            WAKEUP_SOFTWARE_TIME_US.store(since_us(after), Ordering::Relaxed);
 
             // When another source ends the sleep before the alarm, the wakeup starts before the
             // alarm time.
@@ -606,7 +610,7 @@ impl<'d> LowPower<'d> {
             if let Some(alarm) = alarm
                 && crate::rtc_cntl::wakeup_cause().0 == enumset::EnumSet::only(WakeupSource::Timer)
             {
-                store_us(&WAKEUP_LATENCY_US, end.wrapping_sub(alarm));
+                WAKEUP_LATENCY_US.store(since_us(alarm).max(1), Ordering::Relaxed);
             }
         }
 
@@ -618,37 +622,15 @@ impl<'d> LowPower<'d> {
 /// light sleep measured it, in microseconds.
 ///
 /// The sleep transition restores the CPU clock, so the hardware part of the wakeup is not in this
-/// time. The time is zero until the first light sleep.
-static WAKEUP_SOFTWARE_TIME_US: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+/// time.
+static WAKEUP_SOFTWARE_TIME_US: AtomicU32 = AtomicU32::new(0);
 
 /// The time from the alarm to the return of the sleep function, as the last light sleep that only
 /// the alarm ended measured it, in microseconds.
 ///
-/// The time is zero until the alarm ends a light sleep.
+/// Zero means that no light sleep measured it yet.
 #[cfg(sleep_has_wakeup_source_timer)]
-static WAKEUP_LATENCY_US: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
-
-/// Stores a time of `rtc_ticks` RTC counter ticks in microseconds.
-#[cfg(feature = "rt")]
-fn store_us(time: &portable_atomic::AtomicU32, rtc_ticks: u64) {
-    let us = crate::clock::rtc_ticks_to_us(rtc_ticks);
-    time.store(us as u32, portable_atomic::Ordering::Relaxed);
-}
-
-/// Returns the software part of the wakeup of a light sleep, in microseconds.
-pub(crate) fn wakeup_software_time_us() -> u32 {
-    WAKEUP_SOFTWARE_TIME_US.load(portable_atomic::Ordering::Relaxed)
-}
-
-/// Returns the time from the alarm to the return of the sleep function, as the last light sleep
-/// that only the alarm ended measured it.
-#[cfg(sleep_has_wakeup_source_timer)]
-pub(crate) fn measured_wakeup_latency() -> Option<crate::time::Duration> {
-    match WAKEUP_LATENCY_US.load(portable_atomic::Ordering::Relaxed) {
-        0 => None,
-        us => Some(crate::time::Duration::from_micros(u64::from(us))),
-    }
-}
+static WAKEUP_LATENCY_US: AtomicU32 = AtomicU32::new(0);
 
 /// Returns the time from the wakeup event of a light sleep to the return of the sleep function, in
 /// microseconds.
@@ -662,7 +644,7 @@ fn light_sleep_wakeup_time_us() -> u32 {
     sleep_impl::LIGHT_SLEEP_TIME_OVERHEAD_US
         + sleep_impl::RTC_CNTL_XTL_BUF_WAIT_SLP_US
         + crate::clock::rtc_ticks_to_us(u64::from(wait_cycles)) as u32
-        + wakeup_software_time_us()
+        + WAKEUP_SOFTWARE_TIME_US.load(Ordering::Relaxed)
 }
 
 #[cfg(all(sleep_deep_sleep, feature = "rt"))]
