@@ -311,7 +311,7 @@ pub(super) fn enable_dll() {
 #[inline(always)]
 pub(super) fn psram_pad_init(_is_hex: bool) {
     #[inline(always)]
-    fn init_pin_drv(reg: &Reg<PSRAM_D_PIN0_SPEC>) {
+    fn init_pin_drv(reg: Reg<PSRAM_D_PIN0_SPEC>) {
         reg.modify(|_, w| unsafe { w.drv().bits(2) });
     }
 

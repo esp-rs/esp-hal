@@ -481,7 +481,7 @@ pub mod trapframe {
 mod soc;
 
 // Some PAC-related utility
-use crate::pac::generic::{Readable, Reg, Resettable, W, Writable};
+use crate::pac::generic::{Readable, Reg, Resettable, Writable};
 
 #[allow(unused)]
 trait RegisterToggle {
@@ -491,7 +491,10 @@ trait RegisterToggle {
     ///
     /// More efficient than two modify calls, because it does not read the register
     /// value twice.
-    fn toggle(&self, op: impl Fn(&mut W<Self::Reg>, bool) -> &mut W<Self::Reg>);
+    fn toggle(
+        &self,
+        op: impl Fn(&mut <Self::Reg as Writable>::W, bool) -> &mut <Self::Reg as Writable>::W,
+    );
 }
 
 impl<REG> RegisterToggle for Reg<REG>
@@ -500,11 +503,11 @@ where
 {
     type Reg = REG;
 
-    fn toggle(&self, op: impl Fn(&mut W<REG>, bool) -> &mut W<REG>) {
+    fn toggle(&self, op: impl Fn(&mut REG::W, bool) -> &mut REG::W) {
         let bits = self.modify(|_, w| op(w, true));
 
         self.write(|w| {
-            unsafe { w.bits(bits) };
+            unsafe { REG::set_bits(w, bits) };
             op(w, false)
         });
     }

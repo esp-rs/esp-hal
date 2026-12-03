@@ -2020,12 +2020,10 @@ impl DynChannelAccess<Rx> {
     }
 }
 
-// Obtain maximum value for a register field from the PAC's register spec.
-macro_rules! max_from_register_spec {
-    ($typ:ty, $reg:ident, $spec:ident, $w:ident) => {{
-        use crate::soc::pac::rmt::$reg as reg;
-        type Spec = reg::$spec;
-        const WIDTH: u8 = reg::$w::<Spec>::WIDTH;
+// Obtain the maximum value of a register field from its width in bits.
+macro_rules! max_from_width {
+    ($typ:ty, $width:literal) => {{
+        const WIDTH: u8 = $width;
 
         const _: () = if WIDTH as u32 > <$typ>::BITS {
             core::panic!("Unexpectedly large register WIDTH");
@@ -2063,31 +2061,9 @@ mod chip_specific {
     // Time to wait after a `conf_update`, see `DynChannelAccess::update`.
     static CONF_UPDATE_DELAY_US: AtomicU32 = AtomicU32::new(0);
 
-    cfg_select! {
-        esp32p4 => {
-            use crate::soc::pac::hp_sys_clkrst::peri_clk_ctrl22 as sclk_conf;
-            type Spec = sclk_conf::PERI_CLK_CTRL22_SPEC;
-            type DivNumW<'a> = sclk_conf::RMT_CLK_DIV_NUM_W<'a, Spec>;
-        }
-        esp32s31 => {
-            use crate::soc::pac::hp_sys_clkrst::rmt_ctrl0 as sclk_conf;
-            type Spec = sclk_conf::RMT_CTRL0_SPEC;
-            type DivNumW<'a> = sclk_conf::CLK_DIV_NUM_W<'a, Spec>;
-        }
-        soc_has_pcr => {
-            use crate::soc::pac::pcr::rmt_sclk_conf as sclk_conf;
-            type Spec = sclk_conf::RMT_SCLK_CONF_SPEC;
-            type DivNumW<'a> = sclk_conf::SCLK_DIV_NUM_W<'a, Spec>;
-        }
-        _ => {
-            use crate::soc::pac::rmt::sys_conf as sclk_conf;
-            type Spec = sclk_conf::SYS_CONF_SPEC;
-            type DivNumW<'a> = sclk_conf::SCLK_DIV_NUM_W<'a, Spec>;
-        }
-    }
-
-    // The SCLK divider is `div_num + 1` (the fractional part stays 0).
-    const MAX_DIVIDER: u32 = 1 << DivNumW::WIDTH;
+    // The SCLK divider is `div_num + 1` (the fractional part stays 0), and `div_num` is 8 bits
+    // wide on every chip.
+    const MAX_DIVIDER: u32 = 1 << 8;
 
     // Returns the integer group divider that gives the nearest clock period, and the actual
     // group clock frequency.
@@ -2287,8 +2263,7 @@ mod chip_specific {
 
     // documented in re-export below
     #[allow(missing_docs)]
-    pub const MAX_TX_LOOPCOUNT: u16 =
-        max_from_register_spec!(u16, ch_tx_lim, CH_TX_LIM_SPEC, TX_LOOP_NUM_W);
+    pub const MAX_TX_LOOPCOUNT: u16 = max_from_width!(u16, 10);
 
     impl DynChannelAccess<Tx> {
         #[inline(always)]
@@ -2487,7 +2462,7 @@ mod chip_specific {
                 32767
             }
             _ => {
-                max_from_register_spec!(u16, ch_rx_conf0, CH_RX_CONF0_SPEC, IDLE_THRES_W)
+                max_from_width!(u16, 15)
             }
         }
     };
@@ -2757,8 +2732,7 @@ mod chip_specific {
     // documented in re-export below
     #[allow(missing_docs)]
     #[cfg(rmt_has_tx_loop_count)]
-    pub const MAX_TX_LOOPCOUNT: u16 =
-        max_from_register_spec!(u16, ch_tx_lim, CH_TX_LIM_SPEC, TX_LOOP_NUM_W);
+    pub const MAX_TX_LOOPCOUNT: u16 = max_from_width!(u16, 10);
 
     impl DynChannelAccess<Tx> {
         #[cfg(rmt_has_tx_loop_count)]
@@ -2980,8 +2954,7 @@ mod chip_specific {
 
     // documented in re-export below
     #[allow(missing_docs)]
-    pub const MAX_RX_IDLE_THRESHOLD: u16 =
-        max_from_register_spec!(u16, chconf0, CHCONF0_SPEC, IDLE_THRES_W);
+    pub const MAX_RX_IDLE_THRESHOLD: u16 = max_from_width!(u16, 16);
 
     impl DynChannelAccess<Rx> {
         #[inline(always)]

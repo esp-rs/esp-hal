@@ -385,7 +385,7 @@ impl Timer<'_> {
         self.timer as u8
     }
 
-    fn t(&self) -> &crate::pac::timg0::T {
+    fn t(&self) -> crate::pac::timg0::T {
         self.register_block().t(self.timer_number().into())
     }
 
