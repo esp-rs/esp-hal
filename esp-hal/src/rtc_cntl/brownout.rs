@@ -39,13 +39,8 @@
 //! let _brownout = BrownoutDetector::new(peripherals.LP_ANA, config)?;
 //! # {after_snippet}
 //! ```
-//!
-//! ## Implementation State
-//!
-//! - Only the ESP32-C6 is supported.
-//! - The brownout interrupt is not supported.
 
-use crate::{peripherals::LP_ANA, soc::regi2c};
+use crate::{RegisterToggle, peripherals::LP_ANA, soc::regi2c};
 
 /// The bit in `LP_ANA_FIB_ENABLE` that leaves mode1 under analog control while it is set.
 const FIB_BOD_MODE1: u32 = 1 << 1;
@@ -73,7 +68,7 @@ pub enum Threshold {
     Level5 = 5,
     /// 2.64 V.
     Level6 = 6,
-    /// 2.51 V, the ESP-IDF default.
+    /// 2.51 V.
     #[default]
     Level7 = 7,
 }
@@ -165,11 +160,8 @@ impl<'d> BrownoutDetector<'d> {
             w.bod_mode0_pd_rf_ena().bit(config.rf_power_down)
         });
 
-        // Pulse the counter clear, as ESP-IDF does.
         regs.bod_mode0_cntl()
-            .modify(|_, w| w.bod_mode0_cnt_clr().set_bit());
-        regs.bod_mode0_cntl()
-            .modify(|_, w| w.bod_mode0_cnt_clr().clear_bit());
+            .toggle(|w, bit| w.bod_mode0_cnt_clr().bit(bit));
 
         let system_reset = config.reset_level == ResetLevel::System;
         regs.bod_mode0_cntl().modify(|_, w| {
