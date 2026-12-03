@@ -147,6 +147,7 @@ pub(crate) fn reconfigure_pll(clocks: &mut ClockTree) {
     }
 }
 
+#[inline(always)]
 fn enable_pll_clk_impl(_clocks: &mut ClockTree, en: bool) {
     if en {
         PMU::regs().imm_hp_ck_power().write(|w| {
@@ -170,6 +171,25 @@ fn enable_pll_clk_impl(_clocks: &mut ClockTree, en: bool) {
         return;
     }
 
+    calibrate_bbpll();
+}
+
+/// Starts and calibrates the BBPLL, unless the CPU or MSPI already runs from it.
+#[cfg(code_in_psram)]
+#[inline(always)]
+fn enable_pll_clk_early_impl(clocks: &mut ClockTree) {
+    // The bootloader started and calibrated the BBPLL, and flash or the CPU runs from it.
+    let pcr = PCR::regs();
+    let cpu_uses_pll = pcr.sysclk_conf().read().soc_clk_sel().bits() >= 2;
+    let mspi_uses_pll = pcr.mspi_clk_conf().read().mspi_func_clk_sel().bits() == 2;
+    if !cpu_uses_pll && !mspi_uses_pll {
+        enable_pll_clk_impl(clocks, true);
+    }
+}
+
+/// Calibrates the BBPLL.
+#[inline(always)]
+fn calibrate_bbpll() {
     // Digital part - nothing to do here, PLL always runs at 480MHz
 
     // Analog part
@@ -735,6 +755,48 @@ impl TimgInstance {
                     TimgWdtClockConfig::PllF80m => 2,
                 })
             });
+    }
+}
+
+impl MspiInstance {
+    // MSPI_FUNCTION_CLOCK
+
+    fn enable_function_clock_impl(self, clocks: &mut ClockTree, en: bool) {
+        // Flash runs from this clock, so a release does not turn it off. The register changes only
+        // while the node is requested, because a request starts the new source first.
+        if en {
+            crate::psram::set_core_clock(unwrap!(clocks.mspi_function_clock[self as usize]));
+        }
+    }
+
+    fn configure_function_clock_impl(
+        self,
+        clocks: &mut ClockTree,
+        _old_config: Option<MspiFunctionClockConfig>,
+        new_config: MspiFunctionClockConfig,
+    ) {
+        if clocks.mspi_function_clock_refcount[self as usize] > 0 {
+            crate::psram::set_core_clock(new_config);
+        }
+    }
+
+    #[cfg(code_in_psram)]
+    #[inline(always)]
+    fn configure_function_clock_early_impl(
+        self,
+        _clocks: &mut ClockTree,
+        _config: MspiFunctionClockConfig,
+    ) {
+        // The request starts the source first, and then `enable_function_clock_early_impl` selects
+        // it.
+    }
+
+    #[cfg(code_in_psram)]
+    #[inline(always)]
+    fn enable_function_clock_early_impl(self, clocks: &mut ClockTree) {
+        if let Some(config) = clocks.mspi_function_clock[self as usize] {
+            crate::psram::set_core_clock(config);
+        }
     }
 }
 

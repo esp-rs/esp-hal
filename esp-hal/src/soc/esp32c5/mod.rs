@@ -38,7 +38,7 @@ pub(crate) fn pre_init() {
 
 /// Writes back a specific range of data in the cache.
 #[doc(hidden)]
-#[crate::ram]
+#[crate::ram(unstable(checked))]
 pub unsafe fn cache_writeback_addr(addr: u32, size: u32) {
     unsafe extern "C" {
         fn Cache_WriteBack_Addr(addr: u32, size: u32);
@@ -76,7 +76,7 @@ pub(crate) fn cache_writeback_all() {
 
 /// Invalidate a specific range of addresses in the cache.
 #[doc(hidden)]
-#[crate::ram]
+#[crate::ram(unstable(checked))]
 pub unsafe fn cache_invalidate_addr(addr: u32, size: u32) {
     unsafe extern "C" {
         fn Cache_Invalidate_Addr(addr: u32, size: u32);

@@ -14,6 +14,8 @@
 .init.rust : ALIGN(4)
 {
   KEEP(*(.init.rust));
-  . = ALIGN(4);
+  /* `.text` must follow without a gap. The image tool starts a new segment at a gap, and the
+     bootloader maps two segments. */
+  . = ALIGN(ALIGNOF(.text));
 } > BOOT_FLASH
 #ENDIF

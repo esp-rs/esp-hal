@@ -5,11 +5,11 @@ use crate::peripherals::{IO_MUX, SPI1};
 
 const CS_PSRAM_SEL: u8 = 1 << 1;
 
-const PSRAM_QUAD_CS_HOLD_VAL: u32 = 1;
-const PSRAM_QUAD_CS_SETUP_VAL: u32 = 1;
+const PSRAM_QUAD_CS_HOLD_VAL: u8 = 1;
+const PSRAM_QUAD_CS_SETUP_VAL: u8 = 1;
 
-const PSRAM_QUAD_CMD_LENGTH: u32 = 8;
-const PSRAM_QUAD_ADDR_LENGTH: u32 = 24;
+const PSRAM_QUAD_CMD_LENGTH: u8 = 8;
+const PSRAM_QUAD_ADDR_LENGTH: u8 = 24;
 
 // AP memory
 const PSRAM_RESET_EN: u16 = 0x66;
@@ -17,7 +17,7 @@ const PSRAM_RESET: u16 = 0x99;
 const PSRAM_DEVICE_ID: u16 = 0x9F;
 const PSRAM_QUAD_FAST_READ_QUAD: u32 = 0xEB;
 const PSRAM_QUAD_WRITE_QUAD: u32 = 0x38;
-const PSRAM_QUAD_FAST_READ_QUAD_DUMMY: u32 = 6;
+const PSRAM_QUAD_FAST_READ_QUAD_DUMMY: u8 = 6;
 
 #[derive(PartialEq)]
 #[allow(unused)]
@@ -37,6 +37,13 @@ pub(super) enum MspiTimingSpeedMode {
 }
 
 /// The result of the chip ID read in the PSRAM start-up.
+#[cfg_attr(
+    code_in_psram,
+    expect(
+        dead_code,
+        reason = "with code in PSRAM, the start-up cannot log the ID"
+    )
+)]
 pub(crate) enum ChipId {
     /// The configuration gives the size, so the start-up does not read the chip ID.
     NotRead,
@@ -172,18 +179,16 @@ unsafe extern "C" {
 #[ram(unstable(checked))]
 fn config_psram_spi_phases() {
     psram_ctrlr_ll_set_read_mode(PSRAM_CTRLR_LL_MSPI_ID_0, CommandMode::PsramCmdQpi);
-    psram_ctrlr_ll_set_wr_cmd(
+    psram_ctrlr_ll_set_wr_cmd::<PSRAM_QUAD_CMD_LENGTH>(
         PSRAM_CTRLR_LL_MSPI_ID_0,
-        PSRAM_QUAD_CMD_LENGTH,
         PSRAM_QUAD_WRITE_QUAD,
     );
-    psram_ctrlr_ll_set_rd_cmd(
+    psram_ctrlr_ll_set_rd_cmd::<PSRAM_QUAD_CMD_LENGTH>(
         PSRAM_CTRLR_LL_MSPI_ID_0,
-        PSRAM_QUAD_CMD_LENGTH,
         PSRAM_QUAD_FAST_READ_QUAD,
     );
-    psram_ctrlr_ll_set_addr_bitlen(PSRAM_CTRLR_LL_MSPI_ID_0, PSRAM_QUAD_ADDR_LENGTH);
-    psram_ctrlr_ll_set_rd_dummy(PSRAM_CTRLR_LL_MSPI_ID_0, PSRAM_QUAD_FAST_READ_QUAD_DUMMY);
+    psram_ctrlr_ll_set_addr_bitlen::<PSRAM_QUAD_ADDR_LENGTH>(PSRAM_CTRLR_LL_MSPI_ID_0);
+    psram_ctrlr_ll_set_rd_dummy::<PSRAM_QUAD_FAST_READ_QUAD_DUMMY>(PSRAM_CTRLR_LL_MSPI_ID_0);
     psram_ctrlr_ll_set_cs_pin(PSRAM_CTRLR_LL_MSPI_ID_0, PsramLlCsIdT::PsramLlCsId1);
 }
 
@@ -435,8 +440,8 @@ fn psram_enable_qio_mode_spi1() {
 
 #[ram(unstable(checked))]
 fn psram_set_cs_timing() {
-    psram_ctrlr_ll_set_cs_hold(PSRAM_CTRLR_LL_MSPI_ID_0, PSRAM_QUAD_CS_HOLD_VAL);
-    psram_ctrlr_ll_set_cs_setup(PSRAM_CTRLR_LL_MSPI_ID_0, PSRAM_QUAD_CS_SETUP_VAL);
+    psram_ctrlr_ll_set_cs_hold::<PSRAM_QUAD_CS_HOLD_VAL>(PSRAM_CTRLR_LL_MSPI_ID_0);
+    psram_ctrlr_ll_set_cs_setup::<PSRAM_QUAD_CS_SETUP_VAL>(PSRAM_CTRLR_LL_MSPI_ID_0);
     // #if CONFIG_SPIRAM_ECC_ENABLE
     //     psram_ctrlr_ll_set_ecc_cs_hold(PSRAM_CTRLR_LL_MSPI_ID_0,
     // PSRAM_QUAD_CS_ECC_HOLD_TIME_VAL); #endif

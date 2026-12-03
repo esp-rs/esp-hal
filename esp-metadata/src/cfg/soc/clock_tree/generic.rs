@@ -21,6 +21,7 @@ use crate::{
             Bounds,
             ClockTreeNodeType,
             ConfiguresExpression,
+            EarlyInit,
             Expression,
             RejectExpression,
             RootSource,
@@ -117,6 +118,13 @@ pub struct Generic {
     #[serde(default)]
     wake_locking: bool,
 
+    /// Generate `<node>_early_init_<source>` for each source that can start early, as on a
+    /// multiplexer. The node must have a source parameter.
+    ///
+    /// Not supported with `reject` or `wake_locking`.
+    #[serde(default)]
+    early_init: EarlyInit,
+
     /// Optional `#[cfg(...)]` expression. The node is omitted when the condition is false.
     #[serde(default)]
     cfg: Option<String>,
@@ -143,6 +151,88 @@ impl Generic {
 
     pub(crate) fn set_always_on(&mut self, always_on: bool) {
         self.always_on = always_on;
+    }
+}
+
+impl Generic {
+    /// Generates one function for each source. A `match` on the source would also call the request
+    /// of a source that cannot start early.
+    fn early_init_variant_functions(
+        &self,
+        instance: &ClockTreeNodeInstance,
+        tree: &ProcessedClockData,
+        variants: &[MultiplexerVariant],
+    ) -> Result<TokenStream> {
+        let name = instance.name_str();
+        let source_param = self.clock_source_parameter();
+        let source_field = format_ident!("{source_param}");
+        let source_ty = self.param_type_name(instance, source_param);
+        let ty_name = instance.config_type_name();
+        let receiver = instance.properties.receiver();
+        let config_field = instance.properties.indexed_config_accessor();
+        let hal_impl = instance.early_configure_impl_name();
+        let cache_name = instance.freq_cache_static_name();
+        let cache = if instance.properties.receiver.is_some() {
+            quote! { #cache_name[self as usize] }
+        } else {
+            quote! { #cache_name }
+        };
+        let mut functions = vec![];
+        for variant in variants {
+            let upstream = instance.resolve_node(tree, &variant.outputs);
+            let (Some(source), Some(frequency)) = (
+                upstream.early_request_call(instance)?,
+                upstream.early_frequency_expr(tree),
+            ) else {
+                continue;
+            };
+            let mut variables = HashMap::new();
+            variables.insert(
+                source_param,
+                Operand::new(frequency, instance.upstream_bounds(tree, &variant.outputs)),
+            );
+            for (var, param) in self.params.iter() {
+                if let NodeParameter::Value(values) = param {
+                    let param_fn = format_ident!("{var}");
+                    variables.insert(
+                        var.as_str(),
+                        Operand::new(quote! { config.#param_fn() }, values.bounds()),
+                    );
+                }
+            }
+            let output = self.output.to_rust(variables, instance, tree);
+            let cache_store = (!instance.skips_frequency_cache(tree)).then(|| {
+                quote! { #cache.store(#output, ::core::sync::atomic::Ordering::Release); }
+            });
+            let variant_name = variant.config_enum_variant_name();
+            let fn_name =
+                instance.suffix_function(&format!("early_init_{}", variant.name.to_lowercase()));
+            let cfg_attr = variant.cfg_attr();
+            let early_cfg_attrs = instance.early_cfg_attrs();
+            let request = instance.early_request_body(source);
+            let doc = format!(
+                " Configures `{name}` with `{}` as its source and requests it before `main`. See `ClockTree::unlocked`.",
+                variant.outputs
+            );
+            functions.push(quote! {
+                #early_cfg_attrs
+                #cfg_attr
+                #[doc = #doc]
+                #[inline(always)]
+                pub(crate) fn #fn_name(#(#receiver,)* clocks: &mut ClockTree, config: #ty_name) {
+                    let config = #ty_name { #source_field: #source_ty::#variant_name, ..config };
+                    #config_field = Some(config);
+                    #cache_store
+                    #(#receiver.)* #hal_impl(clocks, config);
+                    #request
+                }
+            });
+        }
+        anyhow::ensure!(
+            !functions.is_empty(),
+            "Clock node `{name}`: no source of this `early_init` node can start early"
+        );
+        Ok(quote! { #(#functions)* })
     }
 }
 
@@ -187,6 +277,26 @@ impl ClockTreeNodeType for Generic {
 
     fn wake_locking(&self) -> bool {
         self.wake_locking
+    }
+
+    fn early_init(&self) -> EarlyInit {
+        self.early_init.clone()
+    }
+
+    fn early_init_functions(
+        &self,
+        instance: &ClockTreeNodeInstance,
+        tree: &ProcessedClockData,
+    ) -> Result<TokenStream> {
+        let name = instance.name_str();
+        anyhow::ensure!(
+            self.reject.is_none(),
+            "Clock node `{name}`: `early_init` is not supported with `reject`"
+        );
+        let ClockSource::Mux(variants) = self.upstream_clocks() else {
+            anyhow::bail!("Clock node `{name}`: `early_init` needs a source parameter");
+        };
+        self.early_init_variant_functions(instance, tree, variants)
     }
 
     fn rustc_cfg(&self) -> Option<&str> {
@@ -814,9 +924,11 @@ impl ClockTreeNodeType for Generic {
             let param_ty = self.param_type_name(instance, param_name);
             let param_name = format_ident!("{param_name}");
 
+            // The `early_init` functions call the accessors, and must not call into `.text`.
             match param {
                 NodeParameter::Value(_) => {
                     quote! {
+                        #[inline(always)]
                         pub fn #param_name(self) -> u32 {
                             self.#param_name as u32
                         }

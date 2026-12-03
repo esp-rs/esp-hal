@@ -151,39 +151,55 @@ define_regi2c! {
     }
 }
 
-fn regi2c_enable_block(block: u8) -> usize {
+const I2C_MST_ANA_CONF1_M: u32 = 0x00FFFFFF;
+/// The distance from a block's bit in `ana_conf1` to its bit in `ana_conf2`.
+const CONF2_MST_SEL_SHIFT: u32 = 2;
+
+/// Returns the `ana_conf1` bit of `block`, or 0 for an unknown block.
+///
+/// The function is inlined, so that `block` is a constant. With a variable `block`, the `match` can
+/// use a jump table in flash.
+#[inline(always)]
+fn block_mask(block: u8) -> u32 {
+    match block {
+        v if v == REGI2C_BIAS.master => 1 << 6,
+        v if v == REGI2C_BBPLL.master => 1 << 7,
+        v if v == REGI2C_ULP_CAL.master => 1 << 8,
+        v if v == REGI2C_SAR_I2C.master => 1 << 9,
+        v if v == REGI2C_DIG_REG.master => 1 << 10,
+        _ => 0,
+    }
+}
+
+#[inline(always)]
+fn regi2c_enable_block(bit_mask: u32) -> usize {
     MODEM_LPCON::regs()
         .clk_conf()
         .modify(|_, w| w.clk_i2c_mst_en().set_bit());
 
     // Before config I2C register, enable corresponding slave.
-    let i2c_sel_bits = I2C_ANA_MST::regs().ana_conf2().read();
-    let i2c_sel = match block {
-        v if v == REGI2C_BBPLL.master => i2c_sel_bits.bbpll_mst_sel().bit_is_set(),
-        v if v == REGI2C_BIAS.master => i2c_sel_bits.bias_mst_sel().bit_is_set(),
-        v if v == REGI2C_DIG_REG.master => i2c_sel_bits.dig_reg_mst_sel().bit_is_set(),
-        v if v == REGI2C_ULP_CAL.master => i2c_sel_bits.ulp_cal_mst_sel().bit_is_set(),
-        v if v == REGI2C_SAR_I2C.master => i2c_sel_bits.sar_i2c_mst_sel().bit_is_set(),
-        _ => unreachable!(),
-    };
-    I2C_ANA_MST::regs().ana_conf1().write(|w| unsafe {
-        const I2C_MST_ANA_CONF1_M: u32 = 0x00FFFFFF;
-        w.bits(I2C_MST_ANA_CONF1_M);
-        match block {
-            v if v == REGI2C_BBPLL.master => w.bbpll_rd().clear_bit(),
-            v if v == REGI2C_BIAS.master => w.bias_rd().clear_bit(),
-            v if v == REGI2C_DIG_REG.master => w.dig_reg_rd().clear_bit(),
-            v if v == REGI2C_ULP_CAL.master => w.ulp_cal_rd().clear_bit(),
-            v if v == REGI2C_SAR_I2C.master => w.sar_i2c_rd().clear_bit(),
-            _ => unreachable!(),
-        }
-    });
+    let conf2 = I2C_ANA_MST::regs().ana_conf2().read().bits();
+    let i2c_sel = conf2 & (bit_mask << CONF2_MST_SEL_SHIFT) != 0;
+    I2C_ANA_MST::regs()
+        .ana_conf1()
+        .write(|w| unsafe { w.bits(I2C_MST_ANA_CONF1_M & !bit_mask) });
 
     if i2c_sel { 0 } else { 1 }
 }
 
+#[inline(always)]
 pub(crate) fn regi2c_read(block: u8, _host_id: u8, reg_add: u8) -> u8 {
-    let master = regi2c_enable_block(block);
+    read(block_mask(block), block, reg_add)
+}
+
+#[inline(always)]
+pub(crate) fn regi2c_write(block: u8, _host_id: u8, reg_add: u8, data: u8) {
+    write(block_mask(block), block, reg_add, data)
+}
+
+#[cfg_attr(code_in_psram, crate::ram(unstable(checked)))]
+fn read(bit_mask: u32, block: u8, reg_add: u8) -> u8 {
+    let master = regi2c_enable_block(bit_mask);
 
     while I2C_ANA_MST::regs().i2c_ctrl(master).read().busy().bit() {}
 
@@ -197,8 +213,9 @@ pub(crate) fn regi2c_read(block: u8, _host_id: u8, reg_add: u8) -> u8 {
     I2C_ANA_MST::regs().i2c_ctrl(master).read().data().bits()
 }
 
-pub(crate) fn regi2c_write(block: u8, _host_id: u8, reg_add: u8, data: u8) {
-    let master = regi2c_enable_block(block);
+#[cfg_attr(code_in_psram, crate::ram(unstable(checked)))]
+fn write(bit_mask: u32, block: u8, reg_add: u8, data: u8) {
+    let master = regi2c_enable_block(bit_mask);
 
     I2C_ANA_MST::regs().i2c_ctrl(master).write(|w| unsafe {
         w.slave_addr().bits(block);

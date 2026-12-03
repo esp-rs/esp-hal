@@ -1,4 +1,4 @@
-//! Code in PSRAM: the firmware's code and read-only data run from the PSRAM window.
+//! Code in PSRAM: the firmware's code and read-only data run from PSRAM.
 
 //% CHIP_FILTER: psram_supports_code_in_psram
 //% ENV: ESP_HAL_CONFIG_CODE_IN_PSRAM=true
@@ -142,6 +142,26 @@ fn assert_pattern(words: &[u32], seed: u32, what: &str) {
     assert_eq!(first_difference, None, "{what}: the pattern differs");
 }
 
+/// Returns whether flash MMU entry `i` maps flash, and whether it maps PSRAM.
+fn mapping(i: u32) -> (bool, bool) {
+    let spi0 = esp_hal::peripherals::SPI0::regs();
+    spi0.mmu_item_index().write(|w| unsafe { w.bits(i) });
+    let entry = spi0.mmu_item_content().read();
+    let psram = cfg_select! {
+        // This MMU maps only flash.
+        psram_separate_window => false,
+        _ => entry.access_spiram().bit_is_set(),
+    };
+    let valid = entry.valid().bit_is_set();
+    (valid && !psram, valid && psram)
+}
+
+/// Asserts that no MMU entry maps flash, as after the start-up.
+fn assert_no_flash_mapped(after: &str) {
+    let mapped = (0..property!("mmu.entry_num")).find(|&i| mapping(i).0);
+    assert_eq!(mapped, None, "an entry maps flash after {after}");
+}
+
 #[embedded_test::tests(default_timeout = 5)]
 mod tests {
     use core::ptr::{addr_of, addr_of_mut};
@@ -169,11 +189,17 @@ mod tests {
     use super::*;
 
     const WINDOW: u32 = property!("psram.extmem_origin");
-    const WINDOW_SIZE: u32 = property!("mmu.entry_num") * property!("mmu.page_size");
+    const PAGE: u32 = property!("mmu.page_size");
+    const ENTRIES: u32 = property!("mmu.entry_num");
     const PATTERN: u32 = 0xA5C3_5A3C;
 
     fn in_window(addr: u32) -> bool {
-        (WINDOW..WINDOW + WINDOW_SIZE).contains(&addr)
+        (WINDOW..WINDOW + ENTRIES * PAGE).contains(&addr)
+    }
+
+    /// Returns whether the code or data at `addr` comes from PSRAM.
+    fn in_psram(addr: u32) -> bool {
+        in_window(addr) && (cfg!(psram_separate_window) || mapping((addr - WINDOW) / PAGE).1)
     }
 
     /// Writes a distinct word at offset 0 and at each power-of-two word offset of the `words` at
@@ -202,8 +228,8 @@ mod tests {
     fn test_code_and_rodata_in_psram() {
         let _peripherals = esp_hal::init(esp_hal::Config::default());
 
-        assert!(in_window(in_text as *const () as u32));
-        assert!(in_window(addr_of!(RODATA) as u32));
+        assert!(in_psram(in_text as *const () as u32));
+        assert!(in_psram(addr_of!(RODATA) as u32));
         assert_eq!(in_text(), 0x5053_524D);
     }
 
@@ -244,10 +270,8 @@ mod tests {
         let (start, size) = psram.raw_parts();
         // The heap starts at the page after the code and the statics, as the linker placed them.
         let used = (addr_of!(_psram_code_end) as u32).max(addr_of!(_psram_bss_end) as u32);
-        assert_eq!(
-            start as u32,
-            used.next_multiple_of(property!("mmu.page_size"))
-        );
+        assert_eq!(start as u32, used.next_multiple_of(PAGE));
+        assert!(in_psram(start as u32));
         // `Psram::size` is the whole chip.
         assert!(psram.size().is_power_of_two());
 
@@ -267,7 +291,7 @@ mod tests {
     /// function reads zeros only if the start-up zeroed the static.
     fn assert_psram_bss_zeroed_then_write() {
         let start = addr_of!(PSRAM_BSS) as u32;
-        assert!(in_window(start));
+        assert!(in_psram(start));
         assert!(start >= addr_of!(_psram_code_end) as u32);
 
         let words = unsafe { &mut *addr_of_mut!(PSRAM_BSS) };
@@ -299,8 +323,8 @@ mod tests {
         let words = unsafe { &mut *addr_of_mut!(PSRAM_DATA) };
         let bytes = unsafe { &mut (*addr_of_mut!(DMA_DATA)).0 };
         let code_end = addr_of!(_psram_code_end) as u32;
-        assert!(in_window(words.as_ptr() as u32));
-        assert!(in_window(bytes.as_ptr() as u32));
+        assert!(in_psram(words.as_ptr() as u32));
+        assert!(in_psram(bytes.as_ptr() as u32));
         assert!(words.as_ptr_range().end as u32 <= code_end);
         assert!(bytes.as_ptr_range().end as u32 <= code_end);
 
@@ -349,7 +373,7 @@ mod tests {
             .unwrap();
 
         let source = unsafe { &mut (*addr_of_mut!(DMA_SOURCE)).0 };
-        assert!(in_window(source.as_ptr() as u32));
+        assert!(in_psram(source.as_ptr() as u32));
         for (i, byte) in source.iter_mut().enumerate() {
             *byte = (i as u8).wrapping_mul(31).wrapping_add(7);
         }
@@ -414,7 +438,7 @@ mod tests {
         critical_section::with(|cs| SWINT.borrow_ref(cs).as_ref().unwrap().raise());
 
         while INTERRUPTS.load(Ordering::Relaxed) == 0 {}
-        assert!(in_window(swint_handler as *const () as u32));
+        assert!(in_psram(swint_handler as *const () as u32));
     }
 
     /// The MPLL rate in the hardware: 40 MHz × (feedback divider + 1) / 2.
@@ -502,16 +526,7 @@ mod tests {
     #[test]
     fn test_no_flash_page_mapped() {
         let _peripherals = esp_hal::init(esp_hal::Config::default());
-        let spi0 = esp_hal::peripherals::SPI0::regs();
-
-        for i in 0..property!("mmu.entry_num") {
-            spi0.mmu_item_index().write(|w| unsafe { w.bits(i) });
-            assert!(
-                !spi0.mmu_item_content().read().valid().bit_is_set(),
-                "entry {} is mapped",
-                i
-            );
-        }
+        assert_no_flash_mapped("the start-up");
     }
 
     // Fails if the clock tree, which light sleep reads, loses the start-up's MPLL rate when the
@@ -604,17 +619,6 @@ mod flash_operations {
     use esp_hal::flash::{Config, Error, Flash};
 
     use super::*;
-
-    /// Asserts that no MMU entry maps flash, as after the start-up. On the ESP32-S31, this MMU maps
-    /// only flash.
-    fn assert_no_flash_mapped(after: &str) {
-        let spi0 = esp_hal::peripherals::SPI0::regs();
-        let mapped = (0..property!("mmu.entry_num")).find(|&i| {
-            spi0.mmu_item_index().write(|w| unsafe { w.bits(i) });
-            spi0.mmu_item_content().read().valid().bit_is_set()
-        });
-        assert_eq!(mapped, None, "an entry maps flash after {after}");
-    }
 
     // Fails if a page stays mapped, or its cache lines stay: the second `read_encrypted` returns
     // the old words.

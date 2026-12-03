@@ -86,9 +86,8 @@ mod unified_main;
 /// - `uncached`: Use internal SRAM through the L1-bypass address range. The CPU does not cache this
 ///   memory. Only available on ESP32-P4.
 /// - `psram`: Use PSRAM. The start-up copies the initializer of the `static` into PSRAM, or zeroes
-///   the `static` with `zeroed`. Needs the `code-in-psram` option of esp-hal, and a chip whose
-///   PSRAM has its own address window, such as the ESP32-S31. If the statics do not fit in PSRAM,
-///   the start-up stops.
+///   the `static` with `zeroed`. Needs the `code-in-psram` option of esp-hal. If the statics do not
+///   fit in PSRAM, the start-up stops.
 ///
 /// Using both `rtc_fast` and `rtc_slow`, or `persistent` and `zeroed`, together is an error.
 /// `checked` on a `static`, or with `rtc_fast` or `rtc_slow`, is also an error. `psram` with
