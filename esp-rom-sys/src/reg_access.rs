@@ -37,5 +37,5 @@ pub(crate) use esp32s31 as pac;
 
 /// Get a peripheral register block reference from the PAC.
 macro_rules! regs {
-    ($P:ident) => {{ unsafe { &*$crate::reg_access::pac::$P::ptr() } }};
+    ($P:ident) => {{ $crate::reg_access::pac::$P::regs() }};
 }

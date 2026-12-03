@@ -71,9 +71,9 @@ pub(crate) fn disable_apm_filters() {
 ///
 /// Offsets match `bootloader_init_mem` in ESP-IDF's `bootloader_mem.c`.
 fn open_peri_pms() {
-    write_pms_ctrl_range(pac::LP_PERI_PMS::PTR as usize, 0x00, 0x70);
-    write_pms_ctrl_range(pac::HP_PERI0_PMS::PTR as usize, 0x00, 0x78);
-    write_pms_ctrl_range(pac::HP_PERI1_PMS::PTR as usize, 0x00, 0x98);
+    write_pms_ctrl_range(pac::LP_PERI_PMS::ADDRESS, 0x00, 0x70);
+    write_pms_ctrl_range(pac::HP_PERI0_PMS::ADDRESS, 0x00, 0x78);
+    write_pms_ctrl_range(pac::HP_PERI1_PMS::ADDRESS, 0x00, 0x98);
 }
 
 fn write_pms_ctrl_range(base: usize, start: usize, end: usize) {
