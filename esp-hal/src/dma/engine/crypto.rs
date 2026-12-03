@@ -2,7 +2,6 @@ use enumset::EnumSet;
 use portable_atomic::{AtomicBool, Ordering};
 
 use crate::{
-    RegisterToggle,
     asynch::AtomicWaker,
     dma::{
         BurstSize,

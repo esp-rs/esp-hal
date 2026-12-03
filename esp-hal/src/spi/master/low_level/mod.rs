@@ -949,7 +949,8 @@ impl Driver {
 
 impl PartialEq for Info {
     fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(self.register_block, other.register_block)
+        // SAFETY: `register_block` points at an immutable register block.
+        unsafe { *self.register_block == *other.register_block }
     }
 }
 
@@ -967,7 +968,7 @@ for_each_spi_master! {
                 }
 
                 static INFO: Info = Info {
-                    register_block: crate::peripherals::$peri::ptr(),
+                    register_block: crate::peripherals::$peri::regs(),
                     peripheral: crate::system::Peripheral::$sys,
                     async_handler: irq_handler,
                     sclk: OutputSignal::$sclk,

@@ -5,11 +5,7 @@
 
 use embedded_can::{ExtendedId, Id, StandardId};
 
-use crate::pac::twai0::{
-    RegisterBlock,
-    mode_settings::{MODE_SETTINGS_SPEC, RTRTH_W},
-    tx_priority::{TX_PRIORITY_SPEC, TXT1P_W},
-};
+use crate::pac::twai0::RegisterBlock;
 
 /// Words in a frame buffer: 1 format + 1 identifier + 2 timestamp + 16 data.
 pub(super) const FRAME_WORDS: usize = 20;
@@ -32,11 +28,11 @@ const fn field_max(width: u8) -> u8 {
     ((1u16 << width) - 1) as u8
 }
 
-/// Largest retransmission limit the `RTRTH` field can hold.
-pub const MAX_RETRANSMIT_LIMIT: u8 = field_max(<RTRTH_W<'static, MODE_SETTINGS_SPEC>>::WIDTH);
+/// Largest retransmission limit the 4-bit `RTRTH` field can hold.
+pub const MAX_RETRANSMIT_LIMIT: u8 = field_max(4);
 
-/// Largest TX buffer priority the `TXTnP` fields can hold.
-pub const MAX_TX_PRIORITY: u8 = field_max(<TXT1P_W<'static, TX_PRIORITY_SPEC>>::WIDTH);
+/// Largest TX buffer priority the 3-bit `TXTnP` fields can hold.
+pub const MAX_TX_PRIORITY: u8 = field_max(3);
 
 /// Hardware limits for one set of bit timing parameters.
 ///
