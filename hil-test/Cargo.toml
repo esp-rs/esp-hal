@@ -135,7 +135,8 @@ embedded-can       = "0.4.1"
 embedded-hal-async = "1.0.0"
 esp-alloc          = { path = "../esp-alloc", optional = true }
 esp-bootloader-esp-idf = { path = "../esp-bootloader-esp-idf" }
-esp-hal            = { path = "../esp-hal" }
+# The shared test setup disables the watchdogs through unstable register access.
+esp-hal            = { path = "../esp-hal", features = ["unstable"] }
 esp-metadata-generated = { path = "../esp-metadata-generated" }
 esp-log       = { path = "../esp-log", default-features = false, features = ["defmt"], optional = true }
 esp-rtos           = { path = "../esp-rtos", optional = true }
@@ -189,11 +190,10 @@ esp-metadata-generated = { path = "../esp-metadata-generated", features = ["buil
 
 [features]
 default = ["log-serial"]
-unstable = ["esp-hal/unstable"]
+unstable = ["esp-hal/unstable", "esp-bootloader-esp-idf/unstable-hal"]
 esp-rtos = ["dep:esp-rtos"]
 
-# Logs on the serial port of the probe. Only tests that enable `unstable` log, because the
-# logger uses the unstable UART and USB-Serial-JTAG drivers.
+# Logs on the serial port of the probe. Only tests that enable `unstable` log.
 log-serial = ["dep:esp-log", "defmt"]
 # Logs over RTT, for the tests that use UART0 or the USB-Serial-JTAG port. Disable `log-serial`.
 log-rtt = ["dep:rtt-target", "defmt"]
