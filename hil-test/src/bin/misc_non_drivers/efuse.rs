@@ -53,19 +53,26 @@ mod tests {
         }
     }
 
-    /// Derived interfaces (AP, BT) must have the locally-administered bit set.
+    /// The AP MAC must have the locally-administered bit set.
+    #[cfg(soc_has_wifi)]
     #[test]
-    fn derived_macs_have_local_admin_bit() {
-        #[cfg(soc_has_wifi)]
-        {
-            let ap = efuse::interface_mac_address(InterfaceMacAddress::AccessPoint);
-            assert_ne!(ap.as_bytes()[0] & 0x02, 0);
+    fn ap_mac_has_local_admin_bit() {
+        let ap = efuse::interface_mac_address(InterfaceMacAddress::AccessPoint);
+        assert_ne!(ap.as_bytes()[0] & 0x02, 0);
+    }
+
+    /// The BT MAC is the controller's public address, so it must keep the base MAC's OUI: the
+    /// base MAC on chips without Wi-Fi, and base + 2 in the last octet on chips with Wi-Fi.
+    #[cfg(soc_has_bt)]
+    #[test]
+    fn bt_mac_is_universal() {
+        let mut expected: [u8; 6] = efuse::base_mac_address().as_bytes().try_into().unwrap();
+        if cfg!(soc_has_wifi) {
+            expected[5] = expected[5].wrapping_add(2);
         }
-        #[cfg(soc_has_bt)]
-        {
-            let bt = efuse::interface_mac_address(InterfaceMacAddress::Bluetooth);
-            assert_ne!(bt.as_bytes()[0] & 0x02, 0);
-        }
+
+        let bt = efuse::interface_mac_address(InterfaceMacAddress::Bluetooth);
+        assert_eq!(bt.as_bytes(), &expected);
     }
 
     /// Exercises the override flow using unstable helpers:
