@@ -1,14 +1,12 @@
 //! PSRAM driver for ESP32-S31.
 
-use super::PsramSize;
+pub(crate) use oct_hex::low_speed;
+
 use crate::{
     clock::ll::{ClockTree, MpllClkConfig, PsramFunctionClockConfig, PsramInstance},
     peripherals::{HP_SYS_CLKRST, MEMSPI2},
+    psram::{PsramSize, oct_hex},
 };
-
-mod oct_hex;
-
-pub(crate) use oct_hex::low_speed;
 
 /// PSRAM configuration.
 ///
@@ -170,7 +168,7 @@ fn start_chip(timing: &PsramTimingParams) {
 
 #[cfg(not(code_in_psram))]
 pub(crate) fn map_psram(config: PsramConfig) -> core::ops::Range<usize> {
-    let start = super::EXTMEM_ORIGIN;
+    let start = crate::psram::EXTMEM_ORIGIN;
     start..start + config.size.get()
 }
 
@@ -305,8 +303,8 @@ fn retime_mr_registers(old_rd_dummy_bits: u8, new: &PsramTimingParams) {
 #[cfg(code_in_psram)]
 pub(crate) use start::*;
 
-/// The chip's parts of the start-up in [`super::code_in_psram`]. Every function here must be
-/// inlined into `code_in_psram::start`, because `.text` and `.rodata` are not in PSRAM yet.
+/// The chip's parts of the start-up in [`crate::psram::code_in_psram`]. Every function here must
+/// be inlined into `code_in_psram::start`, because `.text` and `.rodata` are not in PSRAM yet.
 #[cfg(code_in_psram)]
 mod start {
     use super::*;

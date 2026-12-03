@@ -2,6 +2,10 @@
 //! of a running PSRAM calls some functions here with the caches suspended. Both sets are
 //! `inline(always)`, and must not panic or log.
 
+#[cfg_attr(esp32p4, path = "esp32p4.rs")]
+#[cfg_attr(esp32s31, path = "esp32s31.rs")]
+pub(crate) mod chip;
+
 use crate::{
     pac::{generic::Reg, iomux_mspi_pin::psram_d_pin0::PSRAM_D_PIN0_SPEC},
     peripherals::{IOMUX_MSPI_PIN, MEMSPI2, MEMSPI3},

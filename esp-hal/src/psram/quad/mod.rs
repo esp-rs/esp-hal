@@ -1,7 +1,12 @@
 use procmacros::ram;
 
-use super::{PsramConfig, PsramLlCsIdT, PsramSize, ctrlr_ll::*};
-use crate::peripherals::{IO_MUX, SPI1};
+use self::chip::{PsramConfig, PsramLlCsIdT, ctrlr_ll::*};
+use crate::{
+    peripherals::{IO_MUX, SPI1},
+    psram::PsramSize,
+};
+
+pub(crate) mod chip;
 
 const CS_PSRAM_SEL: u8 = 1 << 1;
 
@@ -49,7 +54,7 @@ pub(crate) enum ChipId {
 // Logging code is in flash, so the start-up does not log. The caller logs the result.
 #[ram(unstable(checked))]
 pub(crate) fn psram_init(
-    config: &mut super::PsramConfig,
+    config: &mut PsramConfig,
     low_speed_clock_reg: u32,
     flash_clock_reg: u32,
     psram_clock_reg: u32,
@@ -201,8 +206,8 @@ fn mspi_timing_enter_high_speed_mode(
     flash_clock_reg: u32,
     psram_clock_reg: u32,
 ) {
-    super::mspi_timing_config_set_flash_clock(flash_clock_reg);
-    super::mspi_timing_config_set_psram_clock(psram_clock_reg);
+    chip::mspi_timing_config_set_flash_clock(flash_clock_reg);
+    chip::mspi_timing_config_set_psram_clock(psram_clock_reg);
 
     #[cfg(psram_has_timing_tuning)]
     if config.ram_frequency.need_timing_tuning() {
@@ -439,24 +444,24 @@ fn psram_set_cs_timing() {
 #[ram(unstable(checked))]
 fn psram_gpio_config() {
     // CS1
-    let cs1_io: u8 = super::PSRAM_CS_IO;
-    if cs1_io == super::SPI_CS1_GPIO_NUM {
+    let cs1_io: u8 = chip::PSRAM_CS_IO;
+    if cs1_io == chip::SPI_CS1_GPIO_NUM {
         unsafe {
             IO_MUX::regs()
                 .gpio(cs1_io as usize)
-                .modify(|_, w| w.mcu_sel().bits(super::FUNC_SPICS1_SPICS1));
+                .modify(|_, w| w.mcu_sel().bits(chip::FUNC_SPICS1_SPICS1));
         }
     } else {
         unsafe {
-            esp_rom_gpio_connect_out_signal(cs1_io, super::SPICS1_OUT_IDX, false, false);
+            esp_rom_gpio_connect_out_signal(cs1_io, chip::SPICS1_OUT_IDX, false, false);
 
             IO_MUX::regs()
                 .gpio(cs1_io as usize)
-                .modify(|_, w| w.mcu_sel().bits(super::PIN_FUNC_GPIO));
+                .modify(|_, w| w.mcu_sel().bits(chip::PIN_FUNC_GPIO));
         }
     }
 
-    let wp_io: u8 = super::PSRAM_SPIWP_SD3_IO;
+    let wp_io: u8 = chip::PSRAM_SPIWP_SD3_IO;
     // SOC_SPI_MEM_SUPPORT_CONFIG_GPIO_BY_EFUSE not supported
 
     // This ROM function will init both WP and HD pins.
@@ -480,8 +485,8 @@ fn mspi_timing_enter_low_speed_mode(low_speed_clock_reg: u32) {
     // Currently we only need to change these clocks on chips with timing tuning
     // Should be extended to other no-timing-tuning chips if needed. e.g.:
     // we still need to turn down Flash / PSRAM clock speed at a certain period of time
-    super::mspi_timing_config_set_flash_clock(low_speed_clock_reg);
-    super::mspi_timing_config_set_psram_clock(low_speed_clock_reg);
+    chip::mspi_timing_config_set_flash_clock(low_speed_clock_reg);
+    chip::mspi_timing_config_set_psram_clock(low_speed_clock_reg);
 
     #[cfg(psram_has_timing_tuning)]
     {
@@ -498,7 +503,7 @@ fn mspi_timing_enter_low_speed_mode(low_speed_clock_reg: u32) {
 mod tuning {
     use procmacros::ram;
 
-    use super::super::tuning::{
+    use super::chip::tuning::{
         mspi_timing_ll_set_flash_din_mode,
         mspi_timing_ll_set_flash_din_num,
         mspi_timing_ll_set_flash_extra_dummy,

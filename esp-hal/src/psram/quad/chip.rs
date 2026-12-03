@@ -1,37 +1,37 @@
 use core::ops::Range;
 
-use super::{EXTMEM_ORIGIN, PsramSize};
+use procmacros::ram;
+
 use crate::{
     peripherals::{CACHE, SPI0, SPI1},
-    psram::implem::quad::MspiTimingSpeedMode,
+    psram::{
+        EXTMEM_ORIGIN,
+        PsramSize,
+        quad::{self, CommandMode, MspiTimingSpeedMode},
+    },
 };
 
-mod quad;
-
-use procmacros::ram;
-use quad::CommandMode;
-
-const FUNC_SPICS1_SPICS1: u8 = 0;
-const PIN_FUNC_GPIO: u8 = 1;
+pub(super) const FUNC_SPICS1_SPICS1: u8 = 0;
+pub(super) const PIN_FUNC_GPIO: u8 = 1;
 
 cfg_select! {
     esp32c61 => {
-        const PSRAM_CS_IO: u8 = 14;
-        const SPI_CS1_GPIO_NUM: u8 = 14;
-        const SPICS1_OUT_IDX: u8 = 102;
-        const PSRAM_SPIWP_SD3_IO: u8 = 17;
+        pub(super) const PSRAM_CS_IO: u8 = 14;
+        pub(super) const SPI_CS1_GPIO_NUM: u8 = 14;
+        pub(super) const SPICS1_OUT_IDX: u8 = 102;
+        pub(super) const PSRAM_SPIWP_SD3_IO: u8 = 17;
     }
     esp32c5 => {
-        const PSRAM_CS_IO: u8 = 15;
-        const SPI_CS1_GPIO_NUM: u8 = 15;
-        const SPICS1_OUT_IDX: u8 = 101;
-        const PSRAM_SPIWP_SD3_IO: u8 = 18;
+        pub(super) const PSRAM_CS_IO: u8 = 15;
+        pub(super) const SPI_CS1_GPIO_NUM: u8 = 15;
+        pub(super) const SPICS1_OUT_IDX: u8 = 101;
+        pub(super) const PSRAM_SPIWP_SD3_IO: u8 = 18;
     }
     esp32h4 => {
-        const PSRAM_CS_IO: u8 = 6;
-        const SPI_CS1_GPIO_NUM: u8 = 6;
-        const SPICS1_OUT_IDX: u8 = 102;
-        const PSRAM_SPIWP_SD3_IO: u8 = 9;
+        pub(super) const PSRAM_CS_IO: u8 = 6;
+        pub(super) const SPI_CS1_GPIO_NUM: u8 = 6;
+        pub(super) const SPICS1_OUT_IDX: u8 = 102;
+        pub(super) const PSRAM_SPIWP_SD3_IO: u8 = 9;
     }
     _ => {}
 }
@@ -43,7 +43,7 @@ pub(crate) enum PsramLlCsIdT {
 }
 
 #[cfg(any(esp32c5, esp32c61))]
-mod chip {
+mod variant {
     use super::{CACHE, MspiTimingSpeedMode};
 
     /// Frequency of flash memory
@@ -105,7 +105,7 @@ mod chip {
 }
 
 #[cfg(esp32h4)]
-mod chip {
+mod variant {
     use super::{CACHE, MspiTimingSpeedMode};
 
     /// Frequency of flash memory
@@ -166,19 +166,19 @@ mod chip {
     }
 }
 
-pub use chip::{FlashFreq, SpiRamFreq};
-use chip::{core_clock_for_mode, enable_cache_buses};
 #[cfg(soc_has_clock_node_mspi_function_clock)]
 pub(crate) use clock_tree::set_core_clock;
 #[cfg(psram_has_timing_tuning)]
 pub use tuning::MspiTimingTuningParam;
+pub use variant::{FlashFreq, SpiRamFreq};
+use variant::{core_clock_for_mode, enable_cache_buses};
 
 /// PSRAM configuration
 ///
-/// [`Psram::new`](super::Psram::new) runs the PSRAM start-up, which changes the MSPI clocks. An
-/// interrupt handler in flash must not run in that time, so `Psram::new` must be called before any
-/// interrupt is enabled. See [Optimization level](crate#optimization-level) for the build
-/// requirement.
+/// [`Psram::new`](crate::psram::Psram::new) runs the PSRAM start-up, which changes the MSPI
+/// clocks. An interrupt handler in flash must not run in that time, so `Psram::new` must be called
+/// before any interrupt is enabled. See [Optimization level](crate#optimization-level) for the
+/// build requirement.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct PsramConfig {
@@ -358,7 +358,7 @@ mod clock_tree {
     }
 }
 
-mod ctrlr_ll {
+pub(super) mod ctrlr_ll {
     use super::*;
 
     pub(crate) const PSRAM_CTRLR_LL_MSPI_ID_0: u32 = 0;
@@ -495,7 +495,7 @@ fn clock_reg(freq_mhz: u32, speed_mode: MspiTimingSpeedMode) -> u32 {
 }
 
 #[ram(unstable(checked))]
-fn mspi_timing_config_set_flash_clock(reg_val: u32) {
+pub(super) fn mspi_timing_config_set_flash_clock(reg_val: u32) {
     mspi_timing_ll_set_flash_clock(0, reg_val);
     mspi_timing_ll_set_flash_clock(1, reg_val);
 }
@@ -525,7 +525,7 @@ fn mspi_timing_ll_set_flash_clock(mspi_id: u32, clock_conf: u32) {
 }
 
 #[ram(unstable(checked))]
-fn mspi_timing_config_set_psram_clock(reg_val: u32) {
+pub(super) fn mspi_timing_config_set_psram_clock(reg_val: u32) {
     mspi_timing_ll_set_psram_clock(reg_val);
 }
 
@@ -538,7 +538,7 @@ fn mspi_timing_ll_set_psram_clock(clock_conf: u32) {
 }
 
 #[cfg(psram_has_timing_tuning)]
-mod tuning {
+pub(super) mod tuning {
     use crate::peripherals::{SPI0, SPI1};
 
     /// MSPI timing tuning parameters.
