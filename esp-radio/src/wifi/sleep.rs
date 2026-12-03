@@ -14,13 +14,6 @@ unsafe extern "C" {
     fn esp_wifi_internal_update_light_sleep_wake_ahead_time(time_us: u32);
 }
 
-/// Time from the wake of the chip to the moment the blob can receive, in microseconds.
-///
-/// The blob starts this much earlier before a beacon. esp-hal does not measure its wake time, so
-/// this is an estimate with margin. ESP-IDF uses about 370 µs on the C6.
-#[cfg(not(esp32))]
-const WAKE_AHEAD_US: u32 = 2000;
-
 static POWER_SAVE: AtomicBool = AtomicBool::new(false);
 static STATION_ONLY: AtomicBool = AtomicBool::new(false);
 
@@ -77,12 +70,8 @@ pub(crate) fn clear_sleep_lock() {
 /// Call this after `esp_wifi_init`.
 pub(crate) fn claim_wake_source() {
     let mhz = esp_hal::clock::cpu_clock().as_mhz() as i32;
-    unsafe {
-        #[cfg(not(esp32))]
-        esp_wifi_internal_update_light_sleep_wake_ahead_time(WAKE_AHEAD_US);
-        // Without this call, the blob does not arm the TSF wakeup for the next beacon.
-        crate::sys::include::esp_wifi_internal_update_light_sleep_default_params(mhz, mhz);
-    }
+    // Without this call, the blob does not arm the TSF wakeup for the next beacon.
+    unsafe { crate::sys::include::esp_wifi_internal_update_light_sleep_default_params(mhz, mhz) };
 
     WakeupSource::Wifi.enable_with_hooks(
         Some(sleep_entry),
@@ -114,6 +103,14 @@ fn sleep_entry(config: &mut WrappedSleepConfig<'_>) {
     if !station_idle || SLEEP_LOCK.load(Ordering::Relaxed) > 0 || tsf_active {
         config.reject_sleep();
     } else {
+        // The blob wakes the chip this much earlier than the next beacon. Each wakeup by the
+        // alarm measures the time again, so it is set before each sleep.
+        #[cfg(not(esp32))]
+        unsafe {
+            esp_wifi_internal_update_light_sleep_wake_ahead_time(
+                config.wakeup_latency().as_micros() as u32,
+            )
+        };
         // Only when the blob accepts the sleep, because it still uses the MAC and baseband
         // otherwise. If a later hook refuses the sleep, the exit hook restores them.
         #[cfg(all(supports_modem_power_down, feature = "unstable"))]

@@ -50,6 +50,10 @@ pub(super) const RTC_CNTL_XTL_BUF_WAIT_SLP_US: u32 = 250;
 pub(super) const RTC_CNTL_PLL_BUF_WAIT_SLP_CYCLES: u8 = 1;
 /// Wait time for CK8M on a light sleep wakeup, in RTC slow clock cycles.
 pub(super) const RTC_CNTL_CK8M_WAIT_SLP_CYCLES: u8 = 4;
+/// Delay of the wakeup signal, in RTC slow clock cycles.
+pub(super) const RTC_CNTL_WAKEUP_DELAY_CYCLES: u8 = 4;
+/// Time that the code runs on a light sleep wakeup before the clocks are stable, in microseconds.
+pub(super) const LIGHT_SLEEP_TIME_OVERHEAD_US: u32 = 133;
 /// Minimum sleep value.
 pub const RTC_CNTL_MIN_SLP_VAL_MIN: u8 = 2;
 /// Deep sleep debug attenuation setting for ultra-low power mode.

@@ -82,6 +82,36 @@ impl<'a> WrappedSleepConfig<'a> {
         self.config.is_deep_sleep()
     }
 
+    /// Returns the time from the wakeup event of a light sleep to the return of the sleep
+    /// function.
+    ///
+    /// The time of the timer alarm is known, so a light sleep that only the alarm ends measures
+    /// this time. The function returns the last such measurement. A change of the power-down
+    /// configuration shows in the result only after the next measurement.
+    ///
+    /// Before the first measurement, the function returns an estimate. The estimate adds the
+    /// hardware wait time of this configuration to the software time of the last wakeup. The
+    /// hardware wait time includes margins, so the estimate is usually longer than the measurement.
+    #[instability::unstable]
+    pub fn wakeup_latency(&self) -> Duration {
+        #[cfg(sleep_has_wakeup_source_timer)]
+        {
+            let latency_us = super::WAKEUP_LATENCY_US.load(core::sync::atomic::Ordering::Relaxed);
+            if latency_us != 0 {
+                return Duration::from_micros(u64::from(latency_us));
+            }
+        }
+
+        let time_us = cfg_select! {
+            soc_has_pmu => {
+                super::pmu_common::SleepTimeConfig::light_sleep(self.config.pd_flags)
+                    .sleep_time_adjustment
+            }
+            _ => super::light_sleep_wakeup_time_us(),
+        };
+        Duration::from_micros(u64::from(time_us))
+    }
+
     /// Keeps `resource` powered during the sleep.
     pub(crate) fn keep_alive(&mut self, resource: SleepResource) {
         // One function for all chips. It keeps the code of one resource together for all chips, so
