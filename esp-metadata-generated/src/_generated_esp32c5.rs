@@ -5507,6 +5507,8 @@ macro_rules! implement_peripheral_clocks {
             Ecc,
             /// GPIO_SD peripheral clock signal
             GpioSd,
+            /// HMAC peripheral clock signal
+            Hmac,
             /// I2C_EXT0 peripheral clock signal
             I2cExt0,
             /// I2S0 peripheral clock signal
@@ -5561,6 +5563,7 @@ macro_rules! implement_peripheral_clocks {
                 Self::ApbSarAdc,
                 Self::Ecc,
                 Self::GpioSd,
+                Self::Hmac,
                 Self::I2cExt0,
                 Self::I2s0,
                 Self::ParlIo,
@@ -5607,6 +5610,11 @@ macro_rules! implement_peripheral_clocks {
                     crate::peripherals::GPIO_SD::regs()
                         .clock_gate()
                         .modify(|_, w| w.clk_en().bit(enable));
+                }
+                Peripheral::Hmac => {
+                    crate::peripherals::SYSTEM::regs()
+                        .hmac_conf()
+                        .modify(|_, w| w.hmac_clk_en().bit(enable));
                 }
                 Peripheral::I2cExt0 => {
                     crate::peripherals::SYSTEM::regs()
@@ -5728,6 +5736,11 @@ macro_rules! implement_peripheral_clocks {
                 }
                 Peripheral::GpioSd => {
                     let _ = reset;
+                }
+                Peripheral::Hmac => {
+                    crate::peripherals::SYSTEM::regs()
+                        .hmac_conf()
+                        .modify(|_, w| w.hmac_rst_en().bit(reset));
                 }
                 Peripheral::I2cExt0 => {
                     crate::peripherals::SYSTEM::regs()

@@ -228,6 +228,7 @@ peripheral_clocks = { templates = [
     { name = "Sha" },
     { name = "Rsa" },
     { name = "Ecc" },
+    { name = "Hmac" },
     { name = "UsbDevice", keep_enabled = "keep_usb_serial_jtag_enabled" },
     { name = "Twai0" },
     { name = "Twai1" },
