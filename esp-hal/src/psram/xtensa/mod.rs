@@ -1,8 +1,12 @@
-//! Shared Quad PSRAM helpers for ESP32-S2 and ESP32-S3.
+//! PSRAM drivers for ESP32-S2 and ESP32-S3.
 //!
-//! Command sequences, SPI1 ROM access, SPI0 cache phases, and the PSRAM module
+//! The quad command sequences, SPI1 ROM access, SPI0 cache phases, and the PSRAM module
 //! clock register are the same on both chips. Pin mux, MSPI core clock, and MMU
 //! mapping stay chip-specific.
+
+#[cfg_attr(esp32s2, path = "esp32s2.rs")]
+#[cfg_attr(esp32s3, path = "esp32s3.rs")]
+pub(crate) mod chip;
 
 use procmacros::ram;
 

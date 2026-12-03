@@ -414,6 +414,7 @@ fifo_depth_words = 256
 support_status = { status = "partial", issue = 6758 }
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "xtensa"
 extmem_origin = 0x3f500000
 # octal_spi = true
 

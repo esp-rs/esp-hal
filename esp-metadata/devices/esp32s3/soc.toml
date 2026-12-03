@@ -502,6 +502,7 @@ phy_pads = ["USB_FS"]
 support_status = { status = "partial", issue = 6758 }
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "xtensa"
 extmem_origin = 0x3C000000
 octal_spi = true
 has_timing_tuning = true

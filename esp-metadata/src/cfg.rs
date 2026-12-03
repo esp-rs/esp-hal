@@ -9,6 +9,7 @@ pub(crate) mod i2s;
 pub(crate) mod interrupt;
 pub(crate) mod lp_io;
 pub(crate) mod pcnt;
+pub(crate) mod psram;
 pub(crate) mod rmt;
 pub(crate) mod rsa;
 pub(crate) mod sdm;
@@ -33,6 +34,7 @@ pub(crate) use i2s::*;
 pub(crate) use interrupt::*;
 pub(crate) use lp_io::*;
 pub(crate) use pcnt::*;
+pub(crate) use psram::*;
 pub(crate) use rmt::*;
 pub(crate) use sdm::*;
 pub(crate) use sdmmc::*;
@@ -1214,6 +1216,7 @@ driver_configs![
             driver: psram,
             name: "PSRAM",
             properties: {
+                driver: PsramDriver,
                 #[serde(default)]
                 octal_spi: bool,
                 #[serde(default)]
