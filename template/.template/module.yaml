@@ -7,7 +7,8 @@
 #                             generator emits `let _ = peripherals.GPIOn;`
 #                             stanzas for every chip pin that carries any
 #                             of these tags.
-#   * `sets.flash_mode`     — the espflash `--flash-mode` used unless the
+#   * `sets.flash_mode`     — the flash mode (espflash `--flash-mode`,
+#                             probe-rs `--idf-flash-mode`) used unless the
 #                             user picks one. `dio` for modules not known to
 #                             have the flash's WP/HD lines wired for QIO.
 
