@@ -1,9 +1,8 @@
-//! Checks the serial test runner: the test only logs a line and reports a pass.
+//! Checks the serial test runner: logs a line and passes.
 //!
-//! Only on the chips where the runner has worked on the CI runners. Never on ESP32: a JTAG adapter
-//! pulls MTDI (GPIO12) high, so after the reset of the runner the ROM powers the flash at 1.8 V and
-//! can't boot. Not on ESP32-C2 until https://github.com/esp-rs/esp-hal/issues/7029 is fixed:
-//! espflash reads a 26 MHz ESP32-C2 at 74880 baud, and the logger sends at 115200.
+//! Only on the chips where it passed on the CI runners. Not on ESP32: a JTAG adapter pulls MTDI
+//! (GPIO12) high, so after a reset the ROM powers the flash at 1.8 V and can't boot. Not on
+//! ESP32-C2 until https://github.com/esp-rs/esp-hal/issues/7029 is fixed.
 
 //% CHIP_FILTER: esp32c6 || esp32s3
 //% FEATURES: unstable serial-test

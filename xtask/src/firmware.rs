@@ -121,7 +121,7 @@ impl Metadata {
         self.default_features
     }
 
-    /// Whether the serial test runner runs the test, see the `serial-test` feature of hil-test.
+    /// Whether the test enables the `serial-test` feature of hil-test.
     pub fn is_serial_test(&self) -> bool {
         self.features.iter().any(|feature| feature == "serial-test")
     }

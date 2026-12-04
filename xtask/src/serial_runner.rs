@@ -1,8 +1,6 @@
-//! Runs the tests that report their result on the serial port.
-//!
-//! probe-rs cannot run a test that stops the JTAG link or resets the chip, for example a test that
-//! sleeps. espflash flashes the test through the UART bridge of the board, resets the chip through
-//! its EN pin even in deep sleep, and its monitor reads UART0 whatever the chip does.
+//! Runs the tests that probe-rs can't, like sleep tests, which stop the JTAG link or reset the
+//! chip. espflash flashes them over the UART bridge, resets the chip with EN even in deep sleep,
+//! and reads their result on UART0.
 
 use std::{
     fs,
@@ -16,22 +14,21 @@ use object::Object as _;
 
 use crate::metadata::Chip;
 
-/// The prefix of the line that reports the result. `hil-test` prints the same prefix.
+/// `hil-test` prints the result after this prefix.
 const RESULT_MARKER: &str = "HIL-TEST-RESULT:";
 
-/// The function of `hil-test` that reports the result. Only the serial tests have it.
+/// Only the serial tests have this function of `hil-test`.
 const REPORT_SYMBOL: &str = "hil_test_report";
 
 /// The time to flash the test and get its result.
 const TIMEOUT: Duration = Duration::from_secs(120);
 const PARK_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Where the default partition table of espflash puts the app, and the flash sector that holds the
-/// header of the app.
+/// The app offset of the default espflash partition table, and the sector with the app header.
 const APP_OFFSET: &str = "0x10000";
 const APP_HEADER_LENGTH: &str = "0x1000";
 
-/// Returns whether the ELF in `elf` is a serial test.
+/// Returns whether `elf` is a serial test.
 pub fn is_serial_test(elf: &Path) -> Result<bool> {
     let data = fs::read(elf).with_context(|| format!("Failed to read {}", elf.display()))?;
     let file = object::File::parse(&*data)
@@ -39,10 +36,9 @@ pub fn is_serial_test(elf: &Path) -> Result<bool> {
     Ok(file.symbol_by_name(REPORT_SYMBOL).is_some())
 }
 
-/// Runs the serial test `name` on `chip` `repeat` times, and logs the result. Skips the test if no
-/// UART bridge has the chip.
+/// Runs the serial test `name` on `chip` `repeat` times. Skips it if no UART bridge has the chip.
 ///
-/// `elf` returns the ELF of the test, so a test that cannot run does not wait for a build.
+/// `elf` builds the test only once a bridge is found.
 pub fn run_test(
     name: &str,
     chip: Chip,
@@ -73,7 +69,7 @@ pub fn run_test(
     Ok(())
 }
 
-/// Flashes the test, resets the chip into it, prints what the test writes, and returns its result.
+/// Flashes and starts the test, prints its log, and returns its result.
 fn run(elf: &Path, chip: Chip, port: &str) -> Result<()> {
     let mut command = Command::new("espflash");
     command
@@ -105,7 +101,7 @@ fn run(elf: &Path, chip: Chip, port: &str) -> Result<()> {
     result_of(&line.context("The test reported no result")?)
 }
 
-/// Returns the result that `line` reports, with the reason of a failure.
+/// Returns the result in `line`, with the reason of a failure.
 fn result_of(line: &str) -> Result<()> {
     let result = line
         .split_once(RESULT_MARKER)
@@ -117,12 +113,9 @@ fn result_of(line: &str) -> Result<()> {
     Ok(())
 }
 
-/// Erases the test and resets the chip, so that the next probe-rs test finds it awake, whatever the
-/// test left behind.
+/// Erases the test and resets the chip to boot from flash, so that the next probe-rs test finds it
+/// awake. A chip left in the ROM bootloader stays there through the resets of probe-rs.
 fn park(chip: Chip, port: &str) {
-    // The resets of probe-rs do not read the boot mode pins again, so a chip left in the ROM
-    // bootloader stays there. The reset after the erase boots from flash, where no test can start
-    // a sleep again.
     let mut command = Command::new("espflash");
     command
         .args(["erase-region", "--non-interactive", "--skip-update-check"])
@@ -144,8 +137,8 @@ fn park(chip: Chip, port: &str) {
     }
 }
 
-/// The monitor of espflash puts its terminal in raw mode even with `--non-interactive`, and a
-/// killed espflash cannot restore the terminal. Without a terminal, espflash does not change one.
+/// Starts espflash without a terminal. Its monitor sets raw mode even with `--non-interactive`, and
+/// a killed espflash leaves the terminal raw.
 #[cfg(unix)]
 fn detach(command: &mut Command) {
     use std::os::unix::process::CommandExt as _;
@@ -156,7 +149,7 @@ fn detach(command: &mut Command) {
             if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
-            // Outside the session of the terminal, Ctrl+C does not reach espflash.
+            // Ctrl+C no longer reaches espflash, so it dies with xtask.
             #[cfg(target_os = "linux")]
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong);
             Ok(())

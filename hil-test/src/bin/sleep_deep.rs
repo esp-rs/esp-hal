@@ -1,7 +1,7 @@
 //! Deep sleep with a timer wakeup.
 //!
-//! The first boot enters deep sleep. The wake resets the chip, and the second boot checks the
-//! wakeup. probe-rs loses the chip at the reset, so the test reports on the serial port.
+//! The first boot sleeps, the wakeup resets the chip, and the second boot checks the wakeup.
+//! probe-rs loses the chip at the reset, so the test reports on UART0.
 //!
 //! Not on ESP32: a JTAG adapter pulls MTDI (GPIO12) high, so after a reset the ROM powers the
 //! flash at 1.8 V and can't boot.
@@ -51,8 +51,7 @@ fn main() -> ! {
         cause.contains(WakeupSource::Timer),
         "deep sleep woke on {cause:?}"
     );
-    // The runner starts the test with a chip reset, which restarts the RTC timer, and the sleep
-    // does not stop it. So the time covers both boots and the sleep.
+    // The RTC timer starts at the reset of the runner and runs through the sleep.
     let since_reset = rtc.time_since_power_up();
     assert!(
         since_reset >= SLEEP_LENGTH,

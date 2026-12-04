@@ -1,8 +1,8 @@
 //! Light sleep with a timer wakeup.
 //!
-//! A light sleep stops the JTAG link of probe-rs, so the test reports on the serial port.
+//! A light sleep stops the JTAG link of probe-rs, so the test reports on UART0.
 //!
-//! Not on ESP32: a JTAG adapter pulls MTDI (GPIO12) high, so after the reset the ROM powers the
+//! Not on ESP32: a JTAG adapter pulls MTDI (GPIO12) high, so after a reset the ROM powers the
 //! flash at 1.8 V and can't boot.
 
 // Off until the serial test runner works on the CI runners. Then the filter is:

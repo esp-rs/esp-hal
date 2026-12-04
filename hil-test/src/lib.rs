@@ -59,9 +59,9 @@ macro_rules! init_logger {
     }};
 }
 
-/// Reports that the serial test passed, and stops it. A panic reports a failure.
+/// Reports a pass and stops the serial test. A panic reports a failure.
 ///
-/// The result goes through the logger, so the test reports nothing before [`init_logger!`].
+/// Both report through the logger, so call [`init_logger!`] first.
 #[cfg(feature = "serial-test")]
 pub fn pass() -> ! {
     hil_test_report(format_args!("PASS"))
@@ -70,7 +70,7 @@ pub fn pass() -> ! {
 #[cfg(feature = "serial-test")]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
-    // The `Display` of `PanicInfo` puts the message on a line of its own, after the location.
+    // `{info}` puts the message on a second line, and the runner reads one line.
     match info.location() {
         Some(location) => hil_test_report(format_args!(
             "FAIL: panicked at {location}: {}",
@@ -80,15 +80,7 @@ fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     }
 }
 
-/// `defmt::panic!`, for example in esp-hal, logs its message and calls this instead of the panic
-/// handler.
-#[cfg(feature = "serial-test")]
-#[defmt::panic_handler]
-fn defmt_panic() -> ! {
-    hil_test_report(format_args!("FAIL: defmt panic, see the log above"))
-}
-
-/// The serial test runner of xtask tells the serial tests from the other ELFs by this symbol.
+/// xtask finds the serial tests by this symbol.
 #[cfg(feature = "serial-test")]
 #[unsafe(no_mangle)]
 #[inline(never)]
@@ -127,8 +119,7 @@ unsafe impl defmt::Logger for Logger {
     unsafe fn write(_bytes: &[u8]) {}
 }
 
-// A serial test reports the message of the panic, which the defmt macros do not pass to the panic
-// handler.
+// The defmt macros don't pass their message to the panic handler, which a serial test reports.
 #[cfg(all(feature = "defmt", not(feature = "serial-test")))]
 #[macro_export]
 macro_rules! assert {
