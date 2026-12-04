@@ -44,7 +44,7 @@ pub struct DocTestArgs {
 #[cfg_attr(
     feature = "mcp",
     xtask_mcp_macros::mcp_tool(
-        description = "Run all ELFs in a folder using probe-rs, or the serial test runner for serial tests. Use --filter binary or binary::test_name to select which ELFs/tests run, and --runner probe-rs|serial to run only the tests of one runner.",
+        description = "Run all ELFs in a folder using probe-rs, or the serial test runner for serial tests. Use --filter binary or binary::test_name to select which ELFs/tests run.",
         command = "elfs"
     )
 )]
@@ -60,16 +60,6 @@ pub struct RunElfsArgs {
     /// embedded-test case).
     #[arg(long, value_delimiter = ',')]
     pub filter: Vec<String>,
-    /// Only run the ELFs of this runner. The selectors of the other ELFs still count as matched.
-    #[arg(long, value_enum)]
-    pub runner: Option<Runner>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum Runner {
-    ProbeRs,
-    /// For the tests that report their result on the serial port.
-    Serial,
 }
 
 // ----------------------------------------------------------------------------
@@ -249,20 +239,7 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
             test_filters
         };
 
-        let runner = if serial_tests.contains(&elf_name) {
-            Runner::Serial
-        } else {
-            Runner::ProbeRs
-        };
-        if args.runner.is_some_and(|only| only != runner) {
-            log::info!(
-                "Skipping test '{elf_name}' for '{}' ({runner:?})",
-                args.chip
-            );
-            continue;
-        }
-
-        if runner == Runner::Serial {
+        if serial_tests.contains(&elf_name) {
             if crate::serial_runner::run_test(&elf_name, args.chip, 1, || Ok(elf_path)).is_err() {
                 failed.push(elf_name);
             }

@@ -242,9 +242,9 @@ xtask runs a serial test with `espflash flash --monitor` through the UART bridge
 skips the test if no UART bridge has the chip. It uses `ESPFLASH_PORT` if set, otherwise it asks
 espflash which UART bridge has the chip. `ESPFLASH_PORT` cannot be a USB-Serial-JTAG port. With
 several boards of the chip connected, a terminal gets a prompt and anything else gets an error, so
-set `ESPFLASH_PORT`. USB-Serial-JTAG would not do: a
-light sleep stops it, and it cannot reset a chip in deep sleep. The serial tests run after the
-probe-rs tests. `elfs --runner serial` or `--runner probe-rs` runs only the ELFs of one runner.
+set `ESPFLASH_PORT`. Without espflash on `PATH`, the serial tests fail. USB-Serial-JTAG would not
+do: a light sleep stops it, and it cannot reset a chip in deep sleep. The serial tests run after
+the probe-rs tests.
 
 After a serial test, xtask erases the header of the app and resets the chip, so that the next
 probe-rs test finds it awake. The chip cannot stay in the ROM bootloader instead: the resets of
