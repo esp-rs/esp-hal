@@ -121,6 +121,11 @@ impl Metadata {
         self.default_features
     }
 
+    /// Whether the test enables the `serial-test` feature of hil-test.
+    pub fn is_serial_test(&self) -> bool {
+        self.features.iter().any(|feature| feature == "serial-test")
+    }
+
     /// Check if the example matches the given filter.
     pub fn matches(&self, filter: Option<&str>) -> bool {
         let Some(filter) = filter else {

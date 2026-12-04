@@ -102,6 +102,21 @@ harness           = false
 required-features = ["unstable"]
 
 [[bin]]
+name              = "serial_smoke"
+harness           = false
+required-features = ["unstable", "serial-test"]
+
+[[bin]]
+name              = "sleep_deep"
+harness           = false
+required-features = ["unstable", "serial-test"]
+
+[[bin]]
+name              = "sleep_light"
+harness           = false
+required-features = ["unstable", "serial-test"]
+
+[[bin]]
 name              = "spi"
 harness           = false
 
@@ -197,6 +212,8 @@ esp-rtos = ["dep:esp-rtos"]
 log-serial = ["dep:esp-log", "defmt"]
 # Logs over RTT, for the tests that use UART0 or the USB-Serial-JTAG port. Disable `log-serial`.
 log-rtt = ["dep:rtt-target", "defmt"]
+# Reports the result on UART0 for the serial test runner of xtask, instead of through probe-rs.
+serial-test = ["log-serial"]
 # Enabled by `log-serial` and `log-rtt`.
 defmt = ["embedded-test/defmt", "esp-hal/defmt", "esp-rtos?/defmt", "esp-radio?/defmt", "esp-radio-rtos-driver?/defmt"]
 esp-radio = ["dep:esp-radio", "dep:esp-rtos", "dep:esp-radio-rtos-driver", "esp-rtos/esp-radio"]
