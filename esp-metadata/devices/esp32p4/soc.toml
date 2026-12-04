@@ -23,6 +23,9 @@ has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
 
+bootloader_offset       = 0x2000
+has_recovery_bootloader = true
+
 [device.interrupts]
 support_status = "partial"
 status_registers = 5

@@ -135,30 +135,139 @@ fn flash_read<F: FlashAccess>(
     }
 }
 
-/// Hashes `len` bytes of flash starting at `flash_offset`.
+/// Reads `len` bytes of flash starting at `flash_offset` and passes them to `f`.
 ///
 /// Reads the region in fixed-size chunks so large partitions do not need to be
 /// loaded into memory at once.
-fn sha256_flash_contents<F: FlashAccess>(
+fn for_each_flash_chunk<F: FlashAccess>(
     flash: &mut F,
     mut flash_offset: u32,
     mut len: u32,
     encrypted: bool,
-) -> Result<[u8; PARTITION_HASH_LEN], Error> {
-    use sha2::{Digest, Sha256};
-
-    let mut hasher = Sha256::new();
+    mut f: impl FnMut(&[u8]),
+) -> Result<(), Error> {
     let mut chunk = [0u8; 4096];
 
     while len > 0 {
         let n = len.min(chunk.len() as u32) as usize;
         flash_read(flash, flash_offset, &mut chunk[..n], encrypted)?;
-        hasher.update(&chunk[..n]);
+        f(&chunk[..n]);
         flash_offset += n as u32;
         len -= n as u32;
     }
 
+    Ok(())
+}
+
+/// Hashes `len` bytes of flash starting at `flash_offset`.
+fn sha256_flash_contents<F: FlashAccess>(
+    flash: &mut F,
+    flash_offset: u32,
+    len: u32,
+    encrypted: bool,
+) -> Result<[u8; PARTITION_HASH_LEN], Error> {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    for_each_flash_chunk(flash, flash_offset, len, encrypted, |chunk| {
+        hasher.update(chunk)
+    })?;
+
     Ok(hasher.finalize().into())
+}
+
+/// A bootloader image that [`verify_bootloader_image`] accepted.
+#[cfg(recovery_bootloader)]
+pub(crate) struct BootloaderImage {
+    /// Length of the image in bytes, including the checksum and the appended digest.
+    pub len: u32,
+    /// The chip ID in the image header.
+    pub chip_id: u16,
+}
+
+/// Checks the bootloader image in `entry`.
+///
+/// Checks the header, the minimum chip revision, the checksum, and the appended SHA-256 digest
+/// if the image has one. The image must fit in `max_len` bytes. Does not check a Secure Boot
+/// signature.
+#[cfg(recovery_bootloader)]
+pub(crate) fn verify_bootloader_image<F: FlashAccess>(
+    flash: &mut F,
+    entry: &PartitionEntry,
+    max_len: u32,
+) -> Result<BootloaderImage, Error> {
+    /// The start value of the XOR checksum.
+    const CHECKSUM_SEED: u8 = 0xEF;
+
+    let address = entry.offset();
+    let encrypted = entry.is_effectively_encrypted();
+    // Checks the header and the segment table, and gets the image length and digest.
+    let data = get_image_metadata(flash, address, entry.len().min(max_len), encrypted)?;
+
+    // Header bytes 12..14: the chip ID. Bytes 15..17: the minimum chip revision.
+    let mut hdr = [0u8; IMAGE_HEADER_LEN as usize];
+    flash_read(flash, address, &mut hdr, encrypted)?;
+    let chip_id = u16::from_le_bytes([hdr[12], hdr[13]]);
+    let min_chip_rev_full = u16::from_le_bytes([hdr[15], hdr[16]]);
+    // The maximum chip revision in the header does not apply to bootloader images.
+    // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader_support/src/bootloader_common_loader.c#L139-L144>.
+    if !chip_revision_supported(min_chip_rev_full) {
+        return Err(Error::InvalidImage);
+    }
+
+    // The checksum is the XOR of the segment data, in the last byte of the padded image.
+    let mut checksum = CHECKSUM_SEED;
+    let mut segment_offset = address + IMAGE_HEADER_LEN;
+    for _ in 0..hdr[1] {
+        // Each segment starts with an 8-byte header: the load address, then the data length.
+        let mut seg = [0u8; 8];
+        flash_read(flash, segment_offset, &mut seg, encrypted)?;
+        let data_len = u32::from_le_bytes(unwrap!(seg[4..8].try_into()));
+        for_each_flash_chunk(flash, segment_offset + 8, data_len, encrypted, |chunk| {
+            checksum = chunk.iter().fold(checksum, |acc, byte| acc ^ byte)
+        })?;
+        segment_offset += 8 + data_len;
+    }
+
+    // The body is the image without the appended digest.
+    let mut body_len = data.image_len;
+    if data.hash_appended {
+        body_len -= PARTITION_HASH_LEN as u32;
+    }
+    let mut stored_checksum = [0u8; 1];
+    flash_read(
+        flash,
+        address + body_len - 1,
+        &mut stored_checksum,
+        encrypted,
+    )?;
+    if stored_checksum[0] != checksum {
+        return Err(Error::InvalidImage);
+    }
+
+    // The digest is the SHA-256 of the body.
+    if data.hash_appended
+        && sha256_flash_contents(flash, address, body_len, encrypted)? != data.image_digest
+    {
+        return Err(Error::InvalidImage);
+    }
+
+    Ok(BootloaderImage {
+        len: data.image_len,
+        chip_id,
+    })
+}
+
+/// Returns `true` when the chip revision is `min_chip_rev_full` or later.
+#[cfg(all(recovery_bootloader, not(feature = "std")))]
+fn chip_revision_supported(min_chip_rev_full: u16) -> bool {
+    esp_hal::efuse::chip_revision().combined() >= min_chip_rev_full
+}
+
+/// Host tests have no chip, so every revision is supported.
+#[cfg(all(recovery_bootloader, feature = "std"))]
+fn chip_revision_supported(_min_chip_rev_full: u16) -> bool {
+    true
 }
 
 #[cfg(test)]

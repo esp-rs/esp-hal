@@ -153,6 +153,14 @@ pub fn minor_chip_version() -> u8 {
     super::read_field_le(WAFER_VERSION_MINOR)
 }
 
+/// Returns the `RECOVERY_BOOTLOADER_FLASH_SECTOR` eFuse value, which is split into two fields.
+///
+/// See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/hal/esp32c5/include/hal/efuse_ll.h#L102-L105>.
+pub(crate) fn recovery_bootloader_sector() -> u16 {
+    (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_HI) << 9)
+        | super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_LO)
+}
+
 /// Returns the frequency of the crystal oscillator in MHz.
 #[instability::unstable]
 pub fn xtal_frequency_mhz() -> u32 {
