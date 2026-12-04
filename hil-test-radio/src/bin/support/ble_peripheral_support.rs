@@ -13,7 +13,6 @@ use embassy_time::{Duration, Timer};
 use esp_hal::{clock::CpuClock, timer::timg::TimerGroup};
 use esp_radio::ble::controller::BleConnector;
 use hil_test as _;
-use semihosting as _;
 use trouble_host::prelude::*;
 
 extern crate alloc;

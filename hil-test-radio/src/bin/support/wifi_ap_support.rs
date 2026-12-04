@@ -31,7 +31,6 @@ use esp_radio::wifi::{
 };
 use hil_test as _;
 use hil_test::mk_static;
-use semihosting as _;
 
 extern crate alloc;
 
