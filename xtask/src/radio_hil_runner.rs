@@ -202,6 +202,7 @@ pub fn resolve_release_binary(workspace: &Path, target: &str, artifact_name: &st
 const HARNESS_BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 const HARNESS_READY_MARKER: &str = "[HARNESS-READY]";
 const PROBE_LIST_TIMEOUT: Duration = Duration::from_secs(15);
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Spawn `probe-rs run` for the harness, capture its stdout, and block
 /// until the firmware prints a `[HARNESS-READY]` semihosting line (i.e.
@@ -322,8 +323,19 @@ fn spawn_probe_run(
         .map_err(|e| anyhow!("[{name}] failed to spawn probe-rs run: {e}"))
 }
 
+/// Stops `child` with SIGTERM, on which probe-rs detaches from the chip and turns its debug module
+/// off, and kills it if it does not exit.
 fn terminate_child(child: &mut Child, name: &str) {
     if child.try_wait().ok().flatten().is_none() {
+        #[cfg(unix)]
+        {
+            // SAFETY: `child` is not reaped yet, so no other process has its PID.
+            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+            let start = Instant::now();
+            while start.elapsed() < STOP_TIMEOUT && child.try_wait().ok().flatten().is_none() {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
         let _ = child.kill();
     }
     let _ = child.wait();
