@@ -77,6 +77,45 @@ type DmaChannel<'a> = cfg_select! {
     },
 };
 
+#[cfg(all(
+    feature = "unstable",
+    any(spi_master_dma_engine = "AHB_GDMA", spi_master_dma_engine = "AXI_GDMA")
+))]
+struct RejectingTxBuffer {
+    buffer: DmaTxBuf,
+    reject: bool,
+}
+
+// RejectingTxBuffer owns the buffer and its descriptors for the whole transfer.
+#[cfg(all(
+    feature = "unstable",
+    any(spi_master_dma_engine = "AHB_GDMA", spi_master_dma_engine = "AXI_GDMA")
+))]
+unsafe impl esp_hal::dma::DmaTxBuffer for RejectingTxBuffer {
+    type View = <DmaTxBuf as esp_hal::dma::DmaTxBuffer>::View;
+    type Final = DmaTxBuf;
+
+    fn prepare(&mut self) -> esp_hal::dma::Preparation {
+        let preparation = self.buffer.prepare();
+        let owner = if self.reject {
+            esp_hal::dma::Owner::Cpu
+        } else {
+            esp_hal::dma::Owner::Dma
+        };
+        unsafe { (*preparation.start).set_owner(owner) };
+        // Re-prepare so cached chips write back the updated descriptor owner.
+        self.buffer.prepare()
+    }
+
+    fn into_view(self) -> Self::View {
+        self.buffer.into_view()
+    }
+
+    fn from_view(view: Self::View) -> Self::Final {
+        DmaTxBuf::from_view(view)
+    }
+}
+
 #[cfg(feature = "unstable")]
 struct Context {
     spi: Spi<'static, Blocking>,
@@ -667,6 +706,37 @@ mod tests {
                 panic!("Mismatch at iteration {}", i);
             }
         }
+    }
+
+    #[test]
+    #[cfg(any(spi_master_dma_engine = "AHB_GDMA", spi_master_dma_engine = "AXI_GDMA"))]
+    fn test_dma_retries_after_tx_start_error(ctx: Context) {
+        const DATA: [u8; 4] = [0xde, 0xad, 0xbe, 0xef];
+        let rx = dma_rx_buffer!(DATA.len()).unwrap();
+        let mut tx = RejectingTxBuffer {
+            buffer: dma_tx_buffer!(DATA.len()).unwrap(),
+            reject: true,
+        };
+        tx.buffer.fill(&DATA);
+        let spi = ctx.spi.with_dma(ctx.dma_channel);
+
+        let Err((error, spi, rx, mut tx)) = spi.transfer_buffers(DATA.len(), rx, DATA.len(), tx)
+        else {
+            panic!("Expected a TX descriptor error");
+        };
+        assert_eq!(
+            error,
+            esp_hal::spi::Error::DmaError(esp_hal::dma::DmaError::DescriptorError)
+        );
+
+        tx.reject = false;
+        tx.buffer.fill(&DATA);
+        let (_, (rx, _)) = spi
+            .transfer_buffers(DATA.len(), rx, DATA.len(), tx)
+            .map_err(|(error, _, _, _)| error)
+            .unwrap()
+            .wait();
+        assert_eq!(rx.as_slice(), &DATA);
     }
 
     #[test]
@@ -2711,6 +2781,45 @@ mod spi_slave {
 
         assert_eq!(slave_receive.as_slice(), master_send);
         assert_eq!(master_receive, slave_send.as_slice());
+    }
+
+    #[test]
+    #[cfg(any(spi_slave_dma_engine = "AHB_GDMA", spi_slave_dma_engine = "AXI_GDMA"))]
+    fn test_dma_retries_after_tx_start_error(mut ctx: Context) {
+        const MASTER_DATA: [u8; 4] = [0xde, 0xad, 0xbe, 0xef];
+        const SLAVE_DATA: [u8; 4] = [0x12, 0x34, 0x56, 0x78];
+
+        let rx = dma_rx_buffer!(MASTER_DATA.len()).unwrap();
+        let mut tx = RejectingTxBuffer {
+            buffer: dma_tx_buffer!(SLAVE_DATA.len()).unwrap(),
+            reject: true,
+        };
+        tx.buffer.fill(&SLAVE_DATA);
+        let spi = ctx.spi.with_dma(ctx.dma_channel);
+
+        let Err((error, spi, rx, mut tx)) =
+            spi.transfer(MASTER_DATA.len(), rx, SLAVE_DATA.len(), tx)
+        else {
+            panic!("Expected a TX descriptor error");
+        };
+        assert_eq!(
+            error,
+            esp_hal::spi::Error::DmaError(esp_hal::dma::DmaError::DescriptorError)
+        );
+
+        tx.reject = false;
+        tx.buffer.fill(&SLAVE_DATA);
+        let transfer = spi
+            .write(SLAVE_DATA.len(), tx)
+            .map_err(|(error, _, _)| error)
+            .unwrap();
+        let mut master_receive = [0u8; SLAVE_DATA.len()];
+        ctx.bitbang_spi
+            .transfer_buf(&mut master_receive, &MASTER_DATA);
+        transfer.wait();
+
+        assert_eq!(rx.as_slice(), &[0; MASTER_DATA.len()]);
+        assert_eq!(master_receive, SLAVE_DATA);
     }
 }
 
