@@ -212,8 +212,7 @@ esp-rtos = ["dep:esp-rtos"]
 log-serial = ["dep:esp-log", "defmt"]
 # Logs over RTT, for the tests that use UART0 or the USB-Serial-JTAG port. Disable `log-serial`.
 log-rtt = ["dep:rtt-target", "defmt"]
-# For the tests that report their result on the serial port, instead of through embedded-test and
-# probe-rs. xtask runs the tests with this feature with its serial test runner.
+# Reports the result on UART0 for the serial test runner of xtask, instead of through probe-rs.
 serial-test = ["log-serial"]
 # Enabled by `log-serial` and `log-rtt`.
 defmt = ["embedded-test/defmt", "esp-hal/defmt", "esp-rtos?/defmt", "esp-radio?/defmt", "esp-radio-rtos-driver?/defmt"]

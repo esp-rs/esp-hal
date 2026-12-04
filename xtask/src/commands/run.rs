@@ -44,7 +44,7 @@ pub struct DocTestArgs {
 #[cfg_attr(
     feature = "mcp",
     xtask_mcp_macros::mcp_tool(
-        description = "Run all ELFs in a folder using probe-rs, or the serial test runner for serial tests. Use --filter binary or binary::test_name to select which ELFs/tests run.",
+        description = "Run all ELFs in a folder using probe-rs, or espflash for serial tests. Use --filter binary or binary::test_name to select which ELFs/tests run.",
         command = "elfs"
     )
 )]
@@ -155,8 +155,7 @@ pub fn run_doc_tests_for_package(workspace: &Path, package: Package, chip: Chip)
     Ok(success)
 }
 
-/// Run all (or filtered) ELFs in the specified folder using `probe-rs`, or the serial test runner
-/// for the serial tests.
+/// Run all (or filtered) ELFs in the folder using `probe-rs`, or espflash for serial tests.
 pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
     let mut failed: Vec<String> = Vec::new();
     let filters = parse_elf_filters(&args.filter)?;

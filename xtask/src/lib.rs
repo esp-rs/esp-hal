@@ -1202,8 +1202,8 @@ pub(crate) fn run_command_with_output_timeout(
     }
 }
 
-/// Prints each line that `child` writes to its piped stdout after `prefix`, and returns the first
-/// line that `matches` accepts. The lines after it are still printed.
+/// Prints each stdout line of `child` after `prefix`, and returns the first one that `matches`
+/// accepts. Printing goes on after it.
 pub(crate) fn wait_for_line(
     child: &mut Child,
     prefix: &'static str,

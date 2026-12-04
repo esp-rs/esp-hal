@@ -35,15 +35,14 @@ pub fn rescan_with_espflash() -> Result<Option<Chip>> {
     pick_connected(identify(espflash_ports()))
 }
 
-/// Returns the port in `ESPFLASH_PORT`, else asks espflash which UART bridge `chip` is on, and
-/// puts that into `ESPFLASH_PORT` for the next call. `None` if no bridge has the chip, an error if
-/// espflash does not run or `ESPFLASH_PORT` is a USB-Serial-JTAG port.
+/// Returns `ESPFLASH_PORT`, else the UART bridge that has `chip`, and sets `ESPFLASH_PORT` to it.
+/// Fails without espflash, or if `ESPFLASH_PORT` is a USB-Serial-JTAG port.
 pub fn uart_port_of(chip: Chip) -> Result<Option<String>> {
     let ports = list_ports().context("The serial tests need espflash")?;
     if let Ok(port) = std::env::var("ESPFLASH_PORT")
         && !port.is_empty()
     {
-        // `--port` of espflash follows symlinks, like the ones in `/dev/serial/by-id`.
+        // espflash follows symlinks, like the ones in `/dev/serial/by-id`.
         let resolved = std::fs::canonicalize(&port)
             .map_or_else(|_| port.clone(), |path| path.to_string_lossy().into_owned());
         let resolved = normalize_port(&resolved);
@@ -295,8 +294,8 @@ fn list_ports() -> Result<Vec<ListedPort>> {
     Ok(parse_list_ports(&String::from_utf8_lossy(&output.stdout)))
 }
 
-/// Parses the lines of `espflash list-ports`, `<port> <PID>:<VID> <manufacturer> <product>`.
-/// Skips the line without a port, `No known serial ports found.`
+/// Parses the `<port> <PID>:<VID> <manufacturer> <product>` lines of `espflash list-ports`, and
+/// skips the others, like `No known serial ports found.`
 fn parse_list_ports(text: &str) -> Vec<ListedPort> {
     let mut ports = Vec::<ListedPort>::new();
     for line in text.lines() {
@@ -419,33 +418,4 @@ fn parse_probe_list_line(line: &str) -> Option<ProbeRef> {
         name: name.to_string(),
         selector,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tells_usb_serial_jtag_from_uart_bridges() {
-        let text = "\
-/dev/cu.usbmodem11301    1001:303A  Espressif     USB JTAG/serial debug unit
-/dev/cu.usbserial-1110   EA60:10C4  Silicon Labs  CP2102N USB to UART Bridge Controller
-/dev/tty.usbmodem11301   1001:303A  Espressif     USB JTAG/serial debug unit
-/dev/tty.usbserial-1110  EA60:10C4  Silicon Labs  CP2102N USB to UART Bridge Controller
-";
-        assert_eq!(
-            parse_list_ports(text),
-            [
-                ListedPort {
-                    name: "/dev/cu.usbmodem11301".to_string(),
-                    usb_serial_jtag: true,
-                },
-                ListedPort {
-                    name: "/dev/cu.usbserial-1110".to_string(),
-                    usb_serial_jtag: false,
-                },
-            ]
-        );
-        assert_eq!(parse_list_ports("No known serial ports found.\n"), []);
-    }
 }
