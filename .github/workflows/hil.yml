@@ -361,42 +361,7 @@ jobs:
             FILTER=(--filter "$TESTS")
           fi
 
-          # A dispatch runs this file from main with the esp-devtool of the
-          # dispatched ref, which may not know `--runner`.
-          RUNNER=()
-          if ./esp-devtool elfs --help | grep -q -- '--runner'; then
-            RUNNER=(--runner probe-rs)
-          fi
-
-          ./esp-devtool elfs "$SOC" "tests/$SOC" "${RUNNER[@]}" "${FILTER[@]}"
-
-      # The serial tests are new, so they report without gating: hil-gate only
-      # reads "Run Tests", and this step cannot fail the job.
-      - name: Run Serial Tests
-        if: ${{ !cancelled() && steps.guard.outputs.skip != 'true' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        env:
-          SOC: ${{ matrix.target.soc }}
-          TESTS: ${{ inputs.tests }}
-        run: |
-          [ -f ~/setup.sh ] && source ~/setup.sh
-
-          export PATH=$PATH:/home/espressif/.cargo/bin
-          chmod +x esp-devtool
-
-          if ! ./esp-devtool elfs --help | grep -q -- '--runner'; then
-            echo "This esp-devtool has no serial test runner; skipping."
-            exit 0
-          fi
-          espflash --version
-
-          FILTER=()
-          if [ -n "$TESTS" ]; then
-            FILTER=(--filter "$TESTS")
-          fi
-
-          ./esp-devtool elfs "$SOC" "tests/$SOC" --runner serial "${FILTER[@]}"
+          ./esp-devtool elfs "$SOC" "tests/$SOC" "${FILTER[@]}"
 
       - name: Clean up
         if: always()
