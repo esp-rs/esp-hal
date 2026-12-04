@@ -4,12 +4,14 @@ include = ["esp-config.toml"]
 [target.{{ chip.rust_target }}]
 #%if option("probe-rs")
 runner = "probe-rs run --chip={{ chip.name }} --preverify --always-print-stacktrace --no-location"
-#%else if option("defmt") && option("flash-mode-qio")
+#%else if option("flash-mode-qio") || (!option("flash-mode-dio") && group_selected("module") && flash_mode == "qio")
+#%if option("defmt")
 #+runner = "espflash flash --monitor --chip {{ chip.name }} --log-format defmt --flash-mode qio"
+#%else
+#+runner = "espflash flash --monitor --chip {{ chip.name }} --flash-mode qio"
+#%endif
 #%else if option("defmt")
 #+runner = "espflash flash --monitor --chip {{ chip.name }} --log-format defmt"
-#%else if option("flash-mode-qio")
-#+runner = "espflash flash --monitor --chip {{ chip.name }} --flash-mode qio"
 #%else
 #+runner = "espflash flash --monitor --chip {{ chip.name }}"
 #%endif

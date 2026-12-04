@@ -133,14 +133,16 @@ options:
           - "!probe-rs"
       - !Option
         name: flash-mode-dio
-        display_name: Use DIO flash mode (default).
-        help: Works with every flash chip and module. Used when no flash mode is selected.
+        display_name: Use DIO flash mode.
+        help: Works with every flash chip and module. Used when no flash mode is selected, unless
+          the selected module defaults to QIO.
         selection_group: flash-mode
       - !Option
         name: flash-mode-qio
         display_name: Use QIO flash mode.
         help: Faster flash access over four data lines. The flash chip and module must support
-          quad I/O, otherwise the device will not boot. Requires espflash 4.7 or newer.
+          quad I/O, otherwise the device will not boot. Requires espflash 4.7 or newer. Used when
+          no flash mode is selected and the selected module supports it.
         selection_group: flash-mode
 
   - !Category

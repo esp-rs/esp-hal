@@ -7,6 +7,9 @@
 #                             generator emits `let _ = peripherals.GPIOn;`
 #                             stanzas for every chip pin that carries any
 #                             of these tags.
+#   * `sets.flash_mode`     — the espflash `--flash-mode` used unless the
+#                             user picks one. `dio` for modules not known to
+#                             have the flash's WP/HD lines wired for QIO.
 
 !Category
 name: module
@@ -21,6 +24,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, esp32_pico_v3]
   - !Option
     name: esp32-wrover-e
@@ -29,6 +33,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram, esp32_pico_v3]
   - !Option
     name: esp32-mini-1
@@ -37,6 +42,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, esp32_pico_v3]
   - !Option
     name: esp32-pico-mini-01
@@ -45,6 +51,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: dio
       remove_pins: [spi_flash, spi_psram]
   - !Option
     name: esp32-pico-v3-zero
@@ -53,6 +60,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: dio
       remove_pins: [spi_flash]
   - !Option
     name: esp32-wroom-32d
@@ -61,6 +69,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, esp32_pico_v3]
   # ESP32-SOLO-1 omitted, weird single-core ESP32 variant
   - !Option
@@ -70,6 +79,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, esp32_pico_v3]
   - !Option
     name: esp32-wrover-b
@@ -78,6 +88,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram, esp32_pico_v3]
   - !Option
     name: esp32-wroom-da
@@ -86,6 +97,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, esp32_pico_v3]
   - !Option
     name: esp32-du1906
@@ -94,6 +106,7 @@ options:
     compatible:
       chip: [esp32]
     sets:
+      flash_mode: dio
       remove_pins: [spi_flash, spi_psram, esp32_pico_v3]
 
   # ----- ESP32-C2 -----
@@ -104,6 +117,7 @@ options:
     compatible:
       chip: [esp32c2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   # TODO: these have different pins exposed, maybe separate them?
   - !Option
@@ -113,6 +127,7 @@ options:
     compatible:
       chip: [esp32c2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
 
   # ----- ESP32-C3 -----
@@ -123,6 +138,7 @@ options:
     compatible:
       chip: [esp32c3]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32c3-wroom-02
@@ -131,6 +147,7 @@ options:
     compatible:
       chip: [esp32c3]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   # TODO: these have different pins exposed, maybe separate them?
   - !Option
@@ -140,6 +157,7 @@ options:
     compatible:
       chip: [esp32c3]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
 
   # ----- ESP32-C5 -----
@@ -150,6 +168,7 @@ options:
     compatible:
       chip: [esp32c5]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32c5-wroom-1-psram
@@ -158,6 +177,7 @@ options:
     compatible:
       chip: [esp32c5]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
   - !Option
     name: esp32c5-mini-1
@@ -166,6 +186,7 @@ options:
     compatible:
       chip: [esp32c5]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32c5-mini-1-psram
@@ -174,6 +195,7 @@ options:
     compatible:
       chip: [esp32c5]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
 
   # ----- ESP32-C6 -----
@@ -184,6 +206,7 @@ options:
     compatible:
       chip: [esp32c6]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32c6-wroom-1
@@ -192,6 +215,7 @@ options:
     compatible:
       chip: [esp32c6]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
 
   # ----- ESP32-C61 -----
@@ -202,6 +226,7 @@ options:
     compatible:
       chip: [esp32c61]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
   - !Option
     name: esp32c61-mini-1
@@ -210,6 +235,7 @@ options:
     compatible:
       chip: [esp32c61]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
 
   # ----- ESP32-H2 -----
@@ -220,6 +246,7 @@ options:
     compatible:
       chip: [esp32h2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32h2-wroom-02c
@@ -228,6 +255,7 @@ options:
     compatible:
       chip: [esp32h2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
 
   # ----- ESP32-S2 -----
@@ -238,6 +266,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32s2-mini-2-psram
@@ -246,6 +275,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
   - !Option
     name: esp32s2-solo-2
@@ -254,6 +284,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32s2-solo-2-psram
@@ -262,6 +293,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
   - !Option
     name: esp32s2-mini-1
@@ -270,6 +302,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32s2-mini-1-psram
@@ -278,6 +311,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
   - !Option
     name: esp32s2-solo
@@ -286,6 +320,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32s2-solo-psram
@@ -294,6 +329,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
   - !Option
     name: esp32s2-wrover
@@ -302,6 +338,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
   - !Option
     name: esp32s2-wroom
@@ -310,6 +347,7 @@ options:
     compatible:
       chip: [esp32s2]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
 
   # ----- ESP32-S3 -----
@@ -320,6 +358,7 @@ options:
     compatible:
       chip: [esp32s3]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32s3-wroom-1-psram
@@ -328,6 +367,7 @@ options:
     compatible:
       chip: [esp32s3]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
   - !Option
     name: esp32s3-wroom-1-octal-psram
@@ -336,6 +376,7 @@ options:
     compatible:
       chip: [esp32s3]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, octal_psram]
   - !Option
     name: esp32s3-wroom-2
@@ -344,6 +385,7 @@ options:
     compatible:
       chip: [esp32s3]
     sets:
+      flash_mode: dio
       remove_pins: [octal_flash, octal_psram]
   - !Option
     name: esp32s3-mini-1
@@ -352,6 +394,7 @@ options:
     compatible:
       chip: [esp32s3]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32s3-mini-1-psram
@@ -360,6 +403,7 @@ options:
     compatible:
       chip: [esp32s3]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash, spi_psram]
 
   # ----- ESP32-S31 -----
@@ -370,6 +414,7 @@ options:
     compatible:
       chip: [esp32s31]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32s31-wroom-1u
@@ -378,6 +423,7 @@ options:
     compatible:
       chip: [esp32s31]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32s31-wroom-3
@@ -386,6 +432,7 @@ options:
     compatible:
       chip: [esp32s31]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
   - !Option
     name: esp32s31-wroom-3u
@@ -394,4 +441,5 @@ options:
     compatible:
       chip: [esp32s31]
     sets:
+      flash_mode: qio
       remove_pins: [spi_flash]
