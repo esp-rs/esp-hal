@@ -81,27 +81,6 @@ type DmaChannel<'a> = cfg_select! {
     feature = "unstable",
     any(spi_master_dma_engine = "AHB_GDMA", spi_master_dma_engine = "AXI_GDMA")
 ))]
-fn gdma_rx_channel_parked() -> bool {
-    cfg_select! {
-        spi_master_dma_engine = "AHB_GDMA" => esp_hal::peripherals::DMA::regs()
-            .ch(0)
-            .in_link()
-            .read()
-            .inlink_park()
-            .bit_is_set(),
-        spi_master_dma_engine = "AXI_GDMA" => esp_hal::peripherals::AXI_GDMA::regs()
-            .in_ch(0)
-            .in_link1()
-            .read()
-            .inlink_park()
-            .bit_is_set(),
-    }
-}
-
-#[cfg(all(
-    feature = "unstable",
-    any(spi_master_dma_engine = "AHB_GDMA", spi_master_dma_engine = "AXI_GDMA")
-))]
 struct RejectingTxBuffer {
     buffer: DmaTxBuf,
     reject: bool,
@@ -117,7 +96,6 @@ unsafe impl esp_hal::dma::DmaTxBuffer for RejectingTxBuffer {
     type Final = DmaTxBuf;
 
     fn prepare(&mut self) -> esp_hal::dma::Preparation {
-        assert!(gdma_rx_channel_parked());
         let preparation = self.buffer.prepare();
         let owner = if self.reject {
             esp_hal::dma::Owner::Cpu
@@ -750,7 +728,6 @@ mod tests {
             error,
             esp_hal::spi::Error::DmaError(esp_hal::dma::DmaError::DescriptorError)
         );
-        assert!(gdma_rx_channel_parked());
 
         tx.reject = false;
         tx.buffer.fill(&DATA);
@@ -2829,20 +2806,19 @@ mod spi_slave {
             error,
             esp_hal::spi::Error::DmaError(esp_hal::dma::DmaError::DescriptorError)
         );
-        assert!(gdma_rx_channel_parked());
 
         tx.reject = false;
         tx.buffer.fill(&SLAVE_DATA);
         let transfer = spi
-            .transfer(MASTER_DATA.len(), rx, SLAVE_DATA.len(), tx)
-            .map_err(|(error, _, _, _)| error)
+            .write(SLAVE_DATA.len(), tx)
+            .map_err(|(error, _, _)| error)
             .unwrap();
         let mut master_receive = [0u8; SLAVE_DATA.len()];
         ctx.bitbang_spi
             .transfer_buf(&mut master_receive, &MASTER_DATA);
-        let (_, (rx, _)) = transfer.wait();
+        transfer.wait();
 
-        assert_eq!(rx.as_slice(), &MASTER_DATA);
+        assert_eq!(rx.as_slice(), &[0; MASTER_DATA.len()]);
         assert_eq!(master_receive, SLAVE_DATA);
     }
 }

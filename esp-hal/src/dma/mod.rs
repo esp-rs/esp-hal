@@ -1228,6 +1228,7 @@ where
 
     pub(crate) fn stop_transfer(&mut self) {
         self.rx_impl.stop();
+        self.rx_impl.reset();
         self.end_transfer();
     }
 
@@ -1489,6 +1490,7 @@ where
 
     pub(crate) fn stop_transfer(&mut self) {
         self.tx_impl.stop();
+        self.tx_impl.reset();
         self.end_transfer();
     }
 
