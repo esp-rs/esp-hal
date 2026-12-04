@@ -6,7 +6,7 @@
 use enumset::{EnumSet, EnumSetType};
 use esp_sync::NonReentrantMutex;
 
-#[cfg(modem_retention = "regdma")]
+#[cfg(all(modem_retention = "regdma", feature = "wifi"))]
 pub(crate) use self::method::RETENTION_ENTRIES;
 #[cfg(modem_retention = "backup_dma")]
 pub(crate) use self::method::{sleep, wake};
