@@ -8,9 +8,11 @@
 //! - populating the application-descriptor
 //! - read the partition table
 //! - conveniently use a partition to read and write flash contents
+//! - update the bootloader, with the recovery bootloader as a backup (ESP32-C5, ESP32-C61,
+//!   ESP32-P4, and ESP32-S31)
 //!
-//! Partition table, flash and OTA access needs the `unstable-hal` feature. It uses unstable esp-hal
-//! APIs, so the application must also enable `esp-hal/unstable`.
+//! Partition table, flash, OTA, and bootloader update access needs the `unstable-hal` feature. It
+//! uses unstable esp-hal APIs, so the application must also enable `esp-hal/unstable`.
 //!
 //! ## Examples
 //!
@@ -134,6 +136,9 @@ pub mod ota;
 
 #[cfg(flash_apis)]
 pub mod ota_updater;
+
+#[cfg(recovery_bootloader)]
+pub mod bootloader_updater;
 
 // We run tests on the host which happens to be MacOS machines and mach-o
 // doesn't like `link-sections` this way
