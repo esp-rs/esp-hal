@@ -120,6 +120,7 @@ system_clocks = { clock_tree = [
         ] },
     ] },
     { group = "SPI", clocks = [
+        # fixed MST_CLK_DIV_NUM to ensure clk_gpspiN_mst <= 80 MHz
         { name = "BBPLL_MST_CLOCK", type = "generic", output = "BBPLL_D3_CLOCK / 2" },
         { name = "FUNCTION_CLOCK", type = "mux", variants = [
             { name = "BBPLL",   outputs = "BBPLL_MST_CLOCK", default = true },
