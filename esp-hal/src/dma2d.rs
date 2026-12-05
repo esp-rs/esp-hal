@@ -144,6 +144,56 @@ impl<'d> Channels<'d> {
             .write(|w| unsafe { w.out_scramble_sel_pre_ch().bits(1) });
     }
 
+    /// Configures the idle TX channel to convert limited-range YUV444 to RGB888 until reset.
+    ///
+    /// See <https://github.com/espressif/esp-idf/blob/ce2100de51a4d9a372f26578fd2ee763ca4b1279/components/esp_hal_dma/esp32p4/include/hal/dma2d_ll.h#L1094-L1150>.
+    pub(crate) fn configure_tx_yuv444_to_rgb888(&mut self, bt709: bool) {
+        // Q2.8 signed coefficients [a, b, c, d] packed into 10/11/10/18-bit two's complement
+        // fields.
+        const BT601: [[i32; 4]; 3] = [
+            [298, 0, 409, -56906],
+            [298, -100, -208, 34707],
+            [298, 516, 0, -70836],
+        ];
+        const BT709: [[i32; 4]; 3] = [
+            [298, 0, 459, -63367],
+            [298, -55, -136, 19681],
+            [298, 541, 0, -73918],
+        ];
+
+        fn pack(row: [i32; 4]) -> (u32, u32) {
+            let w0 = ((row[0] as u32) & 0x3ff) | (((row[1] as u32) & 0x7ff) << 10);
+            let w1 = ((row[2] as u32) & 0x3ff) | (((row[3] as u32) & 0x3ffff) << 10);
+            (w0, w1)
+        }
+
+        let matrix = if bt709 { BT709 } else { BT601 };
+        let (h0, h1) = pack(matrix[0]);
+        let (m0, m1) = pack(matrix[1]);
+        let (l0, l1) = pack(matrix[2]);
+
+        let tx = self.tx.index();
+        let dma = DMA2D::regs();
+        dma.out_color_param0_ch(tx)
+            .write(|w| unsafe { w.out_color_param_h0_ch().bits(h0) });
+        dma.out_color_param1_ch(tx)
+            .write(|w| unsafe { w.out_color_param_h1_ch().bits(h1) });
+        dma.out_color_param2_ch(tx)
+            .write(|w| unsafe { w.out_color_param_m0_ch().bits(m0) });
+        dma.out_color_param3_ch(tx)
+            .write(|w| unsafe { w.out_color_param_m1_ch().bits(m1) });
+        dma.out_color_param4_ch(tx)
+            .write(|w| unsafe { w.out_color_param_l0_ch().bits(l0) });
+        dma.out_color_param5_ch(tx)
+            .write(|w| unsafe { w.out_color_param_l1_ch().bits(l1) });
+        // Input select 3 = YUV444, output select 2 = RGB888.
+        dma.out_color_convert_ch(tx).write(|w| unsafe {
+            w.out_color_input_sel_ch().bits(3);
+            w.out_color_3b_proc_en_ch().set_bit();
+            w.out_color_output_sel_ch().bits(2)
+        });
+    }
+
     /// # Safety
     ///
     /// Both channels must be idle. Their descriptors and buffers must be ready
