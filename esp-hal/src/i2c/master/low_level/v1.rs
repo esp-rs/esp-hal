@@ -96,7 +96,14 @@ pub(super) fn reset_fifo(driver: &Driver<'_>) {
 }
 
 pub(super) fn read_fifo(register_block: &RegisterBlock) -> u8 {
-    register_block.data().read().fifo_rdata().bits()
+    // An interrupt during a read of the RX FIFO can make the FIFO skip a byte. Mask interrupts and
+    // read an APB register before the FIFO. Both steps are necessary. The FIFO cannot be read
+    // through its AHB address.
+    // See https://github.com/espressif/esp-idf/blob/c5e77756710dae3ffa794b3c55698470e3c7d686/components/soc/esp32/dport_access.c#L13-L33.
+    crate::interrupt::free(|| {
+        crate::peripherals::UART0::regs().date().read();
+        register_block.data().read().fifo_rdata().bits()
+    })
 }
 
 pub(super) fn write_fifo(register_block: &RegisterBlock, data: u8) {
