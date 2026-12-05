@@ -605,19 +605,25 @@ pub(crate) unsafe extern "C" fn coex_wifi_channel_get(
     }
 }
 
+// The controller's interrupts must preempt the level-1 handlers (the esp-rtos timer, interrupt
+// executors at their lowest priority, async drivers). Xtensa does not nest interrupts of the same
+// level, and a delayed end-of-event interrupt fails an assertion in the controller (`lld_evt.c`,
+// line 2412).
+const CONTROLLER_INTERRUPT_PRIORITY: Priority = Priority::Priority2;
+
 pub(crate) unsafe extern "C" fn set_isr(n: i32, f: unsafe extern "C" fn(), arg: *const ()) -> i32 {
     trace!("set_isr called {} {:?} {:?}", n, f, arg);
 
     match n {
         5 => unsafe {
             ISR_INTERRUPT_5.set(f as *const c_void, arg.cast());
-            BT::steal().enable_rwbt_interrupt(Priority::Priority1);
-            BT::steal().enable_rwble_interrupt(Priority::Priority1);
+            BT::steal().enable_rwbt_interrupt(CONTROLLER_INTERRUPT_PRIORITY);
+            BT::steal().enable_rwble_interrupt(CONTROLLER_INTERRUPT_PRIORITY);
         },
         7 => ISR_INTERRUPT_7.set(f as *const c_void, arg.cast()),
         8 => unsafe {
             ISR_INTERRUPT_8.set(f as *const c_void, arg.cast());
-            BT::steal().enable_bb_interrupt(Priority::Priority1);
+            BT::steal().enable_bb_interrupt(CONTROLLER_INTERRUPT_PRIORITY);
         },
         _ => panic!("set_isr - unsupported interrupt number {}", n),
     }
