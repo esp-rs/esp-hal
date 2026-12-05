@@ -12,7 +12,21 @@ use esp_hal::{
     Blocking,
     dma::aligned::DmaAlignedMut,
     peripherals::{DMA2D, DMA2D_RX_CH0, DMA2D_RX_CH2, DMA2D_TX_CH0, DMA2D_TX_CH1, PPA, TIMG0},
-    ppa::srm::{Config, Error, Input, Offset, Output, PixelFormat, Rotation, Size, Srm},
+    ppa::srm::{
+        AlphaUpdate,
+        ColorRange,
+        ColorStandard,
+        Config,
+        Error,
+        Input,
+        Offset,
+        Output,
+        PixelFormat,
+        Rgb2Gray,
+        Rotation,
+        Size,
+        Srm,
+    },
     timer::timg::TimerGroup,
 };
 use esp_rtos::thread::{Stack, ThreadSpawner};
@@ -400,11 +414,10 @@ mod tests {
             (PixelFormat::Rgb888, PixelFormat::Argb8888),
             (PixelFormat::Rgb888, PixelFormat::Uyvy422),
         ] {
-            let source = &mut ctx.source[..PIXELS * input_format.bytes_per_pixel()];
-            for (i, pixel) in source
-                .chunks_exact_mut(input_format.bytes_per_pixel())
-                .enumerate()
-            {
+            let in_bpp = input_format.bits_per_pixel() / 8;
+            let out_bpp = output_format.bits_per_pixel() / 8;
+            let source = &mut ctx.source[..PIXELS * in_bpp];
+            for (i, pixel) in source.chunks_exact_mut(in_bpp).enumerate() {
                 match input_format {
                     PixelFormat::Argb8888 => pixel.copy_from_slice(&[
                         i as u8,
@@ -418,7 +431,7 @@ mod tests {
                     _ => unreachable!(),
                 }
             }
-            let destination = &mut ctx.destination[..PIXELS * output_format.bytes_per_pixel()];
+            let destination = &mut ctx.destination[..PIXELS * out_bpp];
             destination.fill(0xa5);
             srm.run(
                 Input {
@@ -436,8 +449,8 @@ mod tests {
             )
             .unwrap();
             for (i, (input, output)) in source
-                .chunks_exact(input_format.bytes_per_pixel())
-                .zip(destination.chunks_exact(output_format.bytes_per_pixel()))
+                .chunks_exact(in_bpp)
+                .zip(destination.chunks_exact(out_bpp))
                 .enumerate()
             {
                 match output_format {
@@ -1182,6 +1195,411 @@ mod tests {
             ctx.destination,
             OFFSET,
             Config::default(),
+        );
+    }
+
+    #[test]
+    fn test_srm_input_crop(mut ctx: Context) {
+        fill_source(ctx.source, SOURCE_SIZE, PixelFormat::Rgb565);
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
+        let crop_offset = Offset { x: 7, y: 5 };
+        let crop_block = Size {
+            width: 23,
+            height: 19,
+        };
+        let config = Config::default()
+            .with_input_offset(crop_offset)
+            .with_input_block(crop_block)
+            .with_rotation(Rotation::Degrees90);
+        let out_size = config.output_size(SOURCE_SIZE).unwrap();
+        assert_eq!(
+            out_size,
+            Size {
+                width: crop_block.height,
+                height: crop_block.width,
+            }
+        );
+        ctx.destination.fill(0xa5);
+        srm.run(
+            Input {
+                data: ctx.source,
+                size: SOURCE_SIZE,
+                format: PixelFormat::Rgb565,
+            },
+            Output {
+                data: ctx.destination,
+                size: Size {
+                    width: DESTINATION_SIZE,
+                    height: DESTINATION_SIZE,
+                },
+                format: PixelFormat::Rgb565,
+                offset: OFFSET,
+            },
+            config,
+        )
+        .unwrap();
+        for y in 0..DESTINATION_SIZE {
+            for x in 0..DESTINATION_SIZE {
+                let expected = if (OFFSET.x..OFFSET.x + out_size.width).contains(&x)
+                    && (OFFSET.y..OFFSET.y + out_size.height).contains(&y)
+                {
+                    let (dx, dy) = (x - OFFSET.x, y - OFFSET.y);
+                    // 90° CCW within the cropped block.
+                    let sx = crop_offset.x + (crop_block.width - 1 - dy);
+                    let sy = crop_offset.y + dx;
+                    rgb565(sx, sy)
+                } else {
+                    0xa5a5
+                };
+                let idx = (y * DESTINATION_SIZE + x) * 2;
+                let actual = u16::from_le_bytes([ctx.destination[idx], ctx.destination[idx + 1]]);
+                assert_eq!(actual, expected, "crop pixel ({x}, {y})");
+            }
+        }
+        assert_eq!(
+            Config::default()
+                .with_input_offset(Offset { x: 60, y: 0 })
+                .with_input_block(Size {
+                    width: 8,
+                    height: 8,
+                })
+                .output_size(SOURCE_SIZE),
+            Err(Error::InvalidSize),
+        );
+    }
+
+    #[test]
+    fn test_srm_swaps_alpha_and_rgb2gray(mut ctx: Context) {
+        const SIDE: usize = 8;
+        const PIXELS: usize = SIDE * SIDE;
+        let size = Size {
+            width: SIDE,
+            height: SIDE,
+        };
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
+
+        let src_rgb = &mut ctx.source[..PIXELS * 3];
+        for (i, px) in src_rgb.chunks_exact_mut(3).enumerate() {
+            px.copy_from_slice(&[(i * 3) as u8, (i * 5) as u8, (i * 7) as u8]);
+        }
+        let dst_rgb = &mut ctx.destination[..PIXELS * 3];
+        srm.run(
+            Input {
+                data: src_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+            },
+            Output {
+                data: dst_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+                offset: Offset::default(),
+            },
+            Config::default().with_rgb_swap(true),
+        )
+        .unwrap();
+        for (src, dst) in src_rgb.chunks_exact(3).zip(dst_rgb.chunks_exact(3)) {
+            assert_eq!(dst, &[src[2], src[1], src[0]]);
+        }
+
+        let src_565 = &mut ctx.source[..PIXELS * 2];
+        for (i, px) in src_565.chunks_exact_mut(2).enumerate() {
+            let v = (0x1200u16).wrapping_add((i as u16) * 0x0103);
+            px.copy_from_slice(&v.to_le_bytes());
+        }
+        let dst_565 = &mut ctx.destination[..PIXELS * 2];
+        srm.run(
+            Input {
+                data: src_565,
+                size,
+                format: PixelFormat::Rgb565,
+            },
+            Output {
+                data: dst_565,
+                size,
+                format: PixelFormat::Rgb565,
+                offset: Offset::default(),
+            },
+            Config::default().with_byte_swap(true),
+        )
+        .unwrap();
+        for (src, dst) in src_565.chunks_exact(2).zip(dst_565.chunks_exact(2)) {
+            assert_eq!(dst, &[src[1], src[0]]);
+        }
+
+        let src_argb = &mut ctx.source[..PIXELS * 4];
+        for (i, px) in src_argb.chunks_exact_mut(4).enumerate() {
+            px.copy_from_slice(&[10, 20, 30, (i * 4) as u8]);
+        }
+        let dst_argb = &mut ctx.destination[..PIXELS * 4];
+        for (mode, expected_fn) in [
+            (AlphaUpdate::Replace(0x7f), (|_: u8| 0x7f) as fn(u8) -> u8),
+            (
+                AlphaUpdate::Scale(128),
+                (|a: u8| ((a as u16 * 128) >> 8) as u8),
+            ),
+            (AlphaUpdate::Invert, (|a: u8| 255 - a)),
+        ] {
+            srm.run(
+                Input {
+                    data: src_argb,
+                    size,
+                    format: PixelFormat::Argb8888,
+                },
+                Output {
+                    data: dst_argb,
+                    size,
+                    format: PixelFormat::Argb8888,
+                    offset: Offset::default(),
+                },
+                Config::default().with_alpha_update(mode),
+            )
+            .unwrap();
+            for (src, dst) in src_argb.chunks_exact(4).zip(dst_argb.chunks_exact(4)) {
+                assert_eq!(dst, &[src[0], src[1], src[2], expected_fn(src[3])]);
+            }
+        }
+
+        let src_rgb = &mut ctx.source[..PIXELS * 3];
+        for px in src_rgb.chunks_exact_mut(3) {
+            px.copy_from_slice(&[10, 200, 120]);
+        }
+        let dst_gray = &mut ctx.destination[..PIXELS];
+        srm.run(
+            Input {
+                data: src_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+            },
+            Output {
+                data: dst_gray,
+                size,
+                format: PixelFormat::Gray8,
+                offset: Offset::default(),
+            },
+            Config::default().with_rgb2gray(Rgb2Gray { r: 255, g: 1, b: 0 }),
+        )
+        .unwrap();
+        let expected_gray = ((255 * 120u32 + 200) >> 8) as u8;
+        assert!(dst_gray.iter().all(|&v| v == expected_gray));
+
+        for invalid in [
+            Config::default().with_rgb2gray(Rgb2Gray {
+                r: 100,
+                g: 100,
+                b: 100,
+            }),
+            Config::default().with_byte_swap(true),
+        ] {
+            assert_eq!(
+                srm.run(
+                    Input {
+                        data: src_rgb,
+                        size,
+                        format: PixelFormat::Rgb888,
+                    },
+                    Output {
+                        data: dst_gray,
+                        size,
+                        format: PixelFormat::Gray8,
+                        offset: Offset::default(),
+                    },
+                    invalid,
+                ),
+                Err(Error::InvalidConfig),
+            );
+        }
+    }
+
+    #[test]
+    fn test_srm_yuv_formats_and_standards(mut ctx: Context) {
+        const SIDE: usize = 16;
+        const PIXELS: usize = SIDE * SIDE;
+        let size = Size {
+            width: SIDE,
+            height: SIDE,
+        };
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
+
+        // Solid red in limited-range BT.601 (Y=82, U=90, V=240 -> RGB565 0xf800).
+        for (format, pair) in [
+            (PixelFormat::Uyvy422, [90, 82, 240, 82]),
+            (PixelFormat::Vyuy422, [240, 82, 90, 82]),
+            (PixelFormat::Yuyv422, [82, 90, 82, 240]),
+            (PixelFormat::Yvyu422, [82, 240, 82, 90]),
+        ] {
+            let src = &mut ctx.source[..PIXELS * 2];
+            for chunk in src.chunks_exact_mut(4) {
+                chunk.copy_from_slice(&pair);
+            }
+            let dst = &mut ctx.destination[..PIXELS * 2];
+            srm.run(
+                Input {
+                    data: src,
+                    size,
+                    format,
+                },
+                Output {
+                    data: dst,
+                    size,
+                    format: PixelFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            )
+            .unwrap();
+            for px in dst.chunks_exact(2) {
+                let actual = u16::from_le_bytes([px[0], px[1]]);
+                assert_eq!(actual, 0xf800, "YUV422 {format:?}");
+            }
+        }
+
+        for format in [
+            PixelFormat::Vyuy422,
+            PixelFormat::Yuyv422,
+            PixelFormat::Yvyu422,
+            PixelFormat::Yuv444,
+        ] {
+            assert_eq!(
+                srm.run(
+                    Input {
+                        data: ctx.source,
+                        size,
+                        format: PixelFormat::Rgb888,
+                    },
+                    Output {
+                        data: ctx.destination,
+                        size,
+                        format,
+                        offset: Offset::default(),
+                    },
+                    Config::default(),
+                ),
+                Err(Error::InvalidConfig),
+            );
+        }
+
+        // Solid red in limited-range BT.601 and BT.709 (V, U, Y byte order).
+        for (standard, vuy) in [
+            (ColorStandard::Bt601, [240, 90, 82]),
+            (ColorStandard::Bt709, [240, 102, 63]),
+        ] {
+            let src_444 = &mut ctx.source[..PIXELS * 3];
+            for px in src_444.chunks_exact_mut(3) {
+                px.copy_from_slice(&vuy);
+            }
+            let dst_rgb = &mut ctx.destination[..PIXELS * 3];
+            srm.run(
+                Input {
+                    data: src_444,
+                    size,
+                    format: PixelFormat::Yuv444,
+                },
+                Output {
+                    data: dst_rgb,
+                    size,
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default().with_input_yuv_standard(standard),
+            )
+            .unwrap();
+            for px in dst_rgb.chunks_exact(3) {
+                assert!(
+                    px[0] <= 4 && px[1] <= 4 && px[2] >= 250,
+                    "YUV444 {standard:?} -> RGB888: {px:?}"
+                );
+            }
+        }
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: &ctx.source[..PIXELS * 3],
+                    size,
+                    format: PixelFormat::Yuv444,
+                },
+                Output {
+                    data: &mut ctx.destination[..PIXELS * 3],
+                    size,
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default().with_input_yuv_range(ColorRange::Full),
+            ),
+            Err(Error::InvalidConfig),
+        );
+
+        let src_rgb = &mut ctx.source[..PIXELS * 3];
+        for px in src_rgb.chunks_exact_mut(3) {
+            px.copy_from_slice(&[40, 180, 90]);
+        }
+        let yuv420_len = PixelFormat::Yuv420.buffer_len(size).unwrap();
+        let dst_420 = &mut ctx.destination[..yuv420_len.next_multiple_of(SRAM_ALIGNMENT)];
+        srm.run(
+            Input {
+                data: src_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+            },
+            Output {
+                data: dst_420,
+                size,
+                format: PixelFormat::Yuv420,
+                offset: Offset::default(),
+            },
+            Config::default()
+                .with_output_yuv_range(ColorRange::Full)
+                .with_output_yuv_standard(ColorStandard::Bt709),
+        )
+        .unwrap();
+        let src_420 = &mut ctx.source[..yuv420_len];
+        src_420.copy_from_slice(&dst_420[..yuv420_len]);
+        let dst_back = &mut ctx.destination[..PIXELS * 3];
+        srm.run(
+            Input {
+                data: src_420,
+                size,
+                format: PixelFormat::Yuv420,
+            },
+            Output {
+                data: dst_back,
+                size,
+                format: PixelFormat::Rgb888,
+                offset: Offset::default(),
+            },
+            Config::default()
+                .with_input_yuv_range(ColorRange::Full)
+                .with_input_yuv_standard(ColorStandard::Bt709),
+        )
+        .unwrap();
+        for px in dst_back.chunks_exact(3) {
+            assert!(
+                px[0].abs_diff(40) <= 6 && px[1].abs_diff(180) <= 6 && px[2].abs_diff(90) <= 6,
+                "YUV420 round-trip: {px:?}",
+            );
+        }
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: src_420,
+                    size: Size {
+                        width: SIDE,
+                        height: SIDE - 1,
+                    },
+                    format: PixelFormat::Yuv420,
+                },
+                Output {
+                    data: dst_back,
+                    size: Size {
+                        width: SIDE,
+                        height: SIDE - 1,
+                    },
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            ),
+            Err(Error::InvalidSize),
         );
     }
 }
