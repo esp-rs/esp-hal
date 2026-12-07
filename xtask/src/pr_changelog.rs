@@ -236,6 +236,8 @@ fn parse_changelog_block(body: &str, sections: &mut Vec<PrSection>) -> Result<()
 fn parse_changelog_subsection(text: &str, sections: &mut Vec<PrSection>) -> Result<()> {
     let after = strip_optional_h1(text, "Changelog");
     let mut current: Option<(String, Option<String>)> = None;
+    // Whether the next non-blank line continues the last entry (a wrapped list item).
+    let mut entry_open = false;
 
     for line in non_comment_lines(after) {
         let line = line.trim();
@@ -245,11 +247,23 @@ fn parse_changelog_subsection(text: &str, sections: &mut Vec<PrSection>) -> Resu
             }
             bail!("{}", unexpected_h1(h1));
         } else if let Some(h2) = line.strip_prefix("## ") {
+            entry_open = false;
             match parse_section_heading(h2) {
                 Some((crate_name, area)) => current = Some((crate_name, area)),
                 None => bail!("Invalid section heading in `# Changelog`: `## {h2}`"),
             }
+        } else if line.is_empty() {
+            entry_open = false;
+        } else if entry_open && !line.starts_with("- ") {
+            if let Some((crate_name, area)) = &current {
+                let section = get_or_insert_section(sections, crate_name, area.as_deref());
+                if let Some(entry) = section.changelog.last_mut() {
+                    entry.text.push(' ');
+                    entry.text.push_str(line);
+                }
+            }
         } else if let Some(item) = line.strip_prefix("- ") {
+            entry_open = false;
             let Some((crate_name, area)) = &current else {
                 bail!("Changelog list item found before any section heading: `- {item}`");
             };
@@ -271,6 +285,7 @@ fn parse_changelog_subsection(text: &str, sections: &mut Vec<PrSection>) -> Resu
                 }
                 let entry = parse_changelog_item(item)?;
                 section.changelog.push(entry);
+                entry_open = true;
             }
         }
     }
@@ -776,6 +791,29 @@ All transient byte-lattices should undergo recursive de-serialization.
             .unwrap();
         assert!(migration.migration_guide.is_some());
         assert!(migration.changelog.is_empty());
+    }
+
+    #[test]
+    fn parse_wrapped_changelog_item() {
+        let body = "\
+# Changelog
+
+## esp-hal
+
+- Fixed: A light sleep no longer ends at once, and
+  deep sleep uses the same RTC voltage.
+- Removed: `WakeupSource::Sdio`.
+
+Not part of an entry.
+";
+        let changelog = PrChangelog::parse(1, body).unwrap().unwrap();
+        let entries = &changelog.sections[0].changelog;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries[0].text,
+            "A light sleep no longer ends at once, and deep sleep uses the same RTC voltage."
+        );
+        assert_eq!(entries[1].text, "`WakeupSource::Sdio`.");
     }
 
     #[test]
