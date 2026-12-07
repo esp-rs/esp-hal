@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ESP32-S31: The linker scripts support the `code-in-psram` option of esp-hal. (#6919)
 - `PartitionType::Custom` for application-defined partition types (0x40–0xFE). (#6640)
 - `PartitionType::Unknown` for partition types and sub-types that the crate does not know. (#6640)
-- `EncryptedFlashRegion`, `AutoFlashRegion` (plaintext or encrypted, depending on the partition), `FlashRegion` (implements the `embedded-storage` NOR flash traits). (#6447)
+- `EncryptedFlashRegion` and `AutoFlashRegion` (plaintext or encrypted, depending on the partition). (#6447)
 - Initial H4 support (#6297)
 
 ### Changed
@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MSRV is now 1.100.0. (#6864)
 - `PartitionTable::booted_partition` reads the last entry of the DROM window, where ESP-IDF's bootloader maps the app. (#6475)
 - Flash access now uses `esp_hal::flash::Flash` instead of `esp-storage`. (#6447)
+- `FlashRegion` implements the `embedded-storage` NOR flash traits directly. (#6447)
 - `FlashRegion::write` no longer erases implicitly. (#6447)
 - `FlashRegion` writes must be 4-byte aligned and erases must be 4096-byte aligned. Unaligned calls return the new `Error::NotAligned`. (#6447)
 - `PartitionEntry::as_flash_region` returns a `Result` and rejects encrypted partitions. (#6447)
@@ -59,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PartitionEntry::partition_type`, `PartitionTable::find_partition`, and `OtaUpdater::new` no longer panic on a partition table with custom partition types or sub-types. (#6640)
 - `OtaUpdater` no longer selects the running partition when OTA data was reset while running from `ota_0` without a factory partition. (#6567)
 - `PartitionTable::booted_partition` finds an app stored above 16 MB of flash on the ESP32-C5 and C61. (#6475)
-- `PartitionEntry::is_read_only` and `PartitionEntry::is_encrypted` no more return each other's flag. (#6447)
+- `PartitionEntry::is_read_only` and `PartitionEntry::is_encrypted` no longer return each other's flag. (#6447)
 
 ### Removed
 

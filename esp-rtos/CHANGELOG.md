@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Debuggers can now unwind through the RISC-V context switch. (#6979)
 - `ESP_RTOS_CONFIG_SWITCH_STACK_SIZE`, the size of the stack that the scheduler of each CPU runs on. (#6878)
-- added a more helpful error message to a common usage error pattern. (#6308)
+- A clear panic message when an async function runs before `esp_rtos::start`. (#6308)
 - Initial H4 support (#6297)
 - `Sleep::enable_cpu_powerdown` and `Sleep::keep_cache_tags` (on ESP32-S3). (#6288)
 - A safe threading API in the `thread` module. `ThreadSpawner` runs a function or a closure on a heap-allocated or a statically allocated `Stack`, and returns a `JoinHandle` that reads the thread's return value and hands the memory back. (#6258)
@@ -50,8 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Starvation of unpinned tasks in SMP mode. (#6702)
 - Task switches save the FPU registers on ESP32-H4, ESP32-P4 and ESP32-S31 when `esp-hal/float-save-restore` is enabled. (#6665)
 - On dual-core chips, a task that the other CPU wakes while the task blocks no longer runs on both CPUs. (#6599)
-- fixed the start function name in an error message. (#6308)
-- panic messages now point to the right location. (#6308)
+- The "scheduler has not been started" panic message names `esp_rtos::start` instead of `esp_rtos::init`. (#6308)
+- Panic messages point to the caller's location. (#6308)
 - The timer tick no longer re-arms the alarm for a time slice that has run out. The tick interrupt kept itself pending, which could starve the context switch that it asked for. (#6221)
 
 ## [v0.4.0] - 2026-08-25

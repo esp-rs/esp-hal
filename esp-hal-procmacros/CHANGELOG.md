@@ -23,16 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The `psram` option of `#[ram]` places a static in PSRAM, with the `code-in-psram` option of esp-hal. (#6920)
-- `#[ram(unstable(cache_suspend_safe))]` places a function in RAM for code that runs while the caches are suspended. The link fails if the function refers to code in flash. With GNU ld, the check finds only references to global symbols. (#6624)
-- `uncached` option for `#[ram]`. (#6538)
+- `#[ram(unstable(psram))]` places a static in PSRAM, with the `code-in-psram` option of esp-hal. (#6920)
+- `#[ram(unstable(checked))]` places a function in RAM for code that runs while the caches are suspended. The link fails if the function refers to code in flash. With GNU ld, the check finds only references to global symbols. (#6624, #6804)
+- `#[ram(unstable(uncached))]`. (#6538)
 - `#[ram(reclaimed, unstable(zeroed))]`. (#6293)
 
 ### Changed
 
 - `BuilderLite` applies a field's `#[cfg]` to its generated methods. (#6995)
 - MSRV is now 1.100.0. (#6864)
-- `#[ram(unstable(cache_suspend_safe))]`, added in #6624, is now `#[ram(unstable(checked))]`. (#6804)
 - `#[ram]` places each function and static in its own linker section, so a build without LTO drops unused RAM items. (#6621)
 
 ### Fixed

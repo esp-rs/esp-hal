@@ -33,8 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fixed `auto` detection on ESP32-S3 (#6273)
-- ESP32-S2 UART output no longer waits for the transmit FIFO to drain after every 64 byte. (#6248)
+- `auto` detection on ESP32-S3. (#6273)
+- ESP32-S2 UART output no longer waits for the transmit FIFO to drain after every 64 bytes. (#6248)
 
 ## [v0.18.0] - 2026-08-25
 

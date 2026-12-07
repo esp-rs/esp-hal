@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The level 1 interrupt handler calls `__level_1_interrupt_exit`, which can select the context to return to. (#6878)
-- emit build-time metadata for other crates to detect FPU availability. (#6665)
+- Build-time metadata that lets other crates detect FPU availability. (#6665)
 
 ### Changed
 
