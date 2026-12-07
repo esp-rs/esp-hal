@@ -1338,7 +1338,9 @@ mod tests {
     fn test_clock_calculation_accuracy(mut ctx: Context) {
         fn core_clock_frequency(source: ClockSource) -> u32 {
             cfg_select! {
-                esp32s31 => SpiInstance::function_clock_config_frequency(source.into()),
+                any(esp32p4, esp32s31) => {
+                    SpiInstance::function_clock_config_frequency(source.into())
+                }
                 _ => SpiInstance::function_clock_source_frequency(source),
             }
         }
@@ -1415,7 +1417,9 @@ mod tests {
         #[cfg(any(esp32c5, esp32c61))]
         check_typical_values(&mut ctx, ClockSource::PllF160m);
         #[cfg(esp32p4)]
-        check_typical_values(&mut ctx, ClockSource::Spll);
+        for divider in [3, 4, 5] {
+            check_typical_values(&mut ctx, ClockSource::Spll { divider });
+        }
         #[cfg(esp32s31)]
         for divider in [3, 4, 5] {
             check_typical_values(&mut ctx, ClockSource::Bbpll { divider });

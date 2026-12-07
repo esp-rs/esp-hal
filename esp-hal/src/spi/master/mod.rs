@@ -415,7 +415,7 @@ impl Address {
 }
 
 cfg_select! {
-    esp32s31 => {
+    any(esp32p4, esp32s31) => {
         /// SPI clock source.
         #[instability::unstable]
         pub use super::clocks::ClockSource;
@@ -529,9 +529,11 @@ impl Config {
 
     fn clock_source_freq_hz(&self) -> Rate {
         Rate::from_hz(cfg_select! {
-            esp32s31 => crate::soc::clocks::SpiInstance::function_clock_config_frequency(
-                self.clock_source.into(),
-            ),
+            any(esp32p4, esp32s31) => {
+                crate::soc::clocks::SpiInstance::function_clock_config_frequency(
+                    self.clock_source.into(),
+                )
+            }
             _ => {
                 crate::soc::clocks::SpiInstance::function_clock_source_frequency(self.clock_source)
             }
