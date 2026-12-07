@@ -72,6 +72,8 @@ pub struct TouchConfig {
 }
 
 /// Marks a successfully initialized touch peripheral.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Touch<'d, Tm: TouchMode, Dm: DriverMode> {
     _inner: TOUCH<'d>,
     _touch_mode: PhantomData<Tm>,
@@ -148,13 +150,14 @@ impl<'d> Touch<'d, Continuous, Blocking> {
 /// A pin that is configured as a TouchPad.
 ///
 /// Dropping this struct stops the measurements of the pad.
-pub struct TouchPad<P: TouchPin, Tm: TouchMode, Dm: DriverMode> {
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct TouchPad<'t, P: TouchPin, Tm: TouchMode, Dm: DriverMode> {
     pin: P,
-    _touch_mode: PhantomData<Tm>,
-    _mode: PhantomData<Dm>,
+    _touch: PhantomData<&'t Touch<'t, Tm, Dm>>,
 }
 
-impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<P, Tm, Dm> {
+impl<'t, P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<'t, P, Tm, Dm> {
     /// Creates a new instance of [`TouchPad`].
     ///
     /// This restarts the scan of all pads and waits for up to one scan.
@@ -162,7 +165,7 @@ impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<P, Tm, Dm> {
     /// ## Parameters:
     /// - `pin`: The pin that gets configured as touch pad
     /// - `touch`: The [`Touch`] struct indicating that touch is configured.
-    pub fn new(pin: P, _touch: &Touch<'_, Tm, Dm>) -> Self {
+    pub fn new(pin: P, _touch: &'t Touch<'t, Tm, Dm>) -> Self {
         pin.set_touch(Internal);
 
         let touch_nr = pin.touch_nr(Internal);
@@ -193,8 +196,7 @@ impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<P, Tm, Dm> {
 
         Self {
             pin,
-            _mode: PhantomData,
-            _touch_mode: PhantomData,
+            _touch: PhantomData,
         }
     }
 
@@ -220,7 +222,7 @@ impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<P, Tm, Dm> {
     }
 }
 
-impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> Drop for TouchPad<P, Tm, Dm> {
+impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> Drop for TouchPad<'_, P, Tm, Dm> {
     fn drop(&mut self) {
         PADS_LOCK.lock(|| {
             stop_fsm();
@@ -239,7 +241,7 @@ impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> Drop for TouchPad<P, Tm, Dm> {
     }
 }
 
-impl<P: TouchPin, Tm: TouchMode> TouchPad<P, Tm, Blocking> {
+impl<P: TouchPin, Tm: TouchMode> TouchPad<'_, P, Tm, Blocking> {
     /// Blocking read of the latest measurement of the pad.
     ///
     /// A higher value means higher capacitance, thus indicating a touch event.
