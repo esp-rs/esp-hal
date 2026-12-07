@@ -68,6 +68,7 @@ esp32h2 = [
     "esp-hal/esp32h2",
 ]
 esp32h21 = [
+    "esp-log/esp32h21",
     "esp-backtrace/esp32h21",
     "esp-bootloader-esp-idf/esp32h21",
     "esp-rtos/esp32h21",

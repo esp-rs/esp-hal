@@ -490,6 +490,7 @@ WARNING: use --release
 "}
 
 /// Panics if esp-hal is built at `opt-level` 0 or 1, because `operation` needs `opt-level` 2 or 3.
+#[cfg(any(flash_driver_supported, soc_has_psram, cpu_retention = "software"))]
 #[inline(always)]
 #[track_caller]
 pub(crate) fn needs_optimized_build(operation: &str) {

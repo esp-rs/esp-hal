@@ -1,8 +1,8 @@
 # Chip Support Guidelines
 
-This guide aims to reach a chip bring-up state where basic examples build and flash successfully (even if they do nothing) and watchdogs reboot the chip.
+This guide aims to reach a chip bring-up state where the basic examples build, flash and print their output, and the watchdogs reboot the chip. The examples log through `esp-log` and esp-hal's `Uart` driver, so this includes the GPIO and UART drivers.
 
-In general, comparison and existing knowledge are key to obtaining all required data. As a first step, determine which already supported chip is most similar to the one being added. In the case of the `ESP32-C5`, the closest references were `ESP32-C6` and/or `ESP32-H2`. Even if no clearly similar chip exists — simply choose one as a reference and work based on that.
+In general, comparison and existing knowledge are key to obtaining all required data. As a first step, determine which already supported chip is most similar to the one being added. In the case of the `ESP32-C5`, the closest references were `ESP32-C6` and/or `ESP32-H2`, and for the `ESP32-H21` it was the `ESP32-H2`. Even if no clearly similar chip exists — simply choose one as a reference and work based on that.
 
 We prefer to trust `ESP-IDF` first and `TRM` second. The reason is simple: `TRM`, unfortunately, might sometimes contain inaccuracies, while `ESP-IDF` code is proven to work — operability is our main priority. As a side task, you may look for inconsistencies in the TRM and report them via GitHub issues (if you are an external contributor) or in the `Documentation` channel (if you are a team member).
 
@@ -29,7 +29,7 @@ Also, you will need to implement and define a couple of chip-specific functions 
 
 ### probe-rs Support (optional)
 
-If CI testing or debugger are in scope, the new chip must also be supported in [`probe-rs`](https://github.com/probe-rs/probe-rs).
+If CI testing or debugger are in scope, the new chip must also be supported in [`probe-rs`](https://github.com/probe-rs/probe-rs). Without it, the HIL tests build but cannot run.
 
 As a reference, see the [PR](https://github.com/probe-rs/probe-rs/pull/3635), which added `ESP32-C5` support.
 
@@ -37,8 +37,20 @@ Adding probe-rs support requires a flash loader. You will need to use `esp-flash
 
 Once completed, probe-rs can be used for flashing, debugging, and automated tests.
 
+## PAC And Chip Lists
+
+`esp-hal`, `esp-rom-sys` and `esp-storage` depend on the chip's PAC from [`esp-pacs`](https://github.com/esp-rs/esp-pacs). Until it is on crates.io, use a git dependency with a fixed `rev`.
+
+Add the chip to:
+
+- `esp-metadata/src/lib.rs`: the `Chip` enum and its matches.
+- `esp-metadata-generated/Cargo.toml`: `<chip> = ["_device-selected"]`. The rest of that crate is generated.
+- `xtask/src/metadata.rs`: the `Chip` enum.
+- `.github/chips.json` (CI) and `.github/workflows/issue-handler.yml` (issue labels).
+- `.lycheeignore`, while the datasheet and TRM are not published.
+
 ## Linker Scripts
-The process usually begins with linker scripts.
+In this repository, the work usually begins with linker scripts.
 
 The memory layout depends on the bootloader, so these scripts live in the bootloader support crate:
 `esp-bootloader-esp-idf/ld/<chip>/` (`memory.x`, `<chip>.x` and `linkall.x`) and the shared
@@ -126,10 +138,11 @@ These linker files are slightly more involved.
 
 It is recommended to copy an existing script (e.g., `esp32c6.x`) and adjust it as needed.
 
-In `linkall.x`, include the required linker scripts as done for other chips (starting with `esp_hal_config.x`, ending with `hal-defaults.x` and `esp_idf_boot.x`), and `PROVIDE_ALIAS` for:
+In `linkall.x`, include the required linker scripts as done for other chips (starting with `esp_hal_config.x`, ending with `hal-defaults.x` and `esp_idf_boot.x`), and add a `REGION_ALIAS` for:
 
 - `ROTEXT` / `RODATA`
 - `RWTEXT` / `RWDATA`
+- `RTC_FAST_RWTEXT` / `RTC_FAST_RWDATA`, if the chip has RTC fast memory
 
 Ensure these map correctly to the memory segments defined in `memory.x`.
 
@@ -156,94 +169,35 @@ To complete the linker-related bring-up, handle the `esp-rom-sys` crate.
 2. Place them into:
    `esp-rom-sys/ld/<chip>/rom`
 
-3. Copy `additional.ld` from some existing implementation for other chip.
+3. Copy `additional.ld` from some existing implementation for other chip into the same directory.
 
 4. In `ESP-IDF`, code-search for all `ROM` functions defined in `additional.ld` and update their addresses for your chip.
 
+5. Copy `rom-functions.x` and `libesp_rom_sys.a` into `esp-rom-sys/ld/<chip>/` and list the chip's ROM scripts in `rom-functions.x`. Create `esp-rom-sys/libs/<chip>/` (an empty `unused` file if there are no ROM patches).
+
 ## esp-metadata
 
-The next milestone is adding the new device to metadata. Create a new file (`esp-metadata/devices/<chip>.toml`) and paste the template below, filling in the placeholders:
+The next milestone is adding the new device to metadata. Copy `esp-metadata/devices/<reference chip>/` (`soc.toml`, `clocks.toml`, `gpio.toml`) to `esp-metadata/devices/<chip>/` and adapt it. Verify every value against ESP-IDF: `[device.soc]` flags, the `dram` range in `memory_map` (`SOC_DRAM_LOW` / `SOC_DRAM_HIGH` from `soc.h`), the `peripherals` list, `[device.interrupts]`, and the pins and signals in `gpio.toml` (`io_mux_reg.h`, `gpio_sig_map.h`).
 
-```
-# <CHIP> Device Metadata
-#
-# Empty [`device.driver`] tables imply `partial` support status.
+Then run `cargo update-metadata`. It regenerates `esp-metadata-generated` and the support tables in the READMEs. Never edit the generated files by hand.
 
-[device]
-name = "<CHIP>"
-arch = "riscv"
-target = "riscv32im<a/af>c-unknown-none-elf"
-cores = <CORES_NUM>
-trm = "https://www.espressif.com/sites/default/files/documentation/<CHIP>_technical_reference_manual_en.pdf"
+#### First drivers
 
-peripherals = [
-
-]
-
-symbols = [
-# Additional peripherals defined by us (the developers):
-
-]
-
-# [device.soc]
-  
-memory_map = { ranges = [
-# `SOC_DRAM_LOW` and `SOC_DRAM_HIGH` from `components/soc/<CHIP>/include/soc/soc.h` in ESP-IDF.
-# `memory.x` uses `start` as `${DRAM_START}`.
-{ name = "dram", start = <SOC_DRAM_LOW>, end = <SOC_DRAM_HIGH> },
-] }
-
-  
-
-clocks = { system_clocks = { clock_tree = [
-# FIXME: these fake-definitions only exist for code to compile
-    { name = "<CLK_SRC>", type = "source", output = "1", always_on = true },
-] }, peripheral_clocks = { templates = [
-	# templates
-	
-    { name = "default_clk_en_template", value = "{{control}}::regs().{{conf_register}}().modify(|_, w| w.{{clk_en_field}}().bit(enable));" },
-    { name = "clk_en_template", value = "{{default_clk_en_template}}" },
-    { name = "rst_template", value = "{{control}}::regs().{{conf_register}}().modify(|_, w| w.{{rst_field}}().bit(reset));" },
-    # substitutions
-    
-    { name = "control", value = "crate::peripherals::SYSTEM" },
-    { name = "conf_register", value = "{{peripheral}}_conf" },
-    { name = "clk_en_field", value = "{{peripheral}}_clk_en" },
-    { name = "rst_field", value = "{{peripheral}}_rst_en" },
-], peripheral_clocks = [
-
-] } }
-
-```
-
-Then, declare new chip in `esp-metadata-generated`: 
-- Define the feature in it's Cargo.toml:
-   ```
-   <CHIP> = ["_device-selected"]
-   ```
-
-- Add it to the other chips in `lib.rs` of this crate.
-
-And ***that's it***. The rest will be generated after you run `cargo update-metadata`.
-
-#### Adding first peripherals
-
-To determine which peripherals to include, try building a simple example and observe compilation failures. For initial bring-up, enable only essential components:
-
-- `MODEM_SYSCON` / `LPCON`
-- `SYSTEM`
-- `SYSTIMER`
-- Interrupt core
-
-Avoid enabling advanced peripherals (e.g., `i2c`, `spi`, LP peripherals) at this stage.
-
-***Important note***: During initial support, it is acceptable to `cfg`-gate or temporarily disable some functionality. For example, many parts depend on DMA, and proper isolation is not yet fully implemented. This will be addressed once issue [#4901](https://github.com/esp-rs/esp-hal/issues/4901) is resolved.
-
+For initial bring-up, keep `interrupts`, `systimer`, `timergroup`, `lp_timer`, `gpio` and `uart`. Set `support_status = "not_supported"` on every other driver: esp-hal then does not build it. Code outside a driver that only the driver uses must be gated with its `<driver>_driver_supported` symbol.
 
 ## HAL
-### clocks_ll
 
-You don't need to **implement** clocks at this phase, however fake-defining them and at least using some blinding placeholders is required. Refer to the previous [C5 support PR](https://github.com/esp-rs/esp-hal/pull/4859/changes#diff-75a5e847ec368b58a227b16ea788a0007a569040ed5793bf8cdda6f37676f0f5) as guidance.
+### Crate Setup
+
+Copy the chip feature and the PAC entries of the reference chip in `esp-hal/Cargo.toml`, and register the chip's modules with `#[cfg_attr(<chip>, path = "...")]` in `soc/mod.rs`, `efuse/mod.rs` and `rtc_cntl/mod.rs`.
+
+### Clocks
+
+`clocks.toml` describes the clock tree, and `soc/<chip>/clocks.rs` implements one `enable_*_impl()` / `configure_*_impl()` function per node. Start from the reference chip and check each node against ESP-IDF's `clk_tree_ll.h`. Also define the `CpuClock` presets and their default (`CpuClock::default()` in `clock/mod.rs`).
+
+If the chip applies bus divider changes only after an update bit (`has_bus_clock_update`), list those nodes in a `BUS_CLOCK_UPDATE` entry of `update_groups`, as the ESP32-H2 does.
+
+The [C5 support PR](https://github.com/esp-rs/esp-hal/pull/4859/changes#diff-75a5e847ec368b58a227b16ea788a0007a569040ed5793bf8cdda6f37676f0f5) shows an early version of this work.
 
 ### esp-hal/src/efuse
 
@@ -254,38 +208,46 @@ cargo xgenerate-efuse-fields /PATH/TO/LOCAL/esptool/
 
 This generates Rust definitions for eFuse fields based on `esptool`.
 
-Copy the generated file (without modification) to `efuse/<chip>/fields.rs`. Then implement required eFuse functions in `efuse/<chip>/mod.rs`
+Copy the field constants of the generated file to `efuse/<chip>/fields.rs` and import `crate::efuse::EfuseField`. The block table is not needed, esp-hal takes the block addresses from the PAC. Then implement required eFuse functions in `efuse/<chip>/mod.rs`.
 
 Use other chips as reference and verify field names and operations against ESP-IDF and `esptool`.
 
-
-### Auxiliary crates
-
-For initial bring-up, you may also need to add support in:
-
-- `esp-backtrace`
-- `esp-bootloader-esp-idf`
-- `esp-sync`
-
-These crates are mostly platform-independent. In many cases, adding a feature flag in `Cargo.toml` is enough. Where chip-specific adjustments are required (e.g., `esp-bootloader-esp-idf`), verify values against ESP-IDF.
-
-For a basic "Hello World", `esp-log` logs over the HAL's `Uart` or `UsbSerialJtag` driver once that driver works. Add the chip feature and the default UART0 and USB-Serial-JTAG pins of the new chip to `esp-log/src/macros.rs`.
-
 ### Interrupts
 
-Specify the correct RISC-V interrupt controller flavour in `[device.interrupt]` within metadata. Add necessary `cfg` gates for the new chip (refer to existing implementations).
+Specify the correct RISC-V interrupt controller flavour in `[device.interrupts]` within metadata. Add necessary `cfg` gates for the new chip (refer to existing implementations).
+
+### SOC
+
+In `soc/<chip>/mod.rs`, copy the start-up hooks of the reference chip. If the chip has APM, configure it in `pre_init()` as ESP-IDF does.
+
+Also implement `regi2c` functions (`soc/<chip>/regi2c.rs`) using `ESP-IDF` as reference.
 
 ### RTC_CNTL
 
 Identify `SocResetReasons` for the new chip and implement the corresponding enumeration. These are typically defined in ESP-IDF under [`reset_reasons.h`](https://github.com/espressif/esp-idf/blob/release/v6.0/components/soc/esp32c5/include/soc/reset_reasons.h).
 
-In `rtc_cntl/mod.rs`, ensure watchdog-related functionality (`feed()`, `wakeup_cause()`) is enabled for the new chip. Other parts may be `cfg`-gated if necessary (will be simplified after [#4901](https://github.com/esp-rs/esp-hal/issues/4901) is resolved).
+In `rtc_cntl/rtc/<chip>.rs`, implement `init()` after the analog part of ESP-IDF's `rtc_clk_init()`.
 
-### SOC
+In `rtc_cntl/mod.rs`, ensure watchdog-related functionality (`feed()`, `wakeup_cause()`) is enabled for the new chip.
 
-Add a minimal clocks implementation (placeholder + default clock value) in `soc/<chip>/clocks.rs`.
+### GPIO, UART And Logging
 
-Also implement `regi2c` functions using `ESP-IDF` as reference.
+`esp_log::init_uart!` logs over UART0 on the chip's default TX pin. For it to work:
+
+- GPIO and UART: complete `[device.gpio]` and `[device.uart]`, add the `UART` clock group to `clocks.toml` and `clock_group = "UART"` to the UART peripherals, and add the clock source selection to `uart/clocks/`.
+- `esp-log`: add the chip to `__uart0_pin` in `src/macros.rs` (`uart_pins.h` in ESP-IDF).
+
+## Auxiliary Crates
+
+Add the chip feature to `esp-alloc`, `esp-backtrace`, `esp-bootloader-esp-idf`, `esp-log`, `esp-println`, `esp-rom-sys`, `esp-rtos`, `esp-storage` and `esp-sync`. In most of them a feature is enough. Chip-specific code is in `esp-println` (`src/lib.rs`), `esp-storage` (`src/mmu.rs`) and `esp-rom-sys` (`src/rom/mod.rs`). Verify these values against ESP-IDF.
+
+`esp-bootloader-direct-boot` is optional. Copy its feature and `ld/<chip>/` from the reference chip. If the ROM leaves PMA entries enabled (see ESP-IDF's `cpu_region_protect.c`), add the chip to `rom_pma` in `build.rs` and to `src/riscv/pma.rs`. Otherwise the chip hangs at the first `#[ram]` function.
+
+## Examples And Tests
+
+An example, `examples/qa` or `hil-test` with a chip table in `[features]` must list every chip that its `//% CHIP_FILTER` allows, otherwise xtask fails. Per-chip `cfg_select!` arms (UART or USB pins, `console_uart!` in `examples/qa`, the pin macros in `hil-test`) need an arm for the new chip.
+
+`cargo xtask ci <chip>` builds everything that CI builds for the chip.
 
 ## Subsequent Addition Of Peripherals
 Implementing further peripheral support boils down to a relatively simple loop of actions:

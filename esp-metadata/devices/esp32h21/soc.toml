@@ -1,9 +1,6 @@
 # ESP32-H21 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo xtask update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32h21"
@@ -35,12 +32,8 @@ has_swd_watchdog = true
 has_bus_clock_update = true
 has_apb_frequency_reduction = true
 
-# SRAM_SEG_END = 0x4083BA78 (from esp-idf components/esp_system/ld/esp32h21/memory.ld.in)
-# dram2_uninit: SRAM_SEG_END..the ROM data that stays in use, 0x4084FEE0 (from esp-idf
-# components/bootloader/subproject/main/ld/esp32h21/bootloader.memory.ld.in)
 memory_map = { ranges = [
     { name = "dram", start = 0x4080_0000, end = 0x4085_0000 },
-    { name = "dram2_uninit", start = 0x4083_BA78, end = 0x4084_FEE0 },
     { name = "irom", start = 0x4200_0000, end = 0x4300_0000 },
     { name = "drom", start = 0x4200_0000, end = 0x4300_0000 },
 ] }
@@ -105,8 +98,8 @@ peripherals = [
     { name = "TIMG1", clock_group = "TIMG" },
     { name = "TRACE0", pac = "TRACE" },
     { name = "TWAI0" },
-    { name = "UART0", interrupts = { peri = "UART0" } },
-    { name = "UART1", interrupts = { peri = "UART1" } },
+    { name = "UART0", interrupts = { peri = "UART0" }, clock_group = "UART" },
+    { name = "UART1", interrupts = { peri = "UART1" }, clock_group = "UART" },
     { name = "UHCI0" },
     { name = "USB_DEVICE", interrupts = { peri = "USB_DEVICE" } },
 
@@ -235,7 +228,7 @@ has_memory_clock_gate = true
 supports_enhanced_security = true
 
 [device.gpio]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6758 }
 # {include gpio.toml}
 
 [device.lp_io]
@@ -335,7 +328,7 @@ instances = [
 ]
 
 [device.uart]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6782 }
 instances = [
     { name = "uart0", sys_instance = "Uart0", tx = "U0TXD", rx = "U0RXD", cts = "U0CTS", rts = "U0RTS" },
     { name = "uart1", sys_instance = "Uart1", tx = "U1TXD", rx = "U1RXD", cts = "U1CTS", rts = "U1RTS" },

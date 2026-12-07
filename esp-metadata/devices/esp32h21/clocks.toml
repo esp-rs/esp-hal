@@ -77,6 +77,18 @@ system_clocks = { clock_tree = [
             { name = "PLL_F48M",    outputs = "PLL_F48M_CLK" },
         ] },
     ] },
+    # Sources: SOC_UART_CLKS. PCR.uartX_sclk_conf.uartX_sclk_sel: 1 = PLL_F48M, 2 = RC_FAST,
+    # 3 = XTAL, see uart_ll_set_sclk().
+    { group = "UART", clocks = [
+        { name = "FUNCTION_CLOCK", type = "generic", output = "sclk / (div_num + 1)", params = { sclk = [
+            { name = "PLL_F48M", outputs = "PLL_F48M_CLK" },
+            { name = "RC_FAST",  outputs = "RC_FAST_CLK" },
+            { name = "XTAL",     outputs = "XTAL_CLK", default = true },
+        ], div_num = "0 .. 0x100" } },
+        { name = "BAUD_RATE_GENERATOR", type = "generic", output = "(FUNCTION_CLOCK * 16) / (integral * 16 + fractional)", params = { fractional = "0..16", integral = "0..0x1000" } },
+    ] },
+], update_groups = [
+    { name = "BUS_CLOCK_UPDATE", nodes = ["HP_ROOT_CLK", "CPU_CLK", "AHB_CLK", "APB_CLK"] },
 ] }
 
 peripheral_clocks = { templates = [
@@ -97,6 +109,6 @@ peripheral_clocks = { templates = [
     { name = "Timg0", template_params = { conf_register = "timergroup(0).conf", clk_en_field = "clk_en", rst_field = "rst_en" }, keep_enabled = true },
     { name = "Timg1", template_params = { conf_register = "timergroup(1).conf", clk_en_field = "clk_en", rst_field = "rst_en" } },
     { name = "Systimer", keep_enabled = true },
-    { name = "UsbDevice", keep_enabled = true },
+    { name = "UsbDevice", keep_enabled = "keep_usb_serial_jtag_enabled" },
     { name = "Trace0", template_params = { peripheral = "trace" } },
 ] }

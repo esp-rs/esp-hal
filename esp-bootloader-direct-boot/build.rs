@@ -10,7 +10,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rustc-check-cfg=cfg(rom_pma)");
     if matches!(
         chip,
-        Chip::Esp32c5 | Chip::Esp32c61 | Chip::Esp32h4 | Chip::Esp32p4 | Chip::Esp32s31
+        Chip::Esp32c5
+            | Chip::Esp32c61
+            | Chip::Esp32h21
+            | Chip::Esp32h4
+            | Chip::Esp32p4
+            | Chip::Esp32s31
     ) {
         println!("cargo::rustc-cfg=rom_pma");
     }

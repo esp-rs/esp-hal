@@ -16,17 +16,11 @@ MEMORY
     ] */
 
 
-    /* 320K of on soc RAM, shared instruction and data memory.
-       0x4083BA78 = 2nd stage bootloader iram_loader_seg start address
-       see https://github.com/espressif/esp-idf/blob/ad20ded62a2/components/esp_system/ld/esp32h21/memory.ld.in#L20
-    */
-    RAM : ORIGIN = 0x40800000, LENGTH = 0x3BA78
+    /* 320K of on soc RAM, shared instruction and data memory. */
+    RAM : ORIGIN = ${DRAM_START}, LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
 
-    /* memory available after the 2nd stage bootloader is finished.
-       Upper bound is the start of the ROM .bss and .data that the ROM keeps using,
-       see https://github.com/espressif/esp-idf/blob/ad20ded62a2/components/bootloader/subproject/main/ld/esp32h21/bootloader.memory.ld.in#L12-L16
-    */
-    dram2_seg ( RW )       : ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x4084fee0 - (ORIGIN(RAM) + LENGTH(RAM))
+    /* memory available after the 2nd stage bootloader is finished */
+    dram2_seg ( RW )       : ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 
     /* External flash
 
