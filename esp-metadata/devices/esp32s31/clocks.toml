@@ -17,9 +17,6 @@ system_clocks = { clock_tree = [
     { name = "PLL_F160M", type = "generic", output = "BBPLL_CLK / 3"  },
     { name = "PLL_F240M", type = "generic", output = "BBPLL_CLK / 2"  },
 
-    # Virtual clock node for peripherals that can be sourced from BBPLL but have a 160MHz max constraint.
-    { name = "BBPLL_D3_CLOCK", type = "generic", output = "BBPLL_CLK / 3" },
-
     # Their dividers follow the MPLL rate, see set_mpll_dividers.
     { name = "PLL_F25M", type = "derived", from = "MPLL_CLK", output = "25_000_000" },
     { name = "PLL_F50M", type = "derived", from = "MPLL_CLK", output = "50_000_000" },
@@ -120,11 +117,12 @@ system_clocks = { clock_tree = [
         ] },
     ] },
     { group = "SPI", clocks = [
-        { name = "FUNCTION_CLOCK", type = "mux", variants = [
-            { name = "BBPLL",   outputs = "BBPLL_D3_CLOCK", default = true },
+        # The SPI core clock is limited to 160 MHz.
+        { name = "FUNCTION_CLOCK", type = "generic", output = "sclk / (div_num + 1)", reject = "sclk / (div_num + 1) > 160_000_000", params = { sclk = [
+            { name = "BBPLL",   outputs = "BBPLL_CLK", default = true },
             { name = "XTAL",    outputs = "XTAL_CLK" },
             { name = "RC_FAST", outputs = "RC_FAST_CLK" },
-        ] },
+        ], div_num = "0 .. 0x100" } },
     ] },
     { group = "I2C", clocks = [
         { name = "FUNCTION_CLOCK", type = "generic", output = "sclk / (div_num + 1)", params = { sclk = [

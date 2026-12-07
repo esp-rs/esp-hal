@@ -414,9 +414,27 @@ impl Address {
     }
 }
 
-/// SPI clock source.
-#[instability::unstable]
-pub use crate::soc::clocks::SpiFunctionClockConfig as ClockSource;
+cfg_select! {
+    esp32s31 => {
+        /// SPI clock source.
+        #[instability::unstable]
+        pub use super::clocks::ClockSource;
+    }
+    _ => {
+        /// SPI clock source.
+        #[instability::unstable]
+        pub use crate::soc::clocks::SpiFunctionClockConfig as ClockSource;
+    }
+}
+
+#[cfg(soc_clock_node_spi_function_clock_is_configurable)]
+#[allow(
+    clippy::useless_conversion,
+    reason = "ClockSource is the clock node's configuration on most chips"
+)]
+fn function_clock_config(source: ClockSource) -> crate::soc::clocks::SpiFunctionClockConfig {
+    source.into()
+}
 
 /// SPI peripheral configuration
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, procmacros::BuilderLite)]
@@ -510,9 +528,14 @@ impl Config {
     }
 
     fn clock_source_freq_hz(&self) -> Rate {
-        Rate::from_hz(
-            crate::soc::clocks::SpiInstance::function_clock_source_frequency(self.clock_source),
-        )
+        Rate::from_hz(cfg_select! {
+            esp32s31 => crate::soc::clocks::SpiInstance::function_clock_config_frequency(
+                self.clock_source.into(),
+            ),
+            _ => {
+                crate::soc::clocks::SpiInstance::function_clock_source_frequency(self.clock_source)
+            }
+        })
     }
 
     fn recalculate(&self) -> Result<u32, ConfigError> {
