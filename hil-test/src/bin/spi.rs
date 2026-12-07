@@ -52,6 +52,19 @@ cfg_select! {
     _ => {}
 }
 
+#[cfg(all(
+    soc_clock_node_spi_function_clock_is_configurable,
+    feature = "unstable"
+))]
+fn xtal_clock_source() -> ClockSource {
+    cfg_select! {
+        any(esp32p4, esp32s31) => {
+            ClockSource::new(esp_hal::clock::ll::SpiFunctionClockSclk::Xtal, 0)
+        }
+        _ => ClockSource::Xtal,
+    }
+}
+
 #[cfg(feature = "unstable")]
 fn half_duplex_config() -> Config {
     let config = Config::default()
@@ -59,7 +72,7 @@ fn half_duplex_config() -> Config {
         .with_mode(Mode::_0);
 
     #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-    let config = config.with_clock_source(ClockSource::Xtal);
+    let config = config.with_clock_source(xtal_clock_source());
 
     config
 }
@@ -522,7 +535,7 @@ mod tests {
         spi.apply_config(&{
             let config = Config::default().with_frequency(Rate::from_khz(80));
             #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-            let config = config.with_clock_source(ClockSource::Xtal);
+            let config = config.with_clock_source(xtal_clock_source());
             config
         })
         .expect("Apply config failed");
@@ -957,7 +970,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(100));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1034,7 +1047,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(80));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1071,7 +1084,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(80));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1185,7 +1198,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(80));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1275,7 +1288,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(80));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1338,8 +1351,8 @@ mod tests {
     fn test_clock_calculation_accuracy(mut ctx: Context) {
         fn core_clock_frequency(source: ClockSource) -> u32 {
             cfg_select! {
-                any(esp32p4, esp32s31) => {
-                    SpiInstance::function_clock_config_frequency(source.into())
+                soc_clock_node_spi_function_clock_is_configurable => {
+                    SpiInstance::function_clock_config_frequency(source)
                 }
                 _ => SpiInstance::function_clock_source_frequency(source),
             }
@@ -1403,7 +1416,7 @@ mod tests {
         #[cfg(any(esp32, esp32s2, esp32s3))]
         check_typical_values(&mut ctx, ClockSource::Apb);
         #[cfg(not(any(esp32, esp32s2)))]
-        check_typical_values(&mut ctx, ClockSource::Xtal);
+        check_typical_values(&mut ctx, xtal_clock_source());
         #[cfg(esp32c2)]
         check_typical_values(&mut ctx, ClockSource::Pll40m);
         #[cfg(any(esp32h2, esp32h4))]
@@ -1416,13 +1429,10 @@ mod tests {
         check_typical_values(&mut ctx, ClockSource::PllF120m);
         #[cfg(any(esp32c5, esp32c61))]
         check_typical_values(&mut ctx, ClockSource::PllF160m);
-        #[cfg(esp32p4)]
-        for divider in [3, 4, 5] {
-            check_typical_values(&mut ctx, ClockSource::Spll { divider });
-        }
-        #[cfg(esp32s31)]
-        for divider in [3, 4, 5] {
-            check_typical_values(&mut ctx, ClockSource::Bbpll { divider });
+        #[cfg(any(esp32p4, esp32s31))]
+        for div_num in [2, 3, 4] {
+            // The PLL is the default source.
+            check_typical_values(&mut ctx, ClockSource::new(Default::default(), div_num));
         }
     }
 }
