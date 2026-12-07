@@ -318,11 +318,12 @@ impl<'a, 'd> Ota<'a, 'd> {
 
     /// Returns the sequence numbers of both OTA-data slots.
     ///
-    /// A slot that fails validation counts as uninitialized as long as the
-    /// other slot is valid, which is how the ESP-IDF bootloader and
-    /// `esp_ota_ops` treat it. A reset between the erase and the write of a
-    /// slot leaves it erased; with flash encryption an erased slot decrypts to
-    /// arbitrary bytes and fails validation. The next slot switch overwrites it.
+    /// A slot that fails validation counts as uninitialized while the other
+    /// slot is valid. The bootloader also boots from the valid slot in this
+    /// case. A reset between the erase and the write of a slot leaves the slot
+    /// erased. With flash encryption, an erased slot decrypts to arbitrary
+    /// bytes and fails validation. The next slot switch overwrites the slot.
+    /// See <https://github.com/espressif/esp-idf/blob/c5e77756710dae3ffa794b3c55698470e3c7d686/components/bootloader_support/src/bootloader_common_loader.c#L151-L175>.
     ///
     /// # Errors
     ///
@@ -410,7 +411,7 @@ impl<'a, 'd> Ota<'a, 'd> {
             let crc = crate::crypto::Crc32::new();
             let checksum = crc.crc(&new_seq.to_le_bytes());
 
-            // the slot being replaced may have failed validation, start from an empty entry then
+            // The slot to replace can fail validation. Start from an empty entry in that case.
             let mut buffer = OtaSelectEntry::read_valid(&mut self.flash, slot.offset())?
                 .unwrap_or(OtaSelectEntry::EMPTY);
             buffer.ota_seq = new_seq;
