@@ -22,6 +22,7 @@ use hil_test as _;
 #[embedded_test::tests(default_timeout = 3)]
 mod touch {
     use esp_hal::{
+        delay::Delay,
         peripherals::Peripherals,
         touch::{Touch, TouchConfig, TouchPad},
     };
@@ -50,6 +51,39 @@ mod touch {
 
         assert!(short > 0);
         assert!((long * 10 / short).abs_diff(20) <= 2);
+    }
+
+    #[test]
+    fn first_reading_is_from_the_new_configuration(mut p: Peripherals) {
+        let (mut pin, _) = hil_test::common_test_pins!(p);
+
+        // A reading from the previous configuration differs by a factor of 2.
+        for (charge_cycles, low_pad_first) in
+            [(500, true), (1000, true), (500, false), (1000, false)]
+        {
+            let config = TouchConfig {
+                charge_cycles: Some(charge_cycles),
+                ..Default::default()
+            };
+            let touch = Touch::continuous_mode(p.TOUCH.reborrow(), Some(config));
+            // On the ESP32-S2, the scan-done flag also rises before pad 14, the last pad.
+            // A restarted scan continues at the pad where it stopped, which skips a new lower pad.
+            let (mut low_pad, mut high_pad) = if low_pad_first {
+                let low_pad = TouchPad::new(pin.reborrow(), &touch);
+                (low_pad, TouchPad::new(p.GPIO14.reborrow(), &touch))
+            } else {
+                let high_pad = TouchPad::new(p.GPIO14.reborrow(), &touch);
+                (TouchPad::new(pin.reborrow(), &touch), high_pad)
+            };
+
+            let first = [low_pad.read(), high_pad.read()];
+            Delay::new().delay_millis(20);
+            let settled = [low_pad.read(), high_pad.read()];
+
+            for (first, settled) in first.into_iter().zip(settled) {
+                assert!(first.abs_diff(settled) * 10 < settled);
+            }
+        }
     }
 }
 

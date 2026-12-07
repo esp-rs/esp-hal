@@ -34,6 +34,8 @@ use core::marker::PhantomData;
 
 use esp_sync::RawMutex;
 
+#[cfg(esp32s2)]
+use crate::peripherals::RTC_IO;
 use crate::{
     Blocking,
     DriverMode,
@@ -128,9 +130,12 @@ impl<'d> Touch<'d, Continuous, Blocking> {
         // No pads until `TouchPad::new` adds them.
         select_pads(0);
         // Select the raw measurement.
-        SENS::regs()
-            .sar_touch_conf()
-            .modify(|_, w| unsafe { w.sar_touch_data_sel().bits(0) });
+        SENS::regs().sar_touch_conf().modify(|_, w| unsafe {
+            cfg_select! {
+                esp32s2 => w.touch_data_sel().bits(0),
+                _ => w.sar_touch_data_sel().bits(0),
+            }
+        });
 
         Self {
             _inner: touch_peripheral,
@@ -152,7 +157,7 @@ pub struct TouchPad<P: TouchPin, Tm: TouchMode, Dm: DriverMode> {
 impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<P, Tm, Dm> {
     /// Creates a new instance of [`TouchPad`].
     ///
-    /// This restarts the scan of all pads.
+    /// This restarts the scan of all pads and waits for up to one scan.
     ///
     /// ## Parameters:
     /// - `pin`: The pin that gets configured as touch pad
@@ -169,17 +174,22 @@ impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<P, Tm, Dm> {
 
             set_charge_current(touch_nr);
             select_pads(selected_pads() | (1 << touch_nr));
-            SENS::regs()
-                .sar_touch_chn_st()
-                .write(|w| unsafe { w.sar_touch_channel_clr().bits(1 << touch_nr) });
+            SENS::regs().sar_touch_chn_st().write(|w| unsafe {
+                cfg_select! {
+                    esp32s2 => w.touch_channel_clr().bits(1 << touch_nr),
+                    _ => w.sar_touch_channel_clr().bits(1 << touch_nr),
+                }
+            });
 
-            // `try_read` uses this flag to tell when all pads have a measurement.
-            LPWR::regs()
-                .int_clr()
-                .write(|w| w.touch_scan_done().clear_bit_by_one());
-
+            clear_scan_done();
             start_fsm();
         });
+
+        // After a restart, the scan continues at the pad where it stopped and skips the pads
+        // before that pad. `try_read` uses the flag to tell when all pads have a measurement, so
+        // clear the flag again at the end of this scan.
+        while !scan_ended() {}
+        clear_scan_done();
 
         Self {
             pin,
@@ -259,23 +269,33 @@ for_each_analog_function! {
     };
 }
 
-/// Sets the charge current of a pad to its maximum. At the reset value of 0 the
-/// pad is not charged.
+/// Sets the charge current of a pad to its maximum.
 fn set_charge_current(touch_nr: u8) {
-    const MAX_CURRENT: u32 = 7;
+    const MAX_CURRENT: u8 = 7;
 
-    let rtccntl = LPWR::regs();
-    // Each register holds 3-bit fields, from the top down.
-    if touch_nr < 10 {
-        let shift = 29 - 3 * touch_nr;
-        rtccntl
-            .touch_dac()
-            .modify(|r, w| unsafe { w.bits(r.bits() | (MAX_CURRENT << shift)) });
-    } else {
-        let shift = 29 - 3 * (touch_nr - 10);
-        rtccntl
-            .touch_dac1()
-            .modify(|r, w| unsafe { w.bits(r.bits() | (MAX_CURRENT << shift)) });
+    cfg_select! {
+        esp32s2 => {
+            RTC_IO::regs()
+                .touch_pad(touch_nr as usize)
+                .modify(|_, w| unsafe { w.dac().bits(MAX_CURRENT) });
+        }
+        _ => {
+            // At the reset value of 0 the pad is not charged.
+            let current = u32::from(MAX_CURRENT);
+            let rtccntl = LPWR::regs();
+            // Each register holds 3-bit fields, from the top down.
+            if touch_nr < 10 {
+                let shift = 29 - 3 * touch_nr;
+                rtccntl
+                    .touch_dac()
+                    .modify(|r, w| unsafe { w.bits(r.bits() | (current << shift)) });
+            } else {
+                let shift = 29 - 3 * (touch_nr - 10);
+                rtccntl
+                    .touch_dac1()
+                    .modify(|r, w| unsafe { w.bits(r.bits() | (current << shift)) });
+            }
+        }
     }
 }
 
@@ -292,9 +312,42 @@ fn select_pads(pads: u16) {
     LPWR::regs()
         .touch_scan_ctrl()
         .modify(|_, w| unsafe { w.touch_scan_pad_map().bits(pads) });
-    SENS::regs()
-        .sar_touch_conf()
-        .modify(|_, w| unsafe { w.sar_touch_outen().bits(pads) });
+    SENS::regs().sar_touch_conf().modify(|_, w| unsafe {
+        cfg_select! {
+            esp32s2 => w.touch_outen().bits(pads),
+            _ => w.sar_touch_outen().bits(pads),
+        }
+    });
+}
+
+fn clear_scan_done() {
+    LPWR::regs()
+        .int_clr()
+        .write(|w| w.touch_scan_done().clear_bit_by_one());
+}
+
+/// Returns whether the scan-done flag is set and the scan has ended.
+fn scan_ended() -> bool {
+    let scan_done = LPWR::regs().int_raw().read().touch_scan_done().bit_is_set();
+
+    // If pad 14 is selected, the flag is also set at the end of the pad before pad 14. Only the
+    // end of the measurement of pad 14 ends the scan. After the scan in `TouchPad::new`, pad 14
+    // has a measurement, so `try_read` can use the early flag.
+    // See <https://github.com/espressif/esp-idf/blob/63cfb033de58a1436ca6311704ac0d6b4269fe99/components/esp_driver_touch_sens/hw_ver2/touch_version_specific.c#L124-L136>.
+    #[cfg(esp32s2)]
+    if scan_done && selected_pads() & (1 << 14) != 0 {
+        let sens = SENS::regs();
+        // Read the pad before the done bit, so that the done bit of an earlier pad never pairs
+        // with pad 14.
+        return sens.sar_touch_scan_status().read().touch_scan_curr().bits() == 14
+            && sens
+                .sar_touch_chn_st()
+                .read()
+                .touch_meas_done()
+                .bit_is_set();
+    }
+
+    scan_done
 }
 
 fn start_fsm() {
