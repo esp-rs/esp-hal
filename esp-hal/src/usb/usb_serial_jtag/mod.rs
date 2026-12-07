@@ -708,6 +708,7 @@ impl UsbSerialJtagTx<'_, Async> {
     #[instability::unstable]
     pub async fn wait_for_write_ready(&mut self) {
         while !self.write_ready() {
+            self.resubmit_pending_packet();
             UsbSerialJtagFuture::new(self.peripheral.reborrow(), Event::TxPacketSent).await;
         }
         self.timed_out = false;
@@ -763,27 +764,24 @@ where
     Dm: DriverMode,
 {
     fn new_inner(peripheral: USB_DEVICE<'d>) -> Self {
-        let this = Self {
+        Self {
             peripheral,
             phantom: PhantomData,
             wake_lock: WakeLock::new(),
             transfer_open: false,
             tx_timeout: None,
             timed_out: false,
-        };
-
-        // A cold boot can leave the IN FIFO holding a packet the boot ROM or the
-        // second stage wrote but never submitted: `WR_DONE` was never set, so the
-        // hardware never hands it to the host, `write_ready()` stays false, and
-        // the driver's first write or flush waits for `SERIAL_IN_EMPTY`, which
-        // cannot fire. Submit that stale packet once.
-        if !this.write_ready() {
-            this.regs()
-                .ep1_conf()
-                .modify(|_, w| w.wr_done().set_bit());
         }
+    }
 
-        this
+    /// Sets `WR_DONE` again while the output FIFO holds a submitted packet. Call it only when
+    /// [`Self::write_ready`] is `false`.
+    ///
+    /// After a cold boot, the host can leave a packet of the boot ROM in the FIFO until `WR_DONE`
+    /// is set again (esp-rs/esp-hal#7044). ESP-IDF treats `WR_DONE` on a submitted packet as a
+    /// no-op, so this sends no extra packet.
+    fn resubmit_pending_packet(&self) {
+        self.regs().ep1_conf().modify(|_, w| w.wr_done().set_bit());
     }
 
     fn into_mode<Dm2: DriverMode>(self) -> UsbSerialJtagTx<'d, Dm2> {
@@ -815,6 +813,7 @@ where
 
     fn wait_for_write_ready_blocking(&mut self) -> Result<(), TxError> {
         if !self.write_ready() {
+            self.resubmit_pending_packet();
             let Some(timeout) = self.tx_timeout else {
                 while !self.write_ready() {}
                 return Ok(());
