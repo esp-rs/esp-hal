@@ -41,7 +41,7 @@ macro_rules! init_logger {
         cfg_select! {
             // `esp_log::init_usb!` uses the pins of the default PHY, but the eFuse of some boards
             // selects the other one.
-            soc_has_usb_device => {
+            usb_serial_jtag_driver_supported => {
                 static WRITER: static_cell::StaticCell<
                     esp_hal::usb::usb_serial_jtag::UsbSerialJtagTx<'static, esp_hal::Blocking>,
                 > = static_cell::StaticCell::new();

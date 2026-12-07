@@ -133,6 +133,10 @@ fn reclaimed_memory(chip: Chip) -> Range<u32> {
         Chip::Esp32c61 => 0x4083_E670..0x4084_E670,
         // See <https://github.com/espressif/esp-idf/blob/03414a15508036c8fc0f51642aed7a264e9527df/components/esp_system/ld/esp32h2/memory.ld.in#L26>.
         Chip::Esp32h2 => 0x4083_EFD0..0x4084_FEE0,
+        // Ends at the ROM .bss and .data that the ROM keeps using.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/esp_system/ld/esp32h21/memory.ld.in#L20>.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32h21/bootloader.memory.ld.in#L12-L16>.
+        Chip::Esp32h21 => 0x4083_BA78..0x4084_FEE0,
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32h4/bootloader.memory.ld.in#L26-L35>.
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/soc/esp32h4/include/soc/soc.h#L196>.
         Chip::Esp32h4 => 0x4084_F350..0x4085_D350,
