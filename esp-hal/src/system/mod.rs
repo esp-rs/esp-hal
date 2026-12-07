@@ -345,11 +345,12 @@ pub fn software_reset() -> ! {
 ///
 /// The force-download flag stays set until a power-on reset, so the flashing tool must clear it
 /// before it starts the application. An enabled RTC watchdog keeps running in the download mode.
+#[cfg_attr(any(esp32s2, esp32s3), doc = "")]
 #[cfg_attr(
-    esp32s3,
+    any(esp32s2, esp32s3),
     doc = "If the USB OTG controller uses the USB pads, it detaches from the host first. This blocks for 300 ms."
 )]
-#[cfg_attr(esp32s3, doc = "")]
+#[cfg_attr(any(esp32s2, esp32s3), doc = "")]
 /// # Examples
 ///
 /// ```rust, no_run
@@ -361,6 +362,9 @@ pub fn software_reset() -> ! {
 #[cfg(not(esp32))]
 #[instability::unstable]
 pub fn software_reset_to_download_mode() -> ! {
+    #[cfg(any(esp32s2, esp32s3))]
+    detach_usb_otg();
+
     #[cfg(soc_has_usb_device)]
     crate::soc::usb_phy::prepare_usj_for_rom_download();
 
@@ -380,6 +384,40 @@ pub fn software_reset_to_download_mode() -> ! {
     };
 
     software_reset()
+}
+
+/// Detaches the USB OTG controller from the host if it drives the USB pads.
+#[cfg(any(esp32s2, esp32s3))]
+fn detach_usb_otg() {
+    // `USB_WRAP` registers are on the bus clock of the USB OTG peripheral.
+    let otg_drives_pads = cfg_select! {
+        esp32s3 => {{
+            PeripheralClockControl::enable(Peripheral::UsbFs);
+            let phy_sel = crate::peripherals::LPWR::regs().usb_conf().read();
+            phy_sel.sw_hw_usb_phy_sel().bit_is_set() && phy_sel.sw_usb_phy_sel().bit_is_set()
+        }}
+        // The USB OTG clock is already on if the application uses the controller.
+        _ => !PeripheralClockControl::enable(Peripheral::UsbFs),
+    };
+    if !otg_drives_pads {
+        return;
+    }
+
+    let otg_conf = crate::peripherals::USB_WRAP::regs().otg_conf();
+    otg_conf.modify(|_, w| {
+        w.pad_pull_override().set_bit();
+        w.dp_pullup().clear_bit();
+        w.dm_pullup().clear_bit()
+    });
+    // The host must see the detach before the ROM loader connects on the same pads, or it keeps
+    // talking to the old device and does not enumerate the ROM loader.
+    crate::rom::ets_delay_us(300_000);
+    cfg_select! {
+        esp32s3 => otg_conf.modify(|_, w| w.usb_pad_enable().clear_bit()),
+        // The ROM loader starts the USB OTG controller from its reset state.
+        // See <https://github.com/espressif/arduino-esp32/blob/c8f45c85dcda0e837d9ffdbf0ed3c16a4620c7a4/cores/esp32/esp32-hal-tinyusb.c#L693-L706>.
+        _ => PeripheralClockControl::reset(Peripheral::UsbFs),
+    };
 }
 
 /// Resets the given CPU, leaving peripherals unchanged.

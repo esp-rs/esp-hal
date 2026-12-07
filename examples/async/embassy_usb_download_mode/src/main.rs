@@ -1,8 +1,8 @@
 //! Resets into the ROM download mode from a USB OTG application.
 //!
 //! The example runs a CDC-ACM serial port on the USB OTG controller. Send `b` to the port to reset
-//! the chip into the ROM download mode. The chip then shows up as the USB Serial/JTAG device, and
-//! a flashing tool can connect to it without the BOOT button.
+//! the chip into the ROM download mode. The ROM loader then shows up on the same USB port, and a
+//! flashing tool can connect to it without the BOOT button.
 //!
 //! This example should be built in release mode.
 //!
@@ -10,7 +10,7 @@
 //! - DP => GPIO20
 //! - DM => GPIO19
 
-//% CHIP_FILTER: esp32s3
+//% CHIP_FILTER: esp32s2 || esp32s3
 
 #![no_std]
 #![no_main]
