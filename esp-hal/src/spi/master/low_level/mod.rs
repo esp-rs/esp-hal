@@ -220,7 +220,7 @@ impl Driver {
             #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
             self.info
                 .clock_instance
-                .configure_function_clock(clocks, super::default_clock_source());
+                .configure_function_clock(clocks, super::ClockSource::default());
             self.info.clock_instance.request_function_clock(clocks);
 
             self.regs().user().modify(|_, w| {

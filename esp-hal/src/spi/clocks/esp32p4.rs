@@ -3,6 +3,13 @@ use crate::{
     peripherals::HP_SYS_CLKRST,
 };
 
+impl Default for SpiFunctionClockConfig {
+    fn default() -> Self {
+        // SPLL / 6, the fastest clock within the 80 MHz limit.
+        Self::new(SpiFunctionClockSclk::Spll, 5)
+    }
+}
+
 impl SpiInstance {
     // SPI_FUNCTION_CLOCK
 
