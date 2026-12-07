@@ -763,14 +763,27 @@ where
     Dm: DriverMode,
 {
     fn new_inner(peripheral: USB_DEVICE<'d>) -> Self {
-        Self {
+        let this = Self {
             peripheral,
             phantom: PhantomData,
             wake_lock: WakeLock::new(),
             transfer_open: false,
             tx_timeout: None,
             timed_out: false,
+        };
+
+        // A cold boot can leave the IN FIFO holding a packet the boot ROM or the
+        // second stage wrote but never submitted: `WR_DONE` was never set, so the
+        // hardware never hands it to the host, `write_ready()` stays false, and
+        // the driver's first write or flush waits for `SERIAL_IN_EMPTY`, which
+        // cannot fire. Submit that stale packet once.
+        if !this.write_ready() {
+            this.regs()
+                .ep1_conf()
+                .modify(|_, w| w.wr_done().set_bit());
         }
+
+        this
     }
 
     fn into_mode<Dm2: DriverMode>(self) -> UsbSerialJtagTx<'d, Dm2> {
