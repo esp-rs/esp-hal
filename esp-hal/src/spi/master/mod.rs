@@ -420,8 +420,8 @@ pub use crate::soc::clocks::SpiFunctionClockConfig as ClockSource;
 
 fn default_clock_source() -> ClockSource {
     cfg_select! {
-        // The PLL divided by 3, the fastest core clock within the 160 MHz limit.
-        any(esp32p4, esp32s31) => ClockSource::new(Default::default(), 2),
+        // The PLL divided by 6, the fastest clock within the 80 MHz limit.
+        any(esp32p4, esp32s31) => ClockSource::new(Default::default(), 5),
         _ => ClockSource::default(),
     }
 }

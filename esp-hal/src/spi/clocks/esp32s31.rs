@@ -27,13 +27,15 @@ impl SpiInstance {
             SpiInstance::Spi2 => {
                 HP_SYS_CLKRST::regs().gpspi2_ctrl0().modify(|_, w| unsafe {
                     w.clk_src_sel().bits(source);
-                    w.hs_clk_div_num().bits(div_num)
+                    w.hs_clk_div_num().bits(div_num);
+                    w.mst_clk_div_num().bits(0)
                 });
             }
             SpiInstance::Spi3 => {
                 HP_SYS_CLKRST::regs().gpspi3_ctrl0().modify(|_, w| unsafe {
                     w.clk_src_sel().bits(source);
-                    w.hs_clk_div_num().bits(div_num)
+                    w.hs_clk_div_num().bits(div_num);
+                    w.mst_clk_div_num().bits(0)
                 });
             }
         }
