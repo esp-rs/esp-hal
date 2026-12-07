@@ -418,14 +418,6 @@ impl Address {
 #[instability::unstable]
 pub use crate::soc::clocks::SpiFunctionClockConfig as ClockSource;
 
-fn default_clock_source() -> ClockSource {
-    cfg_select! {
-        // The PLL divided by 6, the fastest clock within the 80 MHz limit.
-        any(esp32p4, esp32s31) => ClockSource::new(Default::default(), 5),
-        _ => ClockSource::default(),
-    }
-}
-
 /// SPI peripheral configuration
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, procmacros::BuilderLite)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -483,7 +475,7 @@ impl Default for Config {
         let mut this = Config {
             reg: Ok(0),
             frequency: Rate::from_mhz(1),
-            clock_source: default_clock_source(),
+            clock_source: ClockSource::default(),
             mode: Mode::_0,
             read_bit_order: BitOrder::MsbFirst,
             write_bit_order: BitOrder::MsbFirst,
