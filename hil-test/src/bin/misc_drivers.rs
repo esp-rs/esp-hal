@@ -24,7 +24,7 @@ mod touch {
     use esp_hal::{
         delay::Delay,
         peripherals::Peripherals,
-        touch::{Touch, TouchConfig, TouchPad},
+        touch::{Config, Touch},
     };
     use hil_test::assert;
 
@@ -38,12 +38,9 @@ mod touch {
         let (mut pin, _) = hil_test::common_test_pins!(p);
 
         let mut read = |charge_cycles| {
-            let config = TouchConfig {
-                charge_cycles: Some(charge_cycles),
-                ..Default::default()
-            };
-            let touch = Touch::continuous_mode(p.TOUCH.reborrow(), Some(config));
-            TouchPad::new(pin.reborrow(), &touch).read()
+            let config = Config::default().with_charge_cycles(charge_cycles);
+            let touch = Touch::new(p.TOUCH.reborrow(), config).unwrap();
+            touch.pad(pin.reborrow()).read()
         };
 
         let short = read(500);
@@ -56,24 +53,22 @@ mod touch {
     #[test]
     fn first_reading_is_from_the_new_configuration(mut p: Peripherals) {
         let (mut pin, _) = hil_test::common_test_pins!(p);
+        let mut touch = Touch::new(p.TOUCH, Config::default()).unwrap();
 
         // A reading from the previous configuration differs by a factor of 2.
         for (charge_cycles, low_pad_first) in
             [(500, true), (1000, true), (500, false), (1000, false)]
         {
-            let config = TouchConfig {
-                charge_cycles: Some(charge_cycles),
-                ..Default::default()
-            };
-            let touch = Touch::continuous_mode(p.TOUCH.reborrow(), Some(config));
+            let config = Config::default().with_charge_cycles(charge_cycles);
+            touch.apply_config(&config).unwrap();
             // On the ESP32-S2, the scan-done flag also rises before pad 14, the last pad.
             // A restarted scan continues at the pad where it stopped, which skips a new lower pad.
             let (mut low_pad, mut high_pad) = if low_pad_first {
-                let low_pad = TouchPad::new(pin.reborrow(), &touch);
-                (low_pad, TouchPad::new(p.GPIO14.reborrow(), &touch))
+                let low_pad = touch.pad(pin.reborrow());
+                (low_pad, touch.pad(p.GPIO14.reborrow()))
             } else {
-                let high_pad = TouchPad::new(p.GPIO14.reborrow(), &touch);
-                (TouchPad::new(pin.reborrow(), &touch), high_pad)
+                let high_pad = touch.pad(p.GPIO14.reborrow());
+                (touch.pad(pin.reborrow()), high_pad)
             };
 
             let first = [low_pad.read(), high_pad.read()];

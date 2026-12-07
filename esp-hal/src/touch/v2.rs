@@ -14,9 +14,9 @@
 //!
 //! ```rust, no_run
 //! # {before_snippet}
-//! # use esp_hal::touch::{Touch, TouchPad};
-//! let touch = Touch::continuous_mode(peripherals.TOUCH, None);
-//! let mut touchpad = TouchPad::new(peripherals.GPIO4, &touch);
+//! # use esp_hal::touch::{Config, Touch};
+//! let touch = Touch::new(peripherals.TOUCH, Config::default())?;
+//! let mut touchpad = touch.pad(peripherals.GPIO4);
 //! let touch_val = touchpad.read();
 //! # {after_snippet}
 //! ```
@@ -41,64 +41,72 @@ use crate::{
     DriverMode,
     gpio::{AnalogPin, TouchPin},
     peripherals::{LPWR, SENS, TOUCH},
-    private::{Internal, Sealed},
+    private::Internal,
 };
 
 /// Protects the selection of pads, which all [`TouchPad`]s share.
 static PADS_LOCK: RawMutex = RawMutex::new();
 
-/// A marker trait describing the mode the touch pad is set to.
-pub trait TouchMode: Sealed {}
-
-/// Marker struct for the touch peripherals continuous reading mode. In the
-/// technical reference manual, this is referred to as "start FSM via timer".
-#[derive(Debug)]
+/// Touch sensor configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, procmacros::BuilderLite)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct Continuous;
-
-impl TouchMode for Continuous {}
-impl Sealed for Continuous {}
-
-/// Configurations for the touch pad driver
-#[derive(Debug, Copy, Clone, Default)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct TouchConfig {
+#[non_exhaustive]
+pub struct Config {
     /// Number of times a pad is charged and discharged in one measurement. More
-    /// cycles give a finer but slower reading. Defaults to `500`
-    pub charge_cycles: Option<u16>,
+    /// cycles give a finer but slower reading. Must be less than `65535`.
+    /// Defaults to `500`.
+    charge_cycles: u16,
     /// Pause between measurements, in cycles of the slow clock. Defaults to
-    /// `15`
-    pub sleep_cycles: Option<u16>,
+    /// `15`.
+    sleep_cycles: u16,
 }
 
-/// Marks a successfully initialized touch peripheral.
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            charge_cycles: 500,
+            sleep_cycles: 15,
+        }
+    }
+}
+
+/// Touch sensor configuration error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+pub enum ConfigError {
+    /// The number of charge cycles is `65535`. A measurement with this number
+    /// never ends.
+    ChargeCyclesOutOfRange,
+}
+
+impl core::error::Error for ConfigError {}
+
+/// Touch sensor driver.
+///
+/// Create the pads to measure with [`pad`](Self::pad).
 #[derive(Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct Touch<'d, Tm: TouchMode, Dm: DriverMode> {
+pub struct Touch<'d, Dm: DriverMode> {
     _inner: TOUCH<'d>,
-    _touch_mode: PhantomData<Tm>,
     _mode: PhantomData<Dm>,
 }
 
-impl<'d> Touch<'d, Continuous, Blocking> {
+impl<'d> Touch<'d, Blocking> {
     #[procmacros::doc_replace]
-    /// Initializes the touch peripheral in continuous mode and returns this
-    /// marker struct. Optionally accepts configuration options.
+    /// Creates the driver. The timer starts the measurements of the pads that
+    /// [`pad`](Touch::pad) adds.
     ///
     /// # Examples
     ///
     /// ```rust, no_run
     /// # {before_snippet}
-    /// # use esp_hal::touch::{Touch, TouchConfig};
-    /// let touch_cfg = Some(TouchConfig {
-    ///     charge_cycles: Some(1000),
-    ///     ..Default::default()
-    /// });
-    /// let touch = Touch::continuous_mode(peripherals.TOUCH, touch_cfg);
+    /// # use esp_hal::touch::{Config, Touch};
+    /// let config = Config::default().with_charge_cycles(1000);
+    /// let touch = Touch::new(peripherals.TOUCH, config)?;
     /// # {after_snippet}
     /// ```
-    pub fn continuous_mode(touch_peripheral: TOUCH<'d>, config: Option<TouchConfig>) -> Self {
-        let config = config.unwrap_or_default();
+    pub fn new(peripheral: TOUCH<'d>, config: Config) -> Result<Self, ConfigError> {
         let rtccntl = LPWR::regs();
 
         // These registers keep their values across a chip reset, so a previous
@@ -111,11 +119,6 @@ impl<'d> Touch<'d, Continuous, Blocking> {
             .touch_ctrl2()
             .modify(|_, w| w.touch_reset().clear_bit());
 
-        rtccntl.touch_ctrl1().write(|w| unsafe {
-            w.touch_meas_num().bits(config.charge_cycles.unwrap_or(500));
-            w.touch_sleep_cycles()
-                .bits(config.sleep_cycles.unwrap_or(15))
-        });
         rtccntl.touch_ctrl2().modify(|_, w| unsafe {
             // Longest time for the sensor supply to settle.
             w.touch_xpd_wait().bits(0xff);
@@ -128,8 +131,13 @@ impl<'d> Touch<'d, Continuous, Blocking> {
             // Start measurements by timer, not by software.
             w.touch_start_force().clear_bit()
         });
+        // At the reset value, the scan stops at a measurement that takes more than
+        // 0x3f_ffff clock cycles, for example a touch with many charge cycles.
+        rtccntl
+            .touch_timeout_ctrl()
+            .modify(|_, w| w.touch_timeout_en().clear_bit());
 
-        // No pads until `TouchPad::new` adds them.
+        // No pads until `pad` adds them.
         select_pads(0);
         // Select the raw measurement.
         SENS::regs().sar_touch_conf().modify(|_, w| unsafe {
@@ -139,33 +147,37 @@ impl<'d> Touch<'d, Continuous, Blocking> {
             }
         });
 
-        Self {
-            _inner: touch_peripheral,
+        let mut touch = Self {
+            _inner: peripheral,
             _mode: PhantomData,
-            _touch_mode: PhantomData,
-        }
+        };
+        touch.apply_config(&config)?;
+
+        Ok(touch)
     }
 }
 
-/// A pin that is configured as a TouchPad.
-///
-/// Dropping this struct stops the measurements of the pad.
-#[derive(Debug)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct TouchPad<'t, P: TouchPin, Tm: TouchMode, Dm: DriverMode> {
-    pin: P,
-    _touch: PhantomData<&'t Touch<'t, Tm, Dm>>,
-}
+impl<Dm: DriverMode> Touch<'_, Dm> {
+    /// Changes the configuration.
+    ///
+    /// The pads borrow the driver, so drop them first.
+    pub fn apply_config(&mut self, config: &Config) -> Result<(), ConfigError> {
+        if config.charge_cycles == u16::MAX {
+            return Err(ConfigError::ChargeCyclesOutOfRange);
+        }
 
-impl<'t, P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<'t, P, Tm, Dm> {
-    /// Creates a new instance of [`TouchPad`].
+        LPWR::regs().touch_ctrl1().write(|w| unsafe {
+            w.touch_meas_num().bits(config.charge_cycles);
+            w.touch_sleep_cycles().bits(config.sleep_cycles)
+        });
+
+        Ok(())
+    }
+
+    /// Starts the measurement of a pad.
     ///
     /// This restarts the scan of all pads and waits for up to one scan.
-    ///
-    /// ## Parameters:
-    /// - `pin`: The pin that gets configured as touch pad
-    /// - `touch`: The [`Touch`] struct indicating that touch is configured.
-    pub fn new(pin: P, _touch: &'t Touch<'t, Tm, Dm>) -> Self {
+    pub fn pad<'t>(&'t self, pin: impl TouchPin + 't) -> TouchPad<'t, Dm> {
         pin.set_touch(Internal);
 
         let touch_nr = pin.touch_nr(Internal);
@@ -194,18 +206,30 @@ impl<'t, P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<'t, P, Tm, Dm> {
         while !scan_ended() {}
         clear_scan_done();
 
-        Self {
-            pin,
+        TouchPad {
+            touch_nr,
             _touch: PhantomData,
         }
     }
+}
 
+/// A pin that the touch sensor measures.
+///
+/// Dropping this struct stops the measurements of the pad.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct TouchPad<'t, Dm: DriverMode> {
+    touch_nr: u8,
+    _touch: PhantomData<&'t Touch<'t, Dm>>,
+}
+
+impl<Dm: DriverMode> TouchPad<'_, Dm> {
     /// Reads the latest measurement of the pad.
     ///
     /// A higher value means higher capacitance, thus indicating a touch event.
     ///
     /// Returns `None` if the pads have not been scanned yet since the last call
-    /// to [`new`](Self::new).
+    /// to [`Touch::pad`].
     pub fn try_read(&mut self) -> Option<u32> {
         LPWR::regs()
             .int_raw()
@@ -214,20 +238,34 @@ impl<'t, P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<'t, P, Tm, Dm> {
             .bit_is_set()
             .then(|| {
                 SENS::regs()
-                    .sar_touch_status(self.pin.touch_nr(Internal) as usize - 1)
+                    .sar_touch_status(self.touch_nr as usize - 1)
                     .read()
                     .data()
                     .bits()
             })
     }
+
+    /// Blocking read of the latest measurement of the pad.
+    ///
+    /// A higher value means higher capacitance, thus indicating a touch event.
+    ///
+    /// Only waits if the pads have not been scanned yet since the last call to
+    /// [`Touch::pad`].
+    pub fn read(&mut self) -> u32 {
+        loop {
+            if let Some(value) = self.try_read() {
+                return value;
+            }
+        }
+    }
 }
 
-impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> Drop for TouchPad<'_, P, Tm, Dm> {
+impl<Dm: DriverMode> Drop for TouchPad<'_, Dm> {
     fn drop(&mut self) {
         PADS_LOCK.lock(|| {
             stop_fsm();
 
-            let pads = selected_pads() & !(1 << self.pin.touch_nr(Internal));
+            let pads = selected_pads() & !(1 << self.touch_nr);
             select_pads(pads);
 
             if pads == 0 {
@@ -238,22 +276,6 @@ impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> Drop for TouchPad<'_, P, Tm, Dm
                 start_fsm();
             }
         });
-    }
-}
-
-impl<P: TouchPin, Tm: TouchMode> TouchPad<'_, P, Tm, Blocking> {
-    /// Blocking read of the latest measurement of the pad.
-    ///
-    /// A higher value means higher capacitance, thus indicating a touch event.
-    ///
-    /// Only waits if the pads have not been scanned yet since the last call to
-    /// [`new`](Self::new).
-    pub fn read(&mut self) -> u32 {
-        loop {
-            if let Some(value) = self.try_read() {
-                return value;
-            }
-        }
     }
 }
 
