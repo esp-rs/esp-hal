@@ -47,8 +47,6 @@ The available sizes depend on the chip and the DMA engine. `InternalBurstConfig:
 
 To make sure a buffer allows at least a given burst, build it with `new_with_min_burst(descriptors, buffer, BurstSize::Size32)` instead of `new_with_config`, or use `dma_buffers!(SIZE, burst = Size32)`.
 
-## DMA
-
 ### Set the channel priority through the driver
 
 `set_priority` and the chip-wide `DmaPriority` are removed. Set the priority on the driver with `apply_dma_config`, using the driver module's `DmaConfig` and `DmaPriority`:
@@ -60,8 +58,6 @@ To make sure a buffer allows at least a given burst, build it with `new_with_min
 +        .with_priority(esp_hal::spi::master::DmaPriority::Priority1),
 +)?;
 ```
-
-## Memory-to-memory DMA
 
 ### `Mem2Mem` types name their DMA engine
 
@@ -143,27 +139,18 @@ The `PulseCode` field is private: use `PulseCode::from(u32)` and `u32::from(code
 
 ## USB Serial/JTAG driver
 
-### `new` takes the pins
+### `new` takes the pins and a configuration
 
-Pass the D+ and D- pins of the PHY that the controller uses, for example GPIO13 and GPIO12 on ESP32-C6:
+Pass the D+ and D- pins of the PHY that the controller uses, for example GPIO13 and GPIO12 on ESP32-C6, and a `Config`. `new` returns a `Result`:
 
 ```diff
--let usb_serial = UsbSerialJtag::new(peripherals.USB_DEVICE, Config::default())?;
+-let usb_serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
 +let usb_serial = UsbSerialJtag::new(
 +    peripherals.USB_DEVICE,
 +    peripherals.GPIO13,
 +    peripherals.GPIO12,
 +    Config::default(),
 +)?;
-```
-
-## USB Serial/JTAG driver
-
-### `new` takes a configuration
-
-```diff
--let usb_serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
-+let usb_serial = UsbSerialJtag::new(peripherals.USB_DEVICE, Config::default())?;
 ```
 
 ### Blocking writes time out
@@ -174,71 +161,9 @@ To wait forever, as before, use `Config::default().with_tx(TxConfig::default().w
 
 The transmitter functions return `TxError`, and the receiver functions return `RxError`. The embedded-io traits of `UsbSerialJtag` use `IoError`. Code that matched on `Infallible`, for example `let Ok(count) = rx.read_buffered(&mut buf);`, must handle the error.
 
-## USB Serial/JTAG driver
-
 ### Interrupt functions are only available in `Blocking` mode
 
 In `Async` mode, use `read_async` to wait for data.
-
-## I2C driver
-
-### `Instance` no longer implies `Degrade`
-
-Code that is generic over `i2c::master::Instance` or `i2c::slave::Instance` can no longer call `.degrade()`. Require `Into<AnyI2c>` and use `.into()`:
-
-```diff
--fn erase<'d>(i2c: impl Instance + 'd) -> AnyI2c<'d> {
--    i2c.degrade()
-+fn erase<'d>(i2c: impl Into<AnyI2c<'d>>) -> AnyI2c<'d> {
-+    i2c.into()
- }
-```
-
-`AnyI2c::from(peripherals.I2C0)` and `I2c::new(peripherals.I2C0, config)` do not change.
-
-## PSRAM
-
-### esp-hal must be built at opt-level 2 or 3 to use PSRAM on the ESP32-C5, ESP32-C61, and ESP32-H4
-
-At other levels, the PSRAM start-up can call code in flash while it changes the MSPI clocks. The link then fails with `prohibited cross reference from '.rwtext.checked'`. Set the level for esp-hal in the application's `Cargo.toml`:
-
-```toml
-[profile.dev.package.esp-hal]
-opt-level = 2
-```
-
-## CPU control
-
-### `park_core` returns a guard, and `unpark_core` is removed
-
-`CpuControl::park_core` is safe, takes `&self` and returns a `ParkGuard`. The core runs again when the last guard of it drops.
-
-```diff
--unsafe { cpu_control.park_core(Cpu::AppCpu) };
--// ...
--cpu_control.unpark_core(Cpu::AppCpu);
-+let parked = cpu_control.park_core(Cpu::AppCpu);
-+// ...
-+drop(parked);
-```
-
-To keep a core parked after the guard goes out of scope, call `ParkGuard::keep_parked`.
-
-```diff
--unsafe { cpu_control.park_core(Cpu::AppCpu) };
-+cpu_control.park_core(Cpu::AppCpu).keep_parked();
-```
-
-### Programs that start the APP core need esp-hal at `opt-level` 2 or 3
-
-Set the level for esp-hal in each profile that builds it at a lower level:
-
-```toml
-[profile.dev.package.esp-hal]
-opt-level = 2
-```
-
-## USB Serial/JTAG driver
 
 ### `write` returns the number of bytes written
 
@@ -267,19 +192,26 @@ After `write` or `write_async`, call `flush` or `flush_async` when the host must
 | `read_byte` | `read_buffered` or `read` |
 | `drain_rx_fifo(buf)` | `read_buffered(buf)`, which returns `Result<usize, _>` |
 
-## TSENS driver
+## I2C driver
 
-### New `Temperature` API
+### `Instance` no longer implies `Degrade`
 
-`Temperature` fields are now private. Obtain a sample with `TemperatureSensor::get_temperature()`. Use `to_uncalibrated_celsius()` for the value before factory calibration.
+Code that is generic over `i2c::master::Instance` or `i2c::slave::Instance` can no longer call `.degrade()`. Require `Into<AnyI2c>` and use `.into()`:
 
-The `to_celsius()`, `to_fahrenheit()`, and `to_kelvin()` methods now return `Option<f32>`. They return `None` when factory calibration data is unavailable.
+```diff
+-fn erase<'d>(i2c: impl Instance + 'd) -> AnyI2c<'d> {
+-    i2c.degrade()
++fn erase<'d>(i2c: impl Into<AnyI2c<'d>>) -> AnyI2c<'d> {
++    i2c.into()
+ }
+```
 
-## Flash
+`AnyI2c::from(peripherals.I2C0)` and `I2c::new(peripherals.I2C0, config)` do not change.
 
-### esp-hal must be built at opt-level 2 or 3 to use `Flash`
+## Optimization level
+### Some operations need esp-hal built at `opt-level` 2 or 3
 
-If the link fails with `prohibited cross reference from '.rwtext.cache_suspend_safe'`, set the level for esp-hal alone in the application's `Cargo.toml`, in each profile that uses `Flash`:
+Flash operations, light and deep sleep on the ESP32-C5, ESP32-C6, ESP32-C61, ESP32-H2, ESP32-H4, ESP32-P4 and ESP32-S31, and PSRAM on the ESP32-C5, ESP32-C61 and ESP32-H4 run code while flash cannot be read. At `opt-level` 0 or 1 these operations panic. At `opt-level` `s` or `z`, the link can fail with `prohibited cross reference from '.rwtext.checked'`. Set the level for esp-hal alone in the application's `Cargo.toml`, in each profile that uses these operations:
 
 ```toml
 [profile.dev.package.esp-hal]
@@ -289,13 +221,61 @@ opt-level = 2
 opt-level = 2
 ```
 
-## DAC
+See "Optimization level" in the esp-hal documentation for details.
+
+## CPU control
+
+### `park_core` returns a guard, and `unpark_core` is removed
+
+`CpuControl::park_core` is safe, takes `&self` and returns a `ParkGuard`. The core runs again when the last guard of it drops.
+
+```diff
+-unsafe { cpu_control.park_core(Cpu::AppCpu) };
+-// ...
+-cpu_control.unpark_core(Cpu::AppCpu);
++let parked = cpu_control.park_core(Cpu::AppCpu);
++// ...
++drop(parked);
+```
+
+To keep a core parked after the guard goes out of scope, call `ParkGuard::keep_parked`.
+
+```diff
+-unsafe { cpu_control.park_core(Cpu::AppCpu) };
++cpu_control.park_core(Cpu::AppCpu).keep_parked();
+```
+
+### App-core startup enables interrupts
+
+`start_app_core` enables interrupts before the closure. Disable interrupts at the start of the closure when the closure must run with interrupts masked.
+
+## Temperature sensor driver
+
+### New `Temperature` API
+
+`Temperature` fields are now private. Obtain a sample with `TemperatureSensor::get_temperature()`. Use `to_uncalibrated_celsius()` for the value before factory calibration.
+
+The `to_celsius()`, `to_fahrenheit()`, and `to_kelvin()` methods now return `Option<f32>`. They return `None` when factory calibration data is unavailable.
+
+### Mutable reads and driver lifetime
+
+Use a mutable driver binding for `get_temperature()`.
+
+Remove explicit `power_up()` calls. To turn the sensor off, drop the driver. Recreate it to turn it on again.
+
+The constructor includes a 300 µs stabilization wait, so an additional startup delay is no longer required.
+
+## DAC driver
 
 ### Channel type parameter removed
 
 Replace `Dac<'d, DAC1<'d>>` or `Dac<'d, DAC2<'d>>` with `Dac<'d>` in explicit type annotations.
 
-## ECC
+### Dropping a DAC driver disables its output
+
+Keep the `Dac` instance alive for as long as its analog output is needed.
+
+## ECC driver
 
 ### `Ecc::new`, `Ecc::apply_config` and `EccBackend::new` return a `Result`
 
@@ -313,25 +293,9 @@ Replace `Dac<'d, DAC1<'d>>` or `Dac<'d, DAC2<'d>>` with `Dac<'d>` in explicit ty
 
 `enhanced_security` is an `Option<bool>`, and `Config::enhanced_security()` returns one. `None`, the default, resolves to the mode the chip revision supports, and logs a warning on an ESP32-H2 below revision 1.2, where the mode is unavailable and a private scalar stays exposed. `with_enhanced_security(true)` on that revision is refused with `ConfigError::EnhancedSecurityUnsupported`.
 
-## Sleep
+### ECC error type
 
-### esp-hal must be built at opt-level 2 or 3 to light-sleep or deep-sleep
-
-If the link fails with `prohibited cross reference from '.rwtext.cache_suspend_safe'`, set the level for esp-hal alone in the application's `Cargo.toml`, in each profile that light-sleeps or deep-sleeps:
-
-```toml
-[profile.dev.package.esp-hal]
-opt-level = 2
-
-[profile.release.package.esp-hal]
-opt-level = 2
-```
-
-## DAC
-
-### Dropping a DAC driver disables its output
-
-Keep the `Dac` instance alive for as long as its analog output is needed.
+Use `OperationError` instead of `KeyLengthMismatch` in type annotations. Match `OperationError::ParameterLengthMismatch` for length errors and handle `OperationError::UnsupportedCurve` in exhaustive matches.
 
 ## USB OTG
 
@@ -365,45 +329,15 @@ rsa.apply_config(&config).unwrap();
 
 `search_acceleration(x)` becomes `with_search_acceleration(x)`. The old `disable_constant_time(x)` did the opposite of its name: it behaved as `with_constant_time(x)`.
 
-## ECC driver
-
-### ECC error type
-
-Use `OperationError` instead of `KeyLengthMismatch` in type annotations. Match `OperationError::ParameterLengthMismatch` for length errors and handle `OperationError::UnsupportedCurve` in exhaustive matches.
-
-## Temperature sensor
-
-### Mutable reads and driver lifetime
-
-Use a mutable driver binding for `get_temperature()`.
-
-Remove explicit `power_up()` calls. To turn the sensor off, drop the driver. Recreate it to turn it on again.
-
-The constructor includes a 300 µs stabilization wait, so an additional startup delay is no longer required.
-
-## PARL_IO
+## PARL_IO driver
 
 ### ESP32-C5 8-bit RX valid pin
 
 `RxEightBits` contains the valid signal. Use `RxPinConfigIncludingValidPin`. Do not add a separate valid pin.
 
-## GPIO
-
 ### ESP32-P4 PARL_IO signal names
 
 Rename `PARLIO_*` GPIO signals to `PARL_*`. `PARLIO_TX_DATA0` is `PARL_TX_DATA0`.
-
-## Flash driver
-
-### `AutoPark` requires the `rt` feature
-
-A build without `rt` has no `MultiCoreStrategy::AutoPark`. Select `Error` or `ignore()`. `Error` is the default.
-
-## Multi-core
-
-### App-core startup enables interrupts
-
-`start_app_core` enables interrupts before the closure. Disable interrupts at the start of the closure when the closure must run with interrupts masked.
 
 ## ADC driver
 
@@ -425,7 +359,7 @@ Handle read failures, including `ChannelNotConfigured` when a channel is not ena
 
 Handle `None` when the reference voltage is unavailable for the requested attenuation.
 
-## software interrupts
+## Software interrupts
 
 ### Reserved `FROM_CPU` lines are not on `Peripherals`
 
