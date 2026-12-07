@@ -14,7 +14,7 @@ use embassy_executor::Spawner;
 use embassy_futures::join::join;
 use embassy_usb::{
     Builder,
-    class::cdc_acm::{CdcAcmClass, State},
+    class::cdc_acm::device::{CdcAcmClass, Config as CdcAcmConfig, State},
     driver::EndpointError,
 };
 use esp_backtrace as _;
@@ -40,7 +40,6 @@ async fn main(_spawner: Spawner) {
     esp_rtos::start(timg0.timer0);
 
     let usb = Usb::new_hs(peripherals.USB_HS);
-
     // Create the driver, from the HAL.
     let mut ep_out_buffer = [0u8; 1024];
     let config = Config::default();
@@ -72,8 +71,7 @@ async fn main(_spawner: Spawner) {
     );
 
     // Create classes on the builder.
-    // High-speed requires max packet size to be 512.
-    let mut class = CdcAcmClass::new(&mut builder, &mut state, 512);
+    let mut class = CdcAcmClass::new(&mut builder, &mut state, CdcAcmConfig::new());
 
     // Build the builder.
     let mut usb = builder.build();
@@ -118,7 +116,7 @@ impl From<EndpointError> for Disconnected {
     fn from(val: EndpointError) -> Self {
         match val {
             EndpointError::BufferOverflow => panic!("Buffer overflow"),
-            EndpointError::Disabled => Disconnected {},
+            _ => Disconnected {},
         }
     }
 }

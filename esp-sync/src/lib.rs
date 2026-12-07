@@ -366,6 +366,29 @@ impl<L: RawLock> GenericRawMutex<L> {
     }
 }
 
+// Safety: `LockedState` lets only one context hold the lock at a time.
+unsafe impl<L: RawLock> mutex_traits::ScopedRawMutex for GenericRawMutex<L> {
+    #[inline]
+    fn try_with_lock<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        self.try_lock_non_reentrant(f)
+    }
+
+    /// Locks this mutex, runs `f`, and unlocks it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the current context already holds the lock.
+    #[inline]
+    fn with_lock<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.lock_non_reentrant(f)
+    }
+
+    #[inline]
+    fn is_locked(&self) -> bool {
+        GenericRawMutex::is_locked(self)
+    }
+}
+
 /// A mutual exclusion primitive.
 ///
 /// This lock disables interrupts on the current core while locked.

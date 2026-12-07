@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 embassy-executor = "0.10.0"
 embassy-futures = "0.1"
-embassy-usb = { version = "0.6.0", default-features = false }
+embassy-usb = { version = "0.7.0", default-features = false, features = ["device", "high-speed"] }
 esp-backtrace = { path = "../../../esp-backtrace", features = [
     "panic-handler",
     "log-04",
