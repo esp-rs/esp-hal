@@ -19,6 +19,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v0.24.0] - 2026-12-07
+
+### Added
+
+- The level 1 interrupt handler calls `__level_1_interrupt_exit`, which can select the context to return to. (#6878)
+- emit build-time metadata for other crates to detect FPU availability. (#6665)
+
+### Changed
+
+- MSRV is now 1.100.0. (#6864)
+
+### Fixed
+
+- GNU ld no longer crashes in `NOCROSSREFS` checks, because `xtensa-lx-rt` emits a `.xtensa.info` section. (#6624)
+- `Reset` now reaches `main` when built with the rustc 1.99 Xtensa toolchain. (#6497)
+
 ## [v0.23.0] - 2026-08-24
 
 ### Changed
@@ -95,4 +111,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.21.0]: https://github.com/esp-rs/esp-hal/compare/xtensa-lx-rt-v0.20.0...xtensa-lx-rt-v0.21.0
 [v0.22.0]: https://github.com/esp-rs/esp-hal/compare/xtensa-lx-rt-v0.21.0...xtensa-lx-rt-v0.22.0
 [v0.23.0]: https://github.com/esp-rs/esp-hal/compare/xtensa-lx-rt-v0.22.0...xtensa-lx-rt-v0.23.0
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/xtensa-lx-rt-v0.23.0...HEAD
+[v0.24.0]: https://github.com/esp-rs/esp-hal/compare/xtensa-lx-rt-v0.23.0...xtensa-lx-rt-v0.24.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/xtensa-lx-rt-v0.24.0...HEAD
