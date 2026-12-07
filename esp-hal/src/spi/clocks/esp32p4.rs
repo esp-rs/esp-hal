@@ -3,45 +3,6 @@ use crate::{
     peripherals::HP_SYS_CLKRST,
 };
 
-/// SPI clock source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum ClockSource {
-    /// The crystal oscillator.
-    Xtal,
-    /// The internal RC oscillator.
-    RcFast,
-    /// The 480 MHz SPLL, divided by `divider`.
-    ///
-    /// The SPI core clock is limited to 160 MHz, so `divider` must be between 3 and 256.
-    Spll {
-        /// The divider applied to the SPLL clock.
-        divider: u16,
-    },
-}
-
-impl Default for ClockSource {
-    fn default() -> Self {
-        Self::Spll { divider: 3 }
-    }
-}
-
-impl From<ClockSource> for SpiFunctionClockConfig {
-    fn from(source: ClockSource) -> Self {
-        match source {
-            ClockSource::Xtal => Self::new(SpiFunctionClockSclk::Xtal, 0),
-            ClockSource::RcFast => Self::new(SpiFunctionClockSclk::RcFast, 0),
-            ClockSource::Spll { divider } => {
-                assert!(
-                    (3..=256).contains(&divider),
-                    "The SPLL divider must be between 3 and 256"
-                );
-                Self::new(SpiFunctionClockSclk::Spll, divider as u32 - 1)
-            }
-        }
-    }
-}
-
 impl SpiInstance {
     // SPI_FUNCTION_CLOCK
 

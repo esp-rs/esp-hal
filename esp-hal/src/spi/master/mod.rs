@@ -414,26 +414,16 @@ impl Address {
     }
 }
 
-cfg_select! {
-    any(esp32p4, esp32s31) => {
-        /// SPI clock source.
-        #[instability::unstable]
-        pub use super::clocks::ClockSource;
-    }
-    _ => {
-        /// SPI clock source.
-        #[instability::unstable]
-        pub use crate::soc::clocks::SpiFunctionClockConfig as ClockSource;
-    }
-}
+/// SPI clock source.
+#[instability::unstable]
+pub use crate::soc::clocks::SpiFunctionClockConfig as ClockSource;
 
-#[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-#[allow(
-    clippy::useless_conversion,
-    reason = "ClockSource is the clock node's configuration on most chips"
-)]
-fn function_clock_config(source: ClockSource) -> crate::soc::clocks::SpiFunctionClockConfig {
-    source.into()
+fn default_clock_source() -> ClockSource {
+    cfg_select! {
+        // The PLL divided by 3, the fastest core clock within the 160 MHz limit.
+        any(esp32p4, esp32s31) => ClockSource::new(Default::default(), 2),
+        _ => ClockSource::default(),
+    }
 }
 
 /// SPI peripheral configuration
@@ -493,7 +483,7 @@ impl Default for Config {
         let mut this = Config {
             reg: Ok(0),
             frequency: Rate::from_mhz(1),
-            clock_source: ClockSource::default(),
+            clock_source: default_clock_source(),
             mode: Mode::_0,
             read_bit_order: BitOrder::MsbFirst,
             write_bit_order: BitOrder::MsbFirst,
@@ -529,10 +519,8 @@ impl Config {
 
     fn clock_source_freq_hz(&self) -> Rate {
         Rate::from_hz(cfg_select! {
-            any(esp32p4, esp32s31) => {
-                crate::soc::clocks::SpiInstance::function_clock_config_frequency(
-                    self.clock_source.into(),
-                )
+            soc_clock_node_spi_function_clock_is_configurable => {
+                crate::soc::clocks::SpiInstance::function_clock_config_frequency(self.clock_source)
             }
             _ => {
                 crate::soc::clocks::SpiInstance::function_clock_source_frequency(self.clock_source)
