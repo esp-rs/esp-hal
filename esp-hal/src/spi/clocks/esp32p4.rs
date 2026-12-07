@@ -46,7 +46,8 @@ impl SpiInstance {
                     .peri_clk_ctrl116()
                     .modify(|_, w| unsafe {
                         w.gpspi2_clk_src_sel().bits(source);
-                        w.gpspi2_hs_clk_div_num().bits(div_num)
+                        w.gpspi2_hs_clk_div_num().bits(div_num);
+                        w.gpspi2_mst_clk_div_num().bits(0)
                     });
             }
             Self::Spi3 => {
@@ -56,13 +57,15 @@ impl SpiInstance {
                         .modify(|_, w| unsafe { w.gpspi3_clk_src_sel().bits(source) });
                 };
                 let set_divider = || {
-                    regs.peri_clk_ctrl117()
-                        .modify(|_, w| unsafe { w.gpspi3_hs_clk_div_num().bits(div_num) });
+                    regs.peri_clk_ctrl117().modify(|_, w| unsafe {
+                        w.gpspi3_hs_clk_div_num().bits(div_num);
+                        w.gpspi3_mst_clk_div_num().bits(0)
+                    });
                 };
 
                 // The source and the divider are in different registers. The intermediate
-                // state must not exceed the 160 MHz core clock limit, so a larger divider
-                // goes out before the source, and a smaller one after it.
+                // state must not exceed the 80 MHz clock limit, so a larger divider goes out
+                // before the source, and a smaller one after it.
                 let old_div_num = old_config.map_or(0, |config| config.div_num() as u8);
                 if div_num >= old_div_num {
                     set_divider();

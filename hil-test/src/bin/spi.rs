@@ -1430,8 +1430,9 @@ mod tests {
         #[cfg(any(esp32c5, esp32c61))]
         check_typical_values(&mut ctx, ClockSource::PllF160m);
         #[cfg(any(esp32p4, esp32s31))]
-        for div_num in [2, 3, 4] {
-            // The PLL is the default source.
+        for div_num in [5, 7, 9] {
+            // The default source, the 480 MHz PLL, divided down to 80, 60 and 48 MHz. These hit
+            // every frequency `check_typical_values` asks for exactly.
             check_typical_values(&mut ctx, ClockSource::new(Default::default(), div_num));
         }
     }

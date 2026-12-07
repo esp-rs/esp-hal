@@ -5115,7 +5115,7 @@ macro_rules! define_clock_tree_types {
                         SpiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
                         SpiFunctionClockSclk::Spll => spll_clk_frequency(),
                     } / (config.div_num() + 1))
-                        > 160000000)
+                        > 80000000)
                 );
                 let old_config = clocks.spi_function_clock[self as usize].replace(config);
                 refresh_spi_function_clock_downstream(clocks, self);
