@@ -1336,13 +1336,16 @@ mod tests {
 
     #[test]
     fn test_clock_calculation_accuracy(mut ctx: Context) {
+        fn core_clock_frequency(source: ClockSource) -> u32 {
+            cfg_select! {
+                esp32s31 => SpiInstance::function_clock_config_frequency(source.into()),
+                _ => SpiInstance::function_clock_source_frequency(source),
+            }
+        }
+
         #[track_caller]
-        fn assert_frequency_roundtrips(
-            ctx: &mut Context,
-            source: SpiFunctionClockConfig,
-            input: u32,
-        ) {
-            let f_mst = SpiInstance::function_clock_source_frequency(source);
+        fn assert_frequency_roundtrips(ctx: &mut Context, source: ClockSource, input: u32) {
+            let f_mst = core_clock_frequency(source);
             ctx.spi
                 .apply_config(
                     &Config::default()
@@ -1368,11 +1371,11 @@ mod tests {
             );
         }
 
-        fn check_typical_values(ctx: &mut Context, source: SpiFunctionClockConfig) {
+        fn check_typical_values(ctx: &mut Context, source: ClockSource) {
             esp_hal::clock::ll::ClockTree::with(|clocks| {
                 SpiInstance::Spi2.request_function_clock(clocks)
             });
-            let f_min = SpiInstance::function_clock_source_frequency(source).div_ceil(1024);
+            let f_min = core_clock_frequency(source).div_ceil(1024);
             for input in [0, f_min - 1] {
                 assert_eq!(
                     ctx.spi.apply_config(
@@ -1384,11 +1387,7 @@ mod tests {
                 );
             }
             assert_frequency_roundtrips(ctx, source, f_min);
-            assert_frequency_roundtrips(
-                ctx,
-                source,
-                SpiInstance::function_clock_source_frequency(source),
-            );
+            assert_frequency_roundtrips(ctx, source, core_clock_frequency(source));
 
             if f_min < 100_000 {
                 assert_frequency_roundtrips(ctx, source, 100_000);
@@ -1397,28 +1396,30 @@ mod tests {
             assert_frequency_roundtrips(ctx, source, 2_000_000);
         }
 
-        use esp_hal::clock::ll::{SpiFunctionClockConfig, SpiInstance};
+        use esp_hal::{clock::ll::SpiInstance, spi::master::ClockSource};
 
         #[cfg(any(esp32, esp32s2, esp32s3))]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Apb);
+        check_typical_values(&mut ctx, ClockSource::Apb);
         #[cfg(not(any(esp32, esp32s2)))]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Xtal);
+        check_typical_values(&mut ctx, ClockSource::Xtal);
         #[cfg(esp32c2)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Pll40m);
+        check_typical_values(&mut ctx, ClockSource::Pll40m);
         #[cfg(any(esp32h2, esp32h4))]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::PllF48m);
+        check_typical_values(&mut ctx, ClockSource::PllF48m);
         #[cfg(esp32c3)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Pll80m);
+        check_typical_values(&mut ctx, ClockSource::Pll80m);
         #[cfg(esp32c6)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::PllF80m);
+        check_typical_values(&mut ctx, ClockSource::PllF80m);
         #[cfg(esp32c5)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::PllF120m);
+        check_typical_values(&mut ctx, ClockSource::PllF120m);
         #[cfg(any(esp32c5, esp32c61))]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::PllF160m);
+        check_typical_values(&mut ctx, ClockSource::PllF160m);
         #[cfg(esp32p4)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Spll);
+        check_typical_values(&mut ctx, ClockSource::Spll);
         #[cfg(esp32s31)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Bbpll);
+        for divider in [3, 4, 5] {
+            check_typical_values(&mut ctx, ClockSource::Bbpll { divider });
+        }
     }
 }
 

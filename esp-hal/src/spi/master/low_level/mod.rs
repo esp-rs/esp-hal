@@ -220,7 +220,7 @@ impl Driver {
             #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
             self.info.clock_instance.configure_function_clock(
                 clocks,
-                crate::soc::clocks::SpiFunctionClockConfig::default(),
+                super::function_clock_config(super::ClockSource::default()),
             );
             self.info.clock_instance.request_function_clock(clocks);
 
@@ -275,9 +275,10 @@ impl Driver {
         let raw = config.raw_clock_reg_value()?;
         crate::soc::clocks::ClockTree::with(|clocks| {
             #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-            self.info
-                .clock_instance
-                .configure_function_clock(clocks, config.clock_source);
+            self.info.clock_instance.configure_function_clock(
+                clocks,
+                super::function_clock_config(config.clock_source),
+            );
             self.info.clock_instance.request_function_clock(clocks);
 
             self.regs().clock().write(|w| unsafe { w.bits(raw) });
