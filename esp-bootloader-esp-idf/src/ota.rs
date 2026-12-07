@@ -166,6 +166,28 @@ struct OtaSelectEntry {
 }
 
 impl OtaSelectEntry {
+    /// An entry that selects nothing, as left by an erase on unencrypted flash.
+    const EMPTY: Self = Self {
+        ota_seq: UNINITIALIZED_SEQUENCE,
+        seq_label: [0xff; 20],
+        ota_state: OtaImageState::Undefined,
+        crc: UNINITIALIZED_SEQUENCE,
+    };
+
+    /// Reads the entry at `offset`, or `None` if it fails validation.
+    ///
+    /// Errors from the flash itself are still returned as errors.
+    fn read_valid<'a, 'd>(
+        region: &mut AutoFlashRegion<'a, 'd>,
+        offset: u32,
+    ) -> Result<Option<Self>, Error> {
+        match Self::read(region, offset) {
+            Ok(entry) => Ok(Some(entry)),
+            Err(Error::Invalid) => Ok(None),
+            Err(other) => Err(other),
+        }
+    }
+
     fn read<'a, 'd>(region: &mut AutoFlashRegion<'a, 'd>, offset: u32) -> Result<Self, Error> {
         fn is_valid(buffer: &[u8]) -> bool {
             let ota_seq = u32::from_le_bytes(unwrap!(buffer[0..4].try_into()));
@@ -294,12 +316,28 @@ impl<'a, 'd> Ota<'a, 'd> {
         Ok(slot)
     }
 
+    /// Returns the sequence numbers of both OTA-data slots.
+    ///
+    /// A slot that fails validation counts as uninitialized as long as the
+    /// other slot is valid, which is how the ESP-IDF bootloader and
+    /// `esp_ota_ops` treat it. A reset between the erase and the write of a
+    /// slot leaves it erased; with flash encryption an erased slot decrypts to
+    /// arbitrary bytes and fails validation. The next slot switch overwrites it.
+    ///
+    /// # Errors
+    ///
+    /// [Error::Invalid] if neither slot is valid.
     fn get_slot_seq(&mut self) -> Result<(u32, u32), Error> {
-        let buffer1 = OtaSelectEntry::read(&mut self.flash, SLOT0_DATA_OFFSET)?;
-        let buffer2 = OtaSelectEntry::read(&mut self.flash, SLOT1_DATA_OFFSET)?;
-        let seq0 = buffer1.ota_seq;
-        let seq1 = buffer2.ota_seq;
-        Ok((seq0, seq1))
+        let entry0 = OtaSelectEntry::read_valid(&mut self.flash, SLOT0_DATA_OFFSET)?;
+        let entry1 = OtaSelectEntry::read_valid(&mut self.flash, SLOT1_DATA_OFFSET)?;
+
+        match (entry0, entry1) {
+            (None, None) => Err(Error::Invalid),
+            (entry0, entry1) => Ok((
+                entry0.map_or(UNINITIALIZED_SEQUENCE, |entry| entry.ota_seq),
+                entry1.map_or(UNINITIALIZED_SEQUENCE, |entry| entry.ota_seq),
+            )),
+        }
     }
 
     /// Sets the currently active OTA-slot.
@@ -372,7 +410,9 @@ impl<'a, 'd> Ota<'a, 'd> {
             let crc = crate::crypto::Crc32::new();
             let checksum = crc.crc(&new_seq.to_le_bytes());
 
-            let mut buffer = OtaSelectEntry::read(&mut self.flash, slot.offset())?;
+            // the slot being replaced may have failed validation, start from an empty entry then
+            let mut buffer = OtaSelectEntry::read_valid(&mut self.flash, slot.offset())?
+                .unwrap_or(OtaSelectEntry::EMPTY);
             buffer.ota_seq = new_seq;
             buffer.crc = checksum;
             buffer.write(&mut self.flash, slot.offset())?;
@@ -846,21 +886,122 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_one_corrupt_slot_fails_current_app_partition() {
-        let mut flash = FlashStorage::new();
-        init_ota_flash(&mut flash);
+    const SLOT_COUNT_3_UNDEFINED: &[u8] = &[
+        3, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 17, 80, 74, 237,
+    ];
 
+    /// Arbitrary bytes, like an erased slot read through flash decryption
+    const SLOT_ERASED_ENCRYPTED: [u8; 32] = [
+        0x5a, 0x17, 0xc3, 0x8e, 0x21, 0xb4, 0x6f, 0x90, 0x3d, 0xe8, 0x72, 0x0b, 0x99, 0x44, 0xa1,
+        0x5e, 0x08, 0xd7, 0x36, 0xfa, 0x6c, 0x13, 0x85, 0xbe, 0x47, 0x2a, 0xe1, 0x9c, 0x70, 0x0f,
+        0xd3, 0x58,
+    ];
+
+    fn corrupt_slot() -> [u8; 32] {
         let mut corrupt = [0u8; 32];
         corrupt.copy_from_slice(SLOT_COUNT_1_UNDEFINED);
         corrupt[31] ^= 0xff;
-        flash.write(0x0000, &corrupt).unwrap();
+        corrupt
+    }
+
+    #[test]
+    fn test_corrupt_slot0_uses_slot1() {
+        let mut flash = FlashStorage::new();
+        init_ota_flash(&mut flash);
+        flash.write(0x0000, &corrupt_slot()).unwrap();
         flash.write(0x1000, SLOT_COUNT_2_NEW).unwrap();
 
         let region = ota_region(&mut flash, PARTITION_RAW);
         let mut sut = Ota::new(region, 2).unwrap();
         assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota1
+        );
+        assert_eq!(sut.current_ota_state(), Ok(OtaImageState::New));
+
+        // the switch overwrites the corrupt slot
+        sut.set_current_app_partition(AppPartitionSubType::Ota0)
+            .unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota0
+        );
+        assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Undefined));
+
+        assert_eq!(&read_slot(&mut flash, 0x0000)[..], SLOT_COUNT_3_UNDEFINED);
+        assert_eq!(&read_slot(&mut flash, 0x1000)[..], SLOT_COUNT_2_NEW);
+    }
+
+    #[test]
+    fn test_erased_encrypted_slot1_uses_slot0() {
+        let mut flash = FlashStorage::new();
+        init_ota_flash(&mut flash);
+        flash.write(0x0000, SLOT_COUNT_1_VALID).unwrap();
+        flash.write(0x1000, &SLOT_ERASED_ENCRYPTED).unwrap();
+
+        let region = ota_region(&mut flash, PARTITION_RAW);
+        let mut sut = Ota::new(region, 2).unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota0
+        );
+        assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Valid));
+
+        sut.set_current_app_partition(AppPartitionSubType::Ota1)
+            .unwrap();
+        sut.set_current_ota_state(OtaImageState::New).unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota1
+        );
+        assert_eq!(sut.current_ota_state(), Ok(OtaImageState::New));
+
+        assert_eq!(&read_slot(&mut flash, 0x0000)[..], SLOT_COUNT_1_VALID);
+        assert_eq!(&read_slot(&mut flash, 0x1000)[..], SLOT_COUNT_2_NEW);
+    }
+
+    #[test]
+    fn test_corrupt_slot_next_to_empty_slot_selects_factory() {
+        let mut flash = FlashStorage::new();
+        init_ota_flash(&mut flash);
+        flash.write(0x1000, &SLOT_ERASED_ENCRYPTED).unwrap();
+
+        let region = ota_region(&mut flash, PARTITION_RAW);
+        let mut sut = Ota::new(region, 2).unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Factory
+        );
+
+        sut.set_current_app_partition(AppPartitionSubType::Ota0)
+            .unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota0
+        );
+        assert_eq!(&read_slot(&mut flash, 0x0000)[..], SLOT_COUNT_1_UNDEFINED);
+    }
+
+    #[test]
+    fn test_both_corrupt_slots_fail() {
+        let mut flash = FlashStorage::new();
+        init_ota_flash(&mut flash);
+        flash.write(0x0000, &corrupt_slot()).unwrap();
+        flash.write(0x1000, &SLOT_ERASED_ENCRYPTED).unwrap();
+
+        let region = ota_region(&mut flash, PARTITION_RAW);
+        let mut sut = Ota::new(region, 2).unwrap();
+        assert_eq!(
             sut.current_app_partition(),
+            Err(crate::partitions::Error::Invalid)
+        );
+        assert_eq!(
+            sut.current_ota_state(),
+            Err(crate::partitions::Error::Invalid)
+        );
+        assert_eq!(
+            sut.set_current_app_partition(AppPartitionSubType::Ota0),
             Err(crate::partitions::Error::Invalid)
         );
     }
@@ -869,12 +1010,8 @@ mod tests {
     fn test_reset_to_factory_after_corrupt_ota_data() {
         let mut flash = FlashStorage::new();
         init_ota_flash(&mut flash);
-
-        let mut corrupt = [0u8; 32];
-        corrupt.copy_from_slice(SLOT_COUNT_1_UNDEFINED);
-        corrupt[31] ^= 0xff;
-        flash.write(0x0000, &corrupt).unwrap();
-        flash.write(0x1000, SLOT_COUNT_2_NEW).unwrap();
+        flash.write(0x0000, &corrupt_slot()).unwrap();
+        flash.write(0x1000, &SLOT_ERASED_ENCRYPTED).unwrap();
 
         let region = ota_region(&mut flash, PARTITION_RAW);
         let mut sut = Ota::new(region, 2).unwrap();
