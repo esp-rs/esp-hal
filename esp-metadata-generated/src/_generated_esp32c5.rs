@@ -415,6 +415,12 @@ macro_rules! property {
     ("temp_sensor.min_stabilization_time_us", str) => {
         stringify!(1000)
     };
+    ("temp_sensor.minus40_to_20c_offset") => {
+        200
+    };
+    ("temp_sensor.minus40_to_20c_offset", str) => {
+        stringify!(200)
+    };
     ("sdm.channel_count") => {
         4
     };
