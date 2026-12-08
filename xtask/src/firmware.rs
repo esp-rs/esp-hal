@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
 };
@@ -26,6 +26,7 @@ pub struct Metadata {
     default_features: bool,
     env_vars: HashMap<String, String>,
     cargo_config: Vec<String>,
+    toolchain: Option<String>,
 }
 
 impl Metadata {
@@ -79,6 +80,11 @@ impl Metadata {
     /// A list of all cargo `--config` values to use.
     pub fn cargo_config(&self) -> &[String] {
         &self.cargo_config
+    }
+
+    /// The toolchain the project pins for this chip, overriding the default `esp`.
+    pub fn toolchain(&self) -> Option<&str> {
+        self.toolchain.as_deref()
     }
 
     /// If the specified chip is in the list of chips, then it is supported.
@@ -462,6 +468,7 @@ pub fn load(path: &Path) -> Result<Vec<Metadata>> {
                     default_features: configuration.default_features.unwrap_or(true),
                     env_vars,
                     cargo_config: configuration.cargo_config.clone(),
+                    toolchain: None,
                 })
             }
         }
@@ -538,6 +545,8 @@ pub fn load_cargo_toml(examples_path: &Path) -> Result<Vec<Metadata>> {
             format!("Failed to parse annotations in {}", main_rs_path.display())
         })?;
         let feature_chips = feature_table_chips(&doc);
+        let xtensa_toolchain = pinned_xtensa_toolchain(&doc);
+        let toolchain_for = |chip: Chip| xtensa_toolchain.clone().filter(|_| chip.is_xtensa());
 
         if feature_chips.is_empty() {
             let deps = chip_aware_deps(&doc);
@@ -555,6 +564,7 @@ pub fn load_cargo_toml(examples_path: &Path) -> Result<Vec<Metadata>> {
                     default_features: true,
                     env_vars: HashMap::new(),
                     cargo_config: Vec::new(),
+                    toolchain: toolchain_for(chip),
                 });
             }
             continue;
@@ -597,11 +607,29 @@ pub fn load_cargo_toml(examples_path: &Path) -> Result<Vec<Metadata>> {
                 default_features: true,
                 env_vars: HashMap::new(),
                 cargo_config: Vec::new(),
+                toolchain: toolchain_for(chip),
             });
         }
     }
 
     Ok(examples)
+}
+
+/// The Xtensa toolchain a project pins with
+/// `[package.metadata.espressif] xtensa-toolchain = "<version>"`, named
+/// `esp-<version>` as the pre-release workflow installs it.
+///
+/// Frozen compile-tests need the compiler of their era: older esp-hal lines
+/// fail to link with newer Xtensa rustc releases (`l32r: literal placed after
+/// use`).
+pub(crate) fn pinned_xtensa_toolchain(doc: &DocumentMut) -> Option<String> {
+    let version = doc
+        .get("package")?
+        .get("metadata")?
+        .get("espressif")?
+        .get("xtensa-toolchain")?
+        .as_str()?;
+    Some(format!("esp-{version}"))
 }
 
 /// Chips selected by a `//% CHIP_FILTER` annotation, or every chip when absent.
@@ -749,7 +777,7 @@ pub fn features_for_version(
 }
 
 /// The highest non-yanked published version satisfying `req`, from a sparse-index body.
-fn max_version_matching(
+pub(crate) fn max_version_matching(
     index_body: &str,
     req: &semver::VersionReq,
 ) -> Result<Option<semver::Version>> {
@@ -782,6 +810,32 @@ fn max_version_matching(
     Ok(best)
 }
 
+/// The highest non-yanked published version, pre-releases included, from a sparse-index body.
+#[cfg(feature = "rel-check")]
+pub(crate) fn newest_published(index_body: &str) -> Result<Option<semver::Version>> {
+    #[derive(Deserialize)]
+    struct VersionEntry {
+        vers: String,
+        #[serde(default)]
+        yanked: bool,
+    }
+
+    let mut newest: Option<semver::Version> = None;
+    for line in index_body.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let entry: VersionEntry = serde_json::from_str(line)
+            .with_context(|| format!("Failed to parse crates.io index line: {line}"))?;
+        if entry.yanked {
+            continue;
+        }
+        if let Ok(version) = semver::Version::parse(&entry.vers)
+            && newest.as_ref().is_none_or(|n| version > *n)
+        {
+            newest = Some(version);
+        }
+    }
+    Ok(newest)
+}
+
 /// The crates.io sparse-index URL for a crate, following the registry's prefix layout.
 fn sparse_index_url(crate_name: &str) -> String {
     let name = crate_name.to_lowercase();
@@ -796,7 +850,7 @@ fn sparse_index_url(crate_name: &str) -> String {
 
 /// Fetch a crate's sparse-index document via `curl`, or `None` when curl or the
 /// network is unavailable. curl avoids a dependency for one best-effort check.
-fn fetch_sparse_index(crate_name: &str) -> Option<String> {
+pub(crate) fn fetch_sparse_index(crate_name: &str) -> Option<String> {
     let url = sparse_index_url(crate_name);
     let output = std::process::Command::new("curl")
         .args(["-sSf", &url])
@@ -969,7 +1023,7 @@ fn tree_is_resolving_version(
 
 /// The version requirement string for `dep` in a manifest's `[dependencies]`,
 /// whether written as `dep = "x"`, `dep = { version = "x" }`, or a table.
-fn dependency_requirement(doc: &DocumentMut, dep: &str) -> Option<String> {
+pub(crate) fn dependency_requirement(doc: &DocumentMut, dep: &str) -> Option<String> {
     let item = doc.get("dependencies")?.get(dep)?;
     item.as_str()
         .or_else(|| item.get("version").and_then(|v| v.as_str()))
@@ -988,6 +1042,95 @@ fn manifest_declares_feature(manifest: &DocumentMut, feature: &str) -> bool {
 /// Packages keep their firmware in one of three shapes: a directory of standalone projects, a
 /// `src/bin` directory, or an `examples` directory.
 pub fn load_package(workspace: &Path, package: Package) -> Result<Vec<Metadata>> {
+    let firmware = load_package_unfiltered(workspace, package)?;
+    let root = windows_safe_path(&workspace.join(package.directory()));
+
+    let mut manifests: HashMap<PathBuf, Option<DocumentMut>> = HashMap::new();
+    let mut skipped: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    let firmware = firmware
+        .into_iter()
+        .filter(|fw| {
+            let dir = if fw.example_path.is_dir() {
+                fw.example_path.clone()
+            } else {
+                root.clone()
+            };
+            let manifest = manifests.entry(dir).or_insert_with_key(|dir| {
+                fs::read_to_string(dir.join("Cargo.toml"))
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+            });
+            // The build adds the chip feature itself (see `generate_build_command`).
+            let mut features = fw.feature_set().to_vec();
+            features.push(fw.chip.to_string());
+            let Some(gap) = manifest
+                .as_ref()
+                .and_then(|doc| rel_check_gap(doc, &features))
+            else {
+                return true;
+            };
+            skipped
+                .entry((fw.name_with_configuration(), gap))
+                .or_default()
+                .push(fw.chip.to_string());
+            false
+        })
+        .collect();
+
+    for ((name, gap), chips) in skipped {
+        log::warn!(
+            "Skipping {name} ({}) in the pre-release check: {gap}",
+            chips.join(", ")
+        );
+    }
+    Ok(firmware)
+}
+
+/// What firmware with `features` needs that `rel-check replace-path-deps` found
+/// missing from a published crate outside the release, per the manifest's
+/// `[package.metadata.rel-check]`.
+pub(crate) fn rel_check_gap(doc: &DocumentMut, features: &[String]) -> Option<String> {
+    let marker = doc.get("package")?.get("metadata")?.get("rel-check")?;
+    let strings = |key: &str| -> Vec<String> {
+        marker
+            .get(key)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let skip = strings("skip");
+    if !skip.is_empty() {
+        return Some(skip.join("; "));
+    }
+
+    let unavailable = strings("unavailable-features");
+    let published = marker.get("published-features");
+    features
+        .iter()
+        .find(|feature| {
+            unavailable.contains(feature)
+                || feature.split_once('/').is_some_and(|(dep, feature)| {
+                    published
+                        .and_then(|p| p.get(dep.trim_end_matches('?')))
+                        .and_then(|f| f.as_array())
+                        .is_some_and(|f| !f.iter().any(|v| v.as_str() == Some(feature)))
+                })
+        })
+        .map(|feature| {
+            format!(
+                "it enables `{feature}`, which needs more than the published crates outside this \
+                 release offer"
+            )
+        })
+}
+
+fn load_package_unfiltered(workspace: &Path, package: Package) -> Result<Vec<Metadata>> {
     let root = windows_safe_path(&workspace.join(package.directory()));
     if package.contains_standalone_projects() {
         return load_cargo_toml(&root);
@@ -1102,6 +1245,21 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "rel-check")]
+    fn newest_published_includes_pre_releases_but_not_yanked() {
+        let index = [
+            r#"{"vers":"0.18.0"}"#,
+            r#"{"vers":"1.0.0-beta.1"}"#,
+            r#"{"vers":"1.0.0-beta.2","yanked":true}"#,
+        ]
+        .join("\n");
+        assert_eq!(
+            newest_published(&index).unwrap(),
+            Some(semver::Version::parse("1.0.0-beta.1").unwrap())
+        );
+    }
+
+    #[test]
     fn false_predicate_selects_no_chip() {
         // A predicate no chip satisfies yields an empty set; the build path turns
         // this into a hard zero-coverage error.
@@ -1126,6 +1284,7 @@ mod tests {
             default_features: true,
             env_vars: HashMap::new(),
             cargo_config: Vec::new(),
+            toolchain: None,
         };
 
         let description = example

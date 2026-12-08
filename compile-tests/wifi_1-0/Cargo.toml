@@ -37,3 +37,7 @@ debug            = true
 debug-assertions = true
 lto              = "fat"
 codegen-units    = 1
+
+[package.metadata.espressif]
+# This esp-hal line fails to link with newer Xtensa compilers.
+xtensa-toolchain = "1.95.0.0"

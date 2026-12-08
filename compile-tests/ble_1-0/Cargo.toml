@@ -41,3 +41,7 @@ codegen-units    = 1
 [package.metadata.cargo-machete]
 # static_cell is used indirectly in #[gatt_service] macro.
 ignored = ["embassy-sync", "static_cell"]
+
+[package.metadata.espressif]
+# This esp-hal line fails to link with newer Xtensa compilers.
+xtensa-toolchain = "1.95.0.0"

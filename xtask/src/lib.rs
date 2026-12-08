@@ -825,6 +825,8 @@ pub fn generate_build_command(
     }
 
     let toolchain = match toolchain {
+        // A project's pin only replaces the default Xtensa toolchain.
+        None | Some("esp") if app.toolchain().is_some() => app.toolchain(),
         // Preserve user choice
         Some(tc) => Some(tc),
         // If targeting an Xtensa device, we must use the '+esp' toolchain modifier:

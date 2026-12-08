@@ -42,6 +42,22 @@ jobs:
           components: rust-src
           alias: "true"
 
+      # Frozen compile-tests pin the Xtensa toolchain of their esp-hal line with
+      # `[package.metadata.espressif] xtensa-toolchain`; xtask builds them with
+      # `esp-<version>`. A separate export file keeps the main toolchain's env.
+      - name: Install pinned Xtensa toolchains
+        shell: bash
+        run: |
+          targets=$(jq -r '[.[] | select(.arch == "xtensa") | .soc] | join(",")' .github/chips.json)
+          versions=$(sed -n 's/^xtensa-toolchain[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' compile-tests/*/Cargo.toml | sort -u)
+          for v in $versions; do
+            if rustc "+esp-$v" --version &> /dev/null; then
+              continue
+            fi
+            "$HOME/.cargo/bin/espup" install --toolchain-version "$v" --name "esp-$v" \
+              --targets "$targets" --export-file "$RUNNER_TEMP/exports-esp-$v"
+          done
+
       - name: Setup cargo-batch
         run: |
           if ! command -v cargo-batch &> /dev/null; then
