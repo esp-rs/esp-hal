@@ -29,18 +29,18 @@ test  = false
 
 [dependencies]
 document-features   = "0.2"
-esp32   = { version = "0.43", features = ["critical-section"], optional = true }
-esp32c2 = { version = "0.32", features = ["critical-section"], optional = true }
-esp32c3 = { version = "0.35", features = ["critical-section"], optional = true }
-esp32c5 = { version = "0.5",  features = ["critical-section"], optional = true }
-esp32c6 = { version = "0.26", features = ["critical-section"], optional = true }
-esp32c61 = { version = "0.6", features = ["critical-section"], optional = true }
-esp32h2 = { version = "0.22", features = ["critical-section"], optional = true }
-esp32h4 = { version = "0.1",  features = ["critical-section"], optional = true }
-esp32s2 = { version = "0.34", features = ["critical-section"], optional = true }
-esp32s3 = { version = "0.38", features = ["critical-section"], optional = true }
-esp32s31 = { version = "0.4", features = ["critical-section"], optional = true }
-esp32p4 = { version = "0.5",  features = ["critical-section"], optional = true }
+esp32   = { version = "0.43", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32c2 = { version = "0.32", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32c3 = { version = "0.35", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32c5 = { version = "0.5",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32c6 = { version = "0.26", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32c61 = { version = "0.6", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32h2 = { version = "0.22", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32h4 = { version = "0.1",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32s2 = { version = "0.34", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32s3 = { version = "0.38", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32s31 = { version = "0.4", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
+esp32p4 = { version = "0.5",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "f503a35" }
 
 [build-dependencies]
 esp-metadata-generated = { version = "0.7.0", path = "../esp-metadata-generated", features = ["build-script"] }

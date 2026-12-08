@@ -155,13 +155,13 @@ impl<'d> USB_FS<'d> {
         #[handler(priority = Priority::max())]
         pub(crate) fn otg_fs_device_interrupt() {
             let state = USB_FS::device_state();
-            unsafe { on_interrupt(Otg::from_ptr(USB_FS::PTR.cast_mut().cast::<()>()), &state) }
+            unsafe { on_interrupt(Otg::from_ptr(USB_FS::ADDRESS as *mut ()), &state) }
         }
 
         #[handler(priority = Priority::max())]
         pub(crate) fn otg_fs_host_interrupt() {
             let state = USB_FS::host_state();
-            unsafe { on_host_interrupt(Otg::from_ptr(USB_FS::PTR.cast_mut().cast::<()>()), &state) }
+            unsafe { on_host_interrupt(Otg::from_ptr(USB_FS::ADDRESS as *mut ()), &state) }
         }
 
         fn common_init() {
@@ -208,7 +208,7 @@ impl<'d> USB_FS<'d> {
         }
 
         static INFO: UsbOtgInfo = UsbOtgInfo {
-            register_ptr: USB_FS::PTR.cast(),
+            register_ptr: USB_FS::ADDRESS as *const (),
             peripheral: Peripheral::UsbFs,
             fifo_depth_words: property!("usb_otg.fifo_depth_words"),
             tx_fifo_count: property!("usb_otg.tx_fifo_count"),
@@ -258,17 +258,17 @@ impl<'d> USB_HS<'d> {
         #[handler(priority = Priority::max())]
         pub(crate) fn otg_hs_device_interrupt() {
             let state = USB_HS::device_state();
-            unsafe { on_interrupt(Otg::from_ptr(USB_HS::PTR.cast_mut().cast::<()>()), &state) }
+            unsafe { on_interrupt(Otg::from_ptr(USB_HS::ADDRESS as *mut ()), &state) }
         }
 
         #[handler(priority = Priority::max())]
         pub(crate) fn otg_hs_host_interrupt() {
             let state = USB_HS::host_state();
-            unsafe { on_host_interrupt(Otg::from_ptr(USB_HS::PTR.cast_mut().cast::<()>()), &state) }
+            unsafe { on_host_interrupt(Otg::from_ptr(USB_HS::ADDRESS as *mut ()), &state) }
         }
 
         static INFO: UsbOtgInfo = UsbOtgInfo {
-            register_ptr: USB_HS::PTR.cast(),
+            register_ptr: USB_HS::ADDRESS as *const (),
             peripheral: Peripheral::UsbHs,
             fifo_depth_words: property!("usb_otg_hs.fifo_depth_words"),
             tx_fifo_count: property!("usb_otg_hs.tx_fifo_count"),

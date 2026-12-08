@@ -368,7 +368,7 @@ impl<P: TouchPin, Tm: TouchMode, Dm: DriverMode> TouchPad<P, Tm, Dm> {
     /// started manually with [`start_measurement`](Self::start_measurement) if
     /// the touch peripheral is in [`OneShot`] mode.
     pub fn try_read(&mut self) -> Option<u16> {
-        if unsafe { &*crate::peripherals::SENS::ptr() }
+        if crate::peripherals::SENS::regs()
             .sar_touch_ctrl2()
             .read()
             .touch_meas_done()
@@ -391,7 +391,7 @@ impl<P: TouchPin, Tm: TouchMode> TouchPad<P, Tm, Blocking> {
     /// measurements are not cleared, the touch values might also be outdated if
     /// it has been some time since the last call to that function.
     pub fn read(&mut self) -> u16 {
-        while unsafe { &*crate::peripherals::SENS::ptr() }
+        while crate::peripherals::SENS::regs()
             .sar_touch_ctrl2()
             .read()
             .touch_meas_done()

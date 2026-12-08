@@ -163,12 +163,12 @@ fn rtc_sleep_pu(val: bool) {
     // Note: Called rtc_sleep_pd in idf, but makes more sense like this with the
     // single boolean argument
     let rtc_cntl = LPWR::regs();
-    let syscon = unsafe { &*esp32s2::SYSCON::ptr() };
-    let bb = unsafe { &*esp32s2::BB::ptr() };
-    let i2s = unsafe { &*esp32s2::I2S0::ptr() };
-    let nrx = unsafe { &*esp32s2::NRX::ptr() };
-    let fe = unsafe { &*esp32s2::FE::ptr() };
-    let fe2 = unsafe { &*esp32s2::FE2::ptr() };
+    let syscon = esp32s2::SYSCON::regs();
+    let bb = esp32s2::BB::regs();
+    let i2s = esp32s2::I2S0::regs();
+    let nrx = esp32s2::NRX::regs();
+    let fe = esp32s2::FE::regs();
+    let fe2 = esp32s2::FE2::regs();
 
     rtc_cntl
         .dig_pwc()

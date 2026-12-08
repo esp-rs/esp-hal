@@ -265,7 +265,6 @@ for_each_dma_channel! {
 
 fn init_dma_racey() {
     // FIXME: reset/clock enable belongs to metadata
-    use crate::RegisterToggle;
     DMA::regs()
         .misc_conf()
         .toggle(|w, en| w.ahbm_rst_inter().bit(en));

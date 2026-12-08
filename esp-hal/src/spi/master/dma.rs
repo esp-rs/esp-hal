@@ -15,8 +15,9 @@ use enumset::EnumSet;
 use procmacros::ram;
 
 use super::*;
+#[cfg(dma_can_access_psram)]
+use crate::{dma::ManualWritebackBuffer, soc::is_slice_in_psram};
 use crate::{
-    RegisterToggle,
     dma::{
         CHUNK_SIZE,
         Channel,
@@ -40,8 +41,6 @@ use crate::{
     soc::is_slice_in_dram,
     spi::{DmaError, master::low_level::SpiClockGuard},
 };
-#[cfg(dma_can_access_psram)]
-use crate::{dma::ManualWritebackBuffer, soc::is_slice_in_psram};
 
 const MAX_DMA_SIZE: usize = 32736;
 

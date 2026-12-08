@@ -1914,7 +1914,8 @@ for_each_i2s! {
         impl Instance for crate::peripherals::$instance<'_> {
             fn info(&self) -> &'static Info {
                 static INFO: Info = Info {
-                    register_block: crate::peripherals::$instance::PTR.cast::<RegisterBlock>(),
+                    register_block: core::ptr::from_ref(crate::peripherals::$instance::regs())
+                        .cast::<RegisterBlock>(),
                     peripheral: crate::system::Peripheral::$sys,
                     // MCLK on ESP32 requires special handling, so it has no signal here.
                     #[cfg(not(esp32))]

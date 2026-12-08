@@ -1,7 +1,4 @@
-use crate::{
-    RegisterToggle,
-    peripherals::{HP_SYS, LP_AON_CLKRST, LP_SYS},
-};
+use crate::peripherals::{HP_SYS, LP_AON_CLKRST, LP_SYS};
 
 pub fn fs_common_init() {
     LP_AON_CLKRST::regs()
