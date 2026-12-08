@@ -2212,7 +2212,7 @@ for_each_canfd! {
                 static STATE: asynch::State = asynch::State::new();
 
                 static INFO: Info = Info {
-                    register_block: crate::peripherals::$instance::ptr(),
+                    register_block: crate::peripherals::$instance::regs(),
                     peripheral: Peripheral::$sys,
                     clock_instance: TwaiInstance::$sys,
                     interrupt: Interrupt::$instance,

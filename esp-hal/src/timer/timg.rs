@@ -385,7 +385,7 @@ impl Timer<'_> {
         self.timer as u8
     }
 
-    fn t(&self) -> &crate::pac::timg0::T {
+    fn t(&self) -> crate::pac::timg0::T {
         self.register_block().t(self.timer_number().into())
     }
 
@@ -732,11 +732,12 @@ where
             w.wdt_clk_prescale().bits(prescaler)
         });
 
+        // `wdtconfig(0)` is WDTCONFIG2, the stage 0 timeout.
         let config_register = match stage {
-            MwdtStage::Stage0 => reg_block.wdtconfig2(),
-            MwdtStage::Stage1 => reg_block.wdtconfig3(),
-            MwdtStage::Stage2 => reg_block.wdtconfig4(),
-            MwdtStage::Stage3 => reg_block.wdtconfig5(),
+            MwdtStage::Stage0 => reg_block.wdtconfig(0),
+            MwdtStage::Stage1 => reg_block.wdtconfig(1),
+            MwdtStage::Stage2 => reg_block.wdtconfig(2),
+            MwdtStage::Stage3 => reg_block.wdtconfig(3),
         };
 
         config_register.write(|w| unsafe { w.hold().bits(timeout) });

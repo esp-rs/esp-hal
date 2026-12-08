@@ -588,7 +588,7 @@ pub(crate) fn wake_stub_reg() -> *mut u32 {
 /// Runtime absolute address (as `u32`) of a named PAC register.
 macro_rules! reg {
     ($peri:ident, [$($path:tt)+]) => {
-        unsafe { &*crate::pac::$peri::PTR }.$($path)+.as_ptr() as *const u32
+        crate::pac::$peri::regs().$($path)+.as_ptr() as *const u32
     };
 }
 

@@ -33,18 +33,9 @@ pub(crate) fn ensure_randomness() {
         //--[7:4] channel_sel: 10-->en_test
         //--[3:2] bit_width  : 3-->12bit
         //--[1:0] atten      : 1-->3dB attenuation
-        apb_ctrl
-            .apb_saradc_sar2_patt_tab1()
-            .write(|w| w.bits(0xADADADAD));
-        apb_ctrl
-            .apb_saradc_sar2_patt_tab2()
-            .write(|w| w.bits(0xADADADAD));
-        apb_ctrl
-            .apb_saradc_sar2_patt_tab3()
-            .write(|w| w.bits(0xADADADAD));
-        apb_ctrl
-            .apb_saradc_sar2_patt_tab4()
-            .write(|w| w.bits(0xADADADAD));
+        for reg in apb_ctrl.apb_saradc_sar2_patt_tab_iter() {
+            reg.write(|w| w.bits(0xADADADAD));
+        }
 
         sens.sar_meas_wait2()
             .modify(|_, w| w.force_xpd_sar().bits(3));

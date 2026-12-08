@@ -4,7 +4,6 @@ use portable_atomic::Ordering;
 #[cfg(dma_ext_mem_configurable_block_size)]
 use crate::dma::ext_mem_block_size;
 use crate::{
-    RegisterToggle,
     asynch::AtomicWaker,
     dma::{
         BurstSize,

@@ -80,7 +80,7 @@ mod tests {
             _ => &peripherals.SYSTEM,
         };
 
-        let sw0_trigger_addr = cpu_intr.register_block().cpu_intr_from_cpu(2) as *const _ as u32;
+        let sw0_trigger_addr = cpu_intr.register_block().cpu_intr_from_cpu(2).as_ptr() as u32;
         unsafe {
             SW_TRIGGER_ADDR = sw0_trigger_addr as *mut u32;
         }

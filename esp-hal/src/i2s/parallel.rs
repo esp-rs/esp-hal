@@ -98,7 +98,6 @@ use crate::{
     Async,
     Blocking,
     DriverMode,
-    RegisterToggle,
     clock::dividers::FractionalDivider,
     dma::{
         ChannelTx,
@@ -818,7 +817,7 @@ pub trait PrivateInstance: crate::private::Sealed {
 
 impl PrivateInstance for I2S0<'_> {
     fn regs(&self) -> &RegisterBlock {
-        unsafe { &*I2S0::PTR.cast::<RegisterBlock>() }
+        unsafe { &*core::ptr::from_ref(I2S0::regs()).cast::<RegisterBlock>() }
     }
 
     fn peripheral(&self) -> crate::system::Peripheral {
@@ -878,7 +877,7 @@ impl PrivateInstance for I2S0<'_> {
 
 impl PrivateInstance for I2S1<'_> {
     fn regs(&self) -> &RegisterBlock {
-        unsafe { &*I2S1::PTR.cast::<RegisterBlock>() }
+        unsafe { &*core::ptr::from_ref(I2S1::regs()).cast::<RegisterBlock>() }
     }
 
     fn peripheral(&self) -> crate::system::Peripheral {

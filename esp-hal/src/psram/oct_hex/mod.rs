@@ -315,7 +315,7 @@ pub(super) fn enable_dll() {
 #[inline(always)]
 pub(super) fn psram_pad_init(_is_hex: bool) {
     #[inline(always)]
-    fn init_pin_drv(reg: &Reg<PSRAM_D_PIN0_SPEC>) {
+    fn init_pin_drv(reg: Reg<PSRAM_D_PIN0_SPEC>) {
         reg.modify(|_, w| unsafe { w.drv().bits(2) });
     }
 
@@ -503,8 +503,8 @@ fn mspi1_kick_and_collect() -> Result<u32, ()> {
 
     // Select PSRAM; leave flash disabled.
     MEMSPI3::regs().misc().modify(|_, w| {
-        w.cs1_dis().clear_bit();
-        w.cs0_dis().set_bit()
+        w.cs_dis(1).clear_bit();
+        w.cs_dis(0).set_bit()
     });
 
     // Kick.

@@ -1,5 +1,4 @@
 use super::*;
-use crate::RegisterToggle;
 
 // P4 has two DMA controllers: `ahb_dma` (GDMA-AHB, GDMA v2 layout, used here) and
 // `axi_dma` (GDMA-AXI, different register layout). The PAC's `dma` module maps to
@@ -26,12 +25,12 @@ const fn data_burst_mode(internal: u8, external: u8, psram: bool) -> u8 {
 
 impl AhbGdmaTxChannel<'_> {
     #[inline(always)]
-    pub(super) fn ch(&self) -> &gdma_pac::ch::CH {
+    pub(super) fn ch(&self) -> gdma_pac::ch::CH {
         DMA::regs().ch(self.0.info.channel as usize)
     }
 
     #[inline(always)]
-    pub(super) fn int(&self) -> &gdma_pac::out_int_ch::OUT_INT_CH {
+    pub(super) fn int(&self) -> gdma_pac::out_int_ch::OUT_INT_CH {
         DMA::regs().out_int_ch(self.0.info.channel as usize)
     }
 }
@@ -235,12 +234,12 @@ impl InterruptAccess<DmaTxInterrupt> for AhbGdmaTxChannel<'_> {
 
 impl AhbGdmaRxChannel<'_> {
     #[inline(always)]
-    fn ch(&self) -> &gdma_pac::ch::CH {
+    fn ch(&self) -> gdma_pac::ch::CH {
         DMA::regs().ch(self.0.info.channel as usize)
     }
 
     #[inline(always)]
-    fn int(&self) -> &gdma_pac::in_int_ch::IN_INT_CH {
+    fn int(&self) -> gdma_pac::in_int_ch::IN_INT_CH {
         DMA::regs().in_int_ch(self.0.info.channel as usize)
     }
 }

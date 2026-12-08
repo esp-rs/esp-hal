@@ -7,7 +7,6 @@
 use core::marker::PhantomData;
 
 use crate::{
-    RegisterToggle,
     asynch::AtomicWaker,
     dma::*,
     handler,
@@ -140,7 +139,7 @@ impl<'d> From<AxiGdmaChannel<'d>> for AxiGdmaTxChannel<'d> {
 
 impl AxiGdmaTxChannel<'_> {
     #[inline(always)]
-    fn ch(&self) -> &pac::axi_dma::OUT_CH {
+    fn ch(&self) -> pac::axi_dma::OUT_CH {
         AXI_GDMA::regs().out_ch(self.0.info.channel as usize)
     }
 }
@@ -336,7 +335,7 @@ impl InterruptAccess<DmaTxInterrupt> for AxiGdmaTxChannel<'_> {
 
 impl AxiGdmaRxChannel<'_> {
     #[inline(always)]
-    fn ch(&self) -> &pac::axi_dma::IN_CH {
+    fn ch(&self) -> pac::axi_dma::IN_CH {
         AXI_GDMA::regs().in_ch(self.0.info.channel as usize)
     }
 }

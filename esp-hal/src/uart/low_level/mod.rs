@@ -932,7 +932,8 @@ fn keep_peripherals_powered(config: &mut crate::rtc_cntl::sleep::WrappedSleepCon
 
 impl PartialEq for Info {
     fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(self.register_block, other.register_block)
+        // SAFETY: `register_block` points at an immutable register block.
+        unsafe { *self.register_block == *other.register_block }
     }
 }
 
@@ -958,7 +959,7 @@ macro_rules! impl_instance {
                 };
 
                 static PERIPHERAL: Info = Info {
-                    register_block: crate::peripherals::$inst::ptr(),
+                    register_block: crate::peripherals::$inst::regs(),
                     peripheral: crate::system::Peripheral::$peri,
                     clock_instance: clocks::UartInstance::$peri,
                     async_handler: irq_handler,
