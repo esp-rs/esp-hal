@@ -28,14 +28,7 @@
 //! registers for both the `PRO CPU` and `APP CPU`. The implementation uses the
 //! `gpio` peripheral to access the appropriate registers.
 
-// Each SAR_TOUCH_OUTn / SAR_TOUCH_THRESn register holds two touch pads, and the arrays start at
-// SAR_TOUCH_OUT1 / SAR_TOUCH_THRES1.
-macro_rules! touch_out_reg {
-    ($regs:expr, $touch_num:tt) => {
-        $regs.sar_touch_out($touch_num / 2)
-    };
-}
-
+// Each SAR_TOUCH_THRESn register holds two touch pads, and the array starts at SAR_TOUCH_THRES1.
 macro_rules! touch_thres_reg {
     ($regs:expr, $touch_num:tt) => {
         $regs.sar_touch_thres($touch_num / 2)
@@ -70,20 +63,6 @@ macro_rules! touch_out_th_field {
     ($accessor:expr, 9) => { $accessor.touch_out_th1() };
 }
 
-#[rustfmt::skip]
-macro_rules! touch_meas_out_field {
-    ($accessor:expr, 0) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 1) => { $accessor.touch_meas_out1() };
-    ($accessor:expr, 2) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 3) => { $accessor.touch_meas_out1() };
-    ($accessor:expr, 4) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 5) => { $accessor.touch_meas_out1() };
-    ($accessor:expr, 6) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 7) => { $accessor.touch_meas_out1() };
-    ($accessor:expr, 8) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 9) => { $accessor.touch_meas_out1() };
-}
-
 /// Common functionality for all touch pads
 macro_rules! touch {
     (
@@ -110,7 +89,7 @@ macro_rules! touch {
                     .enable_w1tc()
                     .write(|w| unsafe { w.enable_w1tc().bits(1 << self.lp_number()) });
 
-                touch_thres_reg!(sens, $touch_num).write(|w| unsafe {
+                touch_thres_reg!(sens, $touch_num).modify(|_, w| unsafe {
                     touch_out_th_field!(w, $touch_num).bits(
                         0b0 // Default: 0 for esp32 gets overridden later anyway.
                     )
@@ -149,21 +128,8 @@ macro_rules! touch {
                 });
             }
 
-            fn touch_measurement(&self, _: $crate::private::Internal) -> u16 {
-                let regs = $crate::peripherals::SENS::regs();
-                let reg = touch_out_reg!(regs, $touch_num).read();
-                touch_meas_out_field!(reg, $touch_num).bits()
-            }
-
             fn touch_nr(&self, _: $crate::private::Internal) -> u8 {
                 $touch_num
-            }
-
-            fn set_threshold(&self, threshold: u16, _: $crate::private::Internal) {
-                let sens = $crate::peripherals::SENS::regs();
-                touch_thres_reg!(sens, $touch_num).write(|w| unsafe {
-                    touch_out_th_field!(w, $touch_num).bits(threshold)
-                });
             }
         })+
     };
