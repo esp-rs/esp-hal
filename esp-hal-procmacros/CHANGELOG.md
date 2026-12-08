@@ -19,6 +19,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v0.24.0] - 2026-12-07
+
+### Added
+
+- `#[ram(unstable(psram))]` places a static in PSRAM, with the `code-in-psram` option of esp-hal. (#6920)
+- `#[ram(unstable(checked))]` places a function in RAM for code that runs while the caches are suspended. The link fails if the function refers to code in flash. With GNU ld, the check finds only references to global symbols. (#6624, #6804)
+- `#[ram(unstable(uncached))]`. (#6538)
+- `#[ram(reclaimed, unstable(zeroed))]`. (#6293)
+
+### Changed
+
+- `BuilderLite` applies a field's `#[cfg]` to its generated methods. (#6995)
+- MSRV is now 1.100.0. (#6864)
+- `#[ram]` places each function and static in its own linker section, so a build without LTO drops unused RAM items. (#6621)
+
+### Fixed
+
+- `#[expect]` on an async `#[main]` no longer causes an unfulfilled lint expectation. (#6869)
+
 ## [v0.23.0] - 2026-08-24
 
 ### Added
@@ -152,4 +171,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.21.0]: https://github.com/esp-rs/esp-hal/compare/esp-hal-procmacros-v0.20.0...esp-hal-procmacros-v0.21.0
 [v0.22.0]: https://github.com/esp-rs/esp-hal/compare/esp-hal-procmacros-v0.21.0...esp-hal-procmacros-v0.22.0
 [v0.23.0]: https://github.com/esp-rs/esp-hal/compare/esp-hal-procmacros-v0.22.0...esp-hal-procmacros-v0.23.0
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-hal-procmacros-v0.23.0...HEAD
+[v0.24.0]: https://github.com/esp-rs/esp-hal/compare/esp-hal-procmacros-v0.23.0...esp-hal-procmacros-v0.24.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-hal-procmacros-v0.24.0...HEAD

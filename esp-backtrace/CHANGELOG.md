@@ -19,6 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v0.21.0] - 2026-12-07
+
+### Added
+
+- The `log-04` feature, which prints the panic report through `log`. (#6876)
+- Initial H4 support (#6297)
+
+### Changed
+
+- The `println` feature is deprecated. (#6876)
+- MSRV is now 1.100.0. (#6864)
+- The `riscv` and `xtensa-lx` dependencies are now only built with the `panic-handler` feature. (#6864)
+
 ## [v0.20.0] - 2026-08-25
 
 ### Added
@@ -137,4 +150,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.18.1]: https://github.com/esp-rs/esp-hal/compare/esp-backtrace-v0.18.0...esp-backtrace-v0.18.1
 [v0.19.0]: https://github.com/esp-rs/esp-hal/compare/esp-backtrace-v0.18.1...esp-backtrace-v0.19.0
 [v0.20.0]: https://github.com/esp-rs/esp-hal/compare/esp-backtrace-v0.19.0...esp-backtrace-v0.20.0
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-backtrace-v0.20.0...HEAD
+[v0.21.0]: https://github.com/esp-rs/esp-hal/compare/esp-backtrace-v0.20.0...esp-backtrace-v0.21.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-backtrace-v0.21.0...HEAD

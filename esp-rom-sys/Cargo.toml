@@ -1,6 +1,6 @@
 [package]
 name          = "esp-rom-sys"
-version       = "0.1.5"
+version       = "0.1.6"
 edition       = "2024"
 rust-version  = "1.100.0"
 description   = "ROM code support"
@@ -43,7 +43,7 @@ esp32s31 = { version = "0.4", features = ["critical-section"], optional = true }
 esp32p4 = { version = "0.5",  features = ["critical-section"], optional = true }
 
 [build-dependencies]
-esp-metadata-generated = { version = "0.6.0", path = "../esp-metadata-generated", features = ["build-script"] }
+esp-metadata-generated = { version = "0.7.0", path = "../esp-metadata-generated", features = ["build-script"] }
 
 [features]
 __internal_rom_symbols = []

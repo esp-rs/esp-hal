@@ -1,6 +1,6 @@
 [package]
 name          = "esp-hal"
-version       = "1.2.0"
+version       = "1.3.0"
 edition       = "2024"
 rust-version  = "1.100.0"
 description   = "Bare-metal HAL for Espressif devices"
@@ -84,10 +84,10 @@ instability              = "0.3.12"
 mutex-traits             = "1.0.1"
 strum                    = { version = "0.27.1", default-features = false, features = ["derive"] }
 
-esp-config               = { version = "0.8.0", path = "../esp-config" }
-esp-metadata-generated   = { version = "0.6.0", path = "../esp-metadata-generated" }
-esp-sync                 = { version = "0.3.0", path = "../esp-sync" }
-procmacros               = { version = "0.23.0", package = "esp-hal-procmacros", path = "../esp-hal-procmacros" }
+esp-config               = { version = "0.9.0", path = "../esp-config" }
+esp-metadata-generated   = { version = "0.7.0", path = "../esp-metadata-generated" }
+esp-sync                 = { version = "0.4.0", path = "../esp-sync" }
+procmacros               = { version = "0.24.0", package = "esp-hal-procmacros", path = "../esp-hal-procmacros" }
 
 # Dependencies that are optional because they are used by unstable drivers.
 # They are needed when using the `unstable` feature.
@@ -146,15 +146,15 @@ esp32p4 = { version = "0.5",  features = ["critical-section"], optional = true }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 riscv            = { version = "0.15.0" }
-esp-riscv-rt     = { version = "0.15.0", path = "../esp-riscv-rt", optional = true }
+esp-riscv-rt     = { version = "0.16.0", path = "../esp-riscv-rt", optional = true }
 
 [target.'cfg(target_arch = "xtensa")'.dependencies]
 xtensa-lx        = { version = "0.13.0", path = "../xtensa-lx" }
-xtensa-lx-rt     = { version = "0.23.0", path = "../xtensa-lx-rt", optional = true }
+xtensa-lx-rt     = { version = "0.24.0", path = "../xtensa-lx-rt", optional = true }
 
 [build-dependencies]
-esp-metadata-generated = { version = "0.6.0", path = "../esp-metadata-generated", features = ["build-script"] }
-esp-config   = { version = "0.8.0", path = "../esp-config", features = ["build"] }
+esp-metadata-generated = { version = "0.7.0", path = "../esp-metadata-generated", features = ["build-script"] }
+esp-config   = { version = "0.9.0", path = "../esp-config", features = ["build"] }
 
 [dev-dependencies]
 crypto-bigint = { version = "0.7.5", default-features = false }
