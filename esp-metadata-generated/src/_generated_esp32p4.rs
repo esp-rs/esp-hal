@@ -142,6 +142,9 @@ macro_rules! property {
     ("uart.has_sclk_divider") => {
         false
     };
+    ("uart.has_wakeup_interrupt") => {
+        true
+    };
     ("uart.has_sclk_enable") => {
         false
     };

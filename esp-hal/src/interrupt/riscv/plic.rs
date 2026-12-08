@@ -11,6 +11,13 @@ pub(super) fn enable_cpu_interrupt_raw(cpu_interrupt: u32) {
     });
 }
 
+pub(super) fn enabled_interrupt_pending() -> bool {
+    let regs = PLIC_MX::regs();
+    regs.emip_status().read().cpu_eip_status().bits()
+        & regs.mxint_enable().read().cpu_mxint_enable().bits()
+        != 0
+}
+
 pub(super) fn set_kind_raw(cpu_interrupt: u32, kind: InterruptKind) {
     let interrupt_type = match kind {
         InterruptKind::Level => 0,

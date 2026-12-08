@@ -561,6 +561,121 @@ impl Default for WakeupConfig {
     }
 }
 
+/// Reported by [`SuspendedUartRx::activity`] and [`UartRx::wait_for_wakeup`].
+#[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub enum RxActivity {
+    /// The RX line ends a light sleep. The data that causes the wake is lost.
+    Wakeup,
+    /// The FIFO holds received data.
+    Data,
+}
+
+/// A guard that drops the [`WakeLock`] of a [`UartRx`] so the chip can enter light sleep.
+///
+/// [`UartRx::suspend`] creates the guard. Dropping the guard takes the lock back.
+#[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+#[instability::unstable]
+pub struct SuspendedUartRx<'a, 'd, Dm: DriverMode> {
+    rx: &'a mut UartRx<'d, Dm>,
+    threshold: Option<u16>,
+    binds_handler: bool,
+}
+
+#[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+impl<Dm: DriverMode> SuspendedUartRx<'_, '_, Dm> {
+    fn rx_events() -> EnumSet<RxEvent> {
+        RxEvent::Wakeup | RxEvent::FifoFull
+    }
+
+    /// Returns a wake since [`UartRx::suspend`], data in the FIFO, or `None`.
+    ///
+    /// [`RxActivity::Wakeup`] means that the RX line ended a light sleep. The data that causes the
+    /// wake is lost. See [`UartRx::enable_wakeup`]. The FIFO can hold a corrupted byte from the
+    /// wake, before the next data from the sender. Without [`UartRx::enable_wakeup`], only data
+    /// that arrives while the chip is awake is reported.
+    ///
+    /// [`RxActivity::Data`] means that the FIFO holds data, for example because another
+    /// [`WakeLock`] keeps the chip awake.
+    #[instability::unstable]
+    pub fn activity(&self) -> Option<RxActivity> {
+        self.rx.uart.info().rx_activity()
+    }
+
+    /// Enables the interrupts that report activity: the wakeup, and a single byte in the FIFO.
+    ///
+    /// Dropping the guard disables them and restores the FIFO full threshold.
+    #[instability::unstable]
+    pub fn listen(&mut self) {
+        let info = self.rx.uart.info();
+        if self.threshold.is_none() {
+            self.threshold = Some(info.rx_fifo_full_threshold());
+            unwrap!(info.set_rx_fifo_full_threshold(1));
+        }
+        info.enable_listen_rx(Self::rx_events(), true);
+    }
+
+    /// Registers a waker that the interrupt handler of the driver wakes on activity.
+    ///
+    /// The handler wakes the waker at most once, and [`SuspendedUartRx::activity`] then reports
+    /// the activity. Register the waker before the last call to [`SuspendedUartRx::activity`], so
+    /// that activity between the two is not missed. Dropping the guard unregisters the waker.
+    #[instability::unstable]
+    pub fn register_waker(&self, waker: &core::task::Waker) {
+        self.rx.uart.state().rx_waker.register(waker);
+    }
+}
+
+#[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+impl SuspendedUartRx<'_, '_, Blocking> {
+    /// Returns the interrupt handler of the driver.
+    ///
+    /// The handler disables the interrupts that [`SuspendedUartRx::listen`] enables, and wakes
+    /// the waker of [`SuspendedUartRx::register_waker`].
+    #[instability::unstable]
+    pub fn interrupt_handler(&self) -> InterruptHandler {
+        self.rx.uart.info().async_handler
+    }
+
+    /// Registers an interrupt handler for the peripheral, until the guard is dropped.
+    ///
+    /// Replaces the handler that [`Uart::set_interrupt_handler`] installs, and disables the
+    /// interrupts, so call [`SuspendedUartRx::listen`] after this. Dropping the guard unbinds the
+    /// handler.
+    #[instability::unstable]
+    pub fn set_interrupt_handler(&mut self, handler: InterruptHandler) {
+        self.rx.uart.set_interrupt_handler(handler);
+        self.binds_handler = true;
+    }
+}
+
+#[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+impl<Dm: DriverMode> Drop for SuspendedUartRx<'_, '_, Dm> {
+    fn drop(&mut self) {
+        let info = self.rx.uart.info();
+
+        info.enable_listen_rx(Self::rx_events(), false);
+        // The handler wakes the waker inside the same critical section, so no wake of a waker
+        // that `register_waker` registered follows this call.
+        self.rx
+            .uart
+            .state()
+            .rx_waker
+            .register(core::task::Waker::noop());
+
+        self.rx.wake_lock = Some(WakeLock::new());
+        if let Some(threshold) = self.threshold {
+            unwrap!(info.set_rx_fifo_full_threshold(threshold));
+        }
+
+        if self.binds_handler {
+            self.rx.uart.disable_peri_interrupt_on_all_cores();
+        }
+    }
+}
+
 /// A wakeup configuration error.
 #[cfg(sleep_driver_supported)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -636,7 +751,7 @@ where
                 phantom: PhantomData,
                 peri_clock_guard: peri_clock_guard.clone(),
                 // Receiving data continuously, the peripheral can't let the system sleep.
-                _wake_lock: WakeLock::new(),
+                wake_lock: Some(WakeLock::new()),
                 reported_errors: config.rx.reported_errors,
             },
             tx: UartTx {
@@ -692,7 +807,7 @@ pub struct UartRx<'d, Dm: DriverMode> {
     phantom: PhantomData<Dm>,
     peri_clock_guard: UartClockGuard<'d>,
     // Receiving data continuously, the peripheral can't let the system sleep.
-    _wake_lock: WakeLock,
+    wake_lock: Option<WakeLock>,
     reported_errors: EnumSet<RxErrorKind>,
 }
 
@@ -1158,7 +1273,7 @@ impl<'d> UartRx<'d, Blocking> {
             uart: self.uart,
             phantom: PhantomData,
             peri_clock_guard: self.peri_clock_guard,
-            _wake_lock: self._wake_lock,
+            wake_lock: self.wake_lock,
             reported_errors: self.reported_errors,
         }
     }
@@ -1180,7 +1295,7 @@ impl<'d> UartRx<'d, Async> {
             uart: self.uart,
             phantom: PhantomData,
             peri_clock_guard: self.peri_clock_guard,
-            _wake_lock: self._wake_lock,
+            wake_lock: self.wake_lock,
             reported_errors: self.reported_errors,
         }
     }
@@ -1312,6 +1427,40 @@ impl<'d> UartRx<'d, Async> {
     pub async fn wait_for_break_async(&mut self) {
         UartRxFuture::new(self.uart.reborrow(), RxEvent::BreakDetected).await;
     }
+
+    /// Waits for activity on the RX line and lets the chip enter light sleep.
+    ///
+    /// The driver holds a [`WakeLock`] for its whole life, except during this wait. When the wait
+    /// returns, the driver holds the lock again, so the chip stays awake for the next read.
+    ///
+    /// Returns [`RxActivity::Wakeup`] when the RX line ends a light sleep, and
+    /// [`RxActivity::Data`] when the FIFO holds data. See [`SuspendedUartRx::activity`].
+    ///
+    /// # Cancellation Safety
+    ///
+    /// Cancellation safe.
+    #[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+    #[instability::unstable]
+    pub async fn wait_for_wakeup(&mut self) -> RxActivity {
+        let mut suspended = self.suspend();
+        suspended.listen();
+
+        if let Some(activity) = suspended.activity() {
+            return activity;
+        }
+
+        let events = UartRxFuture::new(
+            suspended.rx.uart.reborrow(),
+            SuspendedUartRx::<Async>::rx_events(),
+        )
+        .await;
+
+        if events.contains(RxEvent::Wakeup) {
+            RxActivity::Wakeup
+        } else {
+            RxActivity::Data
+        }
+    }
 }
 
 impl<'d, Dm> UartRx<'d, Dm>
@@ -1320,6 +1469,30 @@ where
 {
     fn regs(&self) -> &RegisterBlock {
         self.uart.info().regs()
+    }
+
+    /// Returns a [`SuspendedUartRx`] that can be used to let the chip enter light sleep.
+    ///
+    /// The driver holds a [`WakeLock`] for its whole life, except while the guard exists.
+    /// Dropping the guard takes the lock back. See [`SuspendedUartRx::activity`].
+    ///
+    /// The guard does not change the interrupts. To end a wait for an interrupt on activity, call
+    /// [`SuspendedUartRx::listen`], and on a blocking driver also bind a handler with
+    /// [`SuspendedUartRx::set_interrupt_handler`].
+    #[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+    #[instability::unstable]
+    pub fn suspend(&mut self) -> SuspendedUartRx<'_, 'd, Dm> {
+        // The WAKEUP flag stays set until software clears it. The WakeLock is still held, so a set
+        // flag is from an earlier wake.
+        self.uart.info().clear_rx_events(RxEvent::Wakeup);
+
+        self.wake_lock = None;
+
+        SuspendedUartRx {
+            rx: self,
+            threshold: None,
+            binds_handler: false,
+        }
     }
 
     /// Assigns the CTS pin for UART instance.
@@ -1411,7 +1584,13 @@ where
     ///
     /// The configuration stays after the driver is dropped, so that the UART continues to wake the
     /// chip while no driver owns it. Call [`Self::disable_wakeup`] to remove it.
-    ///
+    #[cfg_attr(
+        uart_has_wakeup_interrupt,
+        doc = "",
+        doc = "The driver keeps the chip awake.",
+        doc = "The chip can sleep while a [`SuspendedUartRx`] exists.",
+        doc = "[`UartRx::wait_for_wakeup`] holds that guard during the wait."
+    )]
     /// # Errors
     ///
     /// [`WakeConfigError::NotAWakeupSource`] when this UART instance cannot wake the chip,
@@ -1828,6 +2007,15 @@ impl<'d> Uart<'d, Async> {
     #[instability::unstable]
     pub async fn wait_for_break_async(&mut self) {
         self.rx.wait_for_break_async().await
+    }
+
+    /// Waits for activity on the RX line and lets the chip enter light sleep.
+    ///
+    /// See [`UartRx::wait_for_wakeup`].
+    #[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+    #[instability::unstable]
+    pub async fn wait_for_wakeup(&mut self) -> RxActivity {
+        self.rx.wait_for_wakeup().await
     }
 
     /// Sends a break signal for a specified duration in bit time.

@@ -5,6 +5,8 @@ use portable_atomic::AtomicBool;
 
 #[cfg(feature = "unstable")]
 use super::BaudrateTolerance;
+#[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+use super::RxActivity;
 use super::{
     AnyUart,
     Config,
@@ -60,6 +62,8 @@ pub(super) enum RxEvent {
     FrameError,
     ParityError,
     BreakDetected,
+    #[cfg(uart_has_wakeup_interrupt)]
+    Wakeup,
 }
 
 pub(super) fn rx_event_check_for_error(
@@ -87,6 +91,8 @@ fn rx_error_kind(event: RxEvent) -> Option<RxErrorKind> {
         | RxEvent::CmdCharDetected
         | RxEvent::FifoTout
         | RxEvent::BreakDetected => None,
+        #[cfg(uart_has_wakeup_interrupt)]
+        RxEvent::Wakeup => None,
     }
 }
 
@@ -211,6 +217,8 @@ pub(super) fn intr_handler(uart: &Info, state: &State) {
         | interrupts.frm_err().bit_is_set()
         | interrupts.parity_err().bit_is_set()
         | interrupts.brk_det().bit_is_set();
+    #[cfg(uart_has_wakeup_interrupt)]
+    let rx_wake = rx_wake | interrupts.wakeup().bit_is_set();
     let tx_wake = interrupts.tx_done().bit_is_set() | interrupts.txfifo_empty().bit_is_set();
 
     uart.regs()
@@ -437,6 +445,8 @@ impl Info {
                     RxEvent::GlitchDetected => w.glitch_det().bit(enable),
                     RxEvent::FrameError => w.frm_err().bit(enable),
                     RxEvent::ParityError => w.parity_err().bit(enable),
+                    #[cfg(uart_has_wakeup_interrupt)]
+                    RxEvent::Wakeup => w.wakeup().bit(enable),
                 };
             }
             w
@@ -471,11 +481,15 @@ impl Info {
         if pending_interrupts.parity_err().bit_is_set() {
             active_events |= RxEvent::ParityError;
         }
+        #[cfg(uart_has_wakeup_interrupt)]
+        if pending_interrupts.wakeup().bit_is_set() {
+            active_events |= RxEvent::Wakeup;
+        }
 
         active_events
     }
 
-    fn clear_rx_events(&self, events: impl Into<EnumSet<RxEvent>>) {
+    pub(super) fn clear_rx_events(&self, events: impl Into<EnumSet<RxEvent>>) {
         let events = events.into();
         self.regs().int_clr().write(|w| {
             for event in events {
@@ -489,6 +503,8 @@ impl Info {
                     RxEvent::GlitchDetected => w.glitch_det().clear_bit_by_one(),
                     RxEvent::FrameError => w.frm_err().clear_bit_by_one(),
                     RxEvent::ParityError => w.parity_err().clear_bit_by_one(),
+                    #[cfg(uart_has_wakeup_interrupt)]
+                    RxEvent::Wakeup => w.wakeup().clear_bit_by_one(),
                 };
             }
             w
@@ -796,6 +812,17 @@ impl Info {
 
     pub(super) fn rx_fifo_count(&self) -> u16 {
         version::rx_fifo_count(self)
+    }
+
+    #[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+    pub(super) fn rx_activity(&self) -> Option<RxActivity> {
+        if self.regs().int_raw().read().wakeup().bit_is_set() {
+            Some(RxActivity::Wakeup)
+        } else if self.rx_fifo_count() > 0 {
+            Some(RxActivity::Data)
+        } else {
+            None
+        }
     }
 
     pub(super) fn write(&self, data: &[u8]) -> Result<usize, TxError> {

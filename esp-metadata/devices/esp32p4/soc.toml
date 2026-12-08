@@ -155,6 +155,7 @@ peripherals = [
 
 [device.uart]
 support_status = { status = "supported", issue = 6782 }
+has_wakeup_interrupt = true
 instances = [
     { name = "uart0", sys_instance = "Uart0", tx = "UART0_TXD", rx = "UART0_RXD", cts = "UART0_CTS", rts = "UART0_RTS" },
     { name = "uart1", sys_instance = "Uart1", tx = "UART1_TXD", rx = "UART1_RXD", cts = "UART1_CTS", rts = "UART1_RTS" },

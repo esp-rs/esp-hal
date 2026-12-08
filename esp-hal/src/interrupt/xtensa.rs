@@ -285,6 +285,12 @@ pub(crate) fn enable_cpu_interrupt_raw(cpu_interrupt: u32) {
     unsafe { xtensa_lx::interrupt::enable_mask(1 << cpu_interrupt) };
 }
 
+/// Returns whether an enabled interrupt of the current CPU is pending, also a masked one.
+#[crate::ram]
+pub(crate) fn enabled_interrupt_pending() -> bool {
+    xtensa_lx::interrupt::get() & xtensa_lx::interrupt::get_mask() != 0
+}
+
 // Runlevel APIs
 
 /// Returns the current run level (the level below which interrupts are masked).
