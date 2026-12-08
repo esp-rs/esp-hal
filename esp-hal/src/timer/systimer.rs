@@ -63,10 +63,10 @@ const SHIFT_TIMESTAMP_FLAG: u32 = 0x8000_0000;
 const SHIFT_MASK: u32 = 0x0000_FFFF;
 // If the tick rate is not an integer number of microseconds: Since the divider is 2.5,
 // and we assume XTAL is an integer number of MHz, we can multiply by 5, then divide by
-// 5 to improve accuracy. On H2 the divider is 2, so we can multiply by 2, then divide by
-// 2.
+// 5 to improve accuracy. The chips that divide by 2 only support a 32 MHz XTAL, so they
+// never take this path.
 const UNEVEN_DIVIDER_FLAG: u32 = 0x4000_0000;
-const UNEVEN_MULTIPLIER: u32 = if cfg!(esp32h2) { 2 } else { 5 };
+const UNEVEN_MULTIPLIER: u32 = 5;
 const UNEVEN_DIVIDER_MASK: u32 = 0x0000_FFFF;
 
 /// The configuration of a unit.
@@ -153,11 +153,7 @@ impl<'d> SystemTimer<'d> {
             v if v == UNEVEN_DIVIDER_FLAG => {
                 // Not only that, but we need to multiply the timestamp first otherwise
                 // we'd count slower than the timer.
-                let multiplied = if UNEVEN_MULTIPLIER.is_power_of_two() {
-                    ticks << UNEVEN_MULTIPLIER.ilog2()
-                } else {
-                    ticks * UNEVEN_MULTIPLIER as u64
-                };
+                let multiplied = ticks * UNEVEN_MULTIPLIER as u64;
 
                 let divider = correction & UNEVEN_DIVIDER_MASK;
                 multiplied / divider as u64
@@ -181,11 +177,7 @@ impl<'d> SystemTimer<'d> {
 
                 // Not only that, but we need to divide the timestamp first otherwise
                 // we'd return a slightly too-big value.
-                if UNEVEN_MULTIPLIER.is_power_of_two() {
-                    multiplied >> UNEVEN_MULTIPLIER.ilog2()
-                } else {
-                    multiplied / UNEVEN_MULTIPLIER as u64
-                }
+                multiplied / UNEVEN_MULTIPLIER as u64
             }
             _ => us * correction as u64,
         }
