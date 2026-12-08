@@ -179,7 +179,8 @@ fn sha256_flash_contents<F: FlashAccess>(
 /// A bootloader image that [`verify_bootloader_image`] accepted.
 #[cfg(recovery_bootloader)]
 pub(crate) struct BootloaderImage {
-    /// Length of the image in bytes, including the checksum and the appended digest.
+    /// Length of the image in bytes, including the checksum and the appended digest. Does not
+    /// include a Secure Boot signature.
     pub len: u32,
     /// The chip ID in the image header.
     pub chip_id: u16,

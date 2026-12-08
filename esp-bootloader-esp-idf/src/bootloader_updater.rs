@@ -25,8 +25,9 @@
 //!   by 0x1000. Burning an eFuse is permanent. For example, to put the recovery bootloader at
 //!   0x3F0000, run `espefuse burn-efuse RECOVERY_BOOTLOADER_FLASH_SECTOR 0x3F0`.
 //! - No partition overlaps the recovery bootloader.
-//! - With Secure Boot, the new image is signed. [`BootloaderUpdater`] does not check the signature.
-//!   The ROM does not load an image with a bad signature and loads the recovery bootloader instead.
+//! - With Secure Boot, the staging partition contains the signed image with its signature sector.
+//!   [`BootloaderUpdater`] copies the signature but does not check it. The ROM does not load an
+//!   image with a bad signature and loads the recovery bootloader instead.
 //!
 //! ## Bootloader Partitions
 //!
@@ -236,7 +237,8 @@ impl<'a, 'd> BootloaderUpdater<'a, 'd> {
     /// 2. If the ROM loaded the primary bootloader, copies it to the recovery partition.
     /// 3. Copies the image to the primary partition.
     ///
-    /// Each copy writes the image header last, and then checks the copy.
+    /// Each copy contains the whole partition, so it keeps a Secure Boot signature that follows
+    /// the image. Each copy writes the image header last, and then checks the image.
     ///
     /// # Errors
     ///
@@ -258,9 +260,9 @@ impl<'a, 'd> BootloaderUpdater<'a, 'd> {
         } else {
             self.primary
         };
-        let running = verify_bootloader_image(self.flash, &booted, booted.len())?;
-        // The next update copies this image to the recovery partition, so it must fit there too.
+        // Both images are copied between the bootloader partitions, so they must fit in both.
         let max_len = self.primary.len().min(self.recovery.len());
+        let running = verify_bootloader_image(self.flash, &booted, max_len)?;
         let image = verify_bootloader_image(self.flash, &staging, max_len)?;
         // An image for another chip does not start.
         if image.chip_id != running.chip_id {
@@ -289,14 +291,17 @@ impl<'a, 'd> BootloaderUpdater<'a, 'd> {
         self.copy_bootloader(self.recovery, self.primary, image.len)
     }
 
-    /// Copies the bootloader image in the first `len` bytes of `from` to `to`, then checks the
-    /// copy.
+    /// Copies `from` to `to`, then checks that `to` contains a valid image of `image_len` bytes.
     fn copy_bootloader(
         &mut self,
         from: PartitionEntry,
         to: PartitionEntry,
-        len: u32,
+        image_len: u32,
     ) -> Result<(), Error> {
+        // A Secure Boot V2 signature sector follows the image at the next 4 KiB boundary, and the
+        // signature covers the padding before it.
+        let len = from.len().min(to.len());
+
         // Flash erases whole 4 KiB sectors.
         to.as_auto_flash_region(self.flash)
             .erase(0, len.next_multiple_of(SECTOR_SIZE))?;
@@ -307,7 +312,7 @@ impl<'a, 'd> BootloaderUpdater<'a, 'd> {
         copy_range(self.flash, from, to, 0..HEADER_BLOCK_LEN)?;
 
         // The copy must read back as a valid image of the same length.
-        if verify_bootloader_image(self.flash, &to, to.len())?.len != len {
+        if verify_bootloader_image(self.flash, &to, to.len())?.len != image_len {
             return Err(Error::InvalidImage);
         }
         Ok(())
@@ -424,6 +429,13 @@ mod tests {
         let digest = Sha256::digest(&image[..IMAGE_BODY_LEN]);
         image[IMAGE_BODY_LEN..].copy_from_slice(&digest);
         image
+    }
+
+    /// Returns a Secure Boot V2 signature sector. It starts at the first sector after an image.
+    fn signature(fill: u8) -> [u8; SECTOR_SIZE as usize] {
+        let mut sector = [fill; SECTOR_SIZE as usize];
+        sector[0] = 0xE7;
+        sector
     }
 
     /// Returns a partition table without bootloader partitions. `ota_0` is the staging partition.
@@ -544,6 +556,33 @@ mod tests {
 
         assert_eq!(read::<IMAGE_LEN>(&mut flash, RECOVERY), old);
         assert_eq!(read::<IMAGE_LEN>(&mut flash, PRIMARY), new);
+    }
+
+    #[test]
+    fn install_copies_signature_sector() {
+        const SIGNATURE_LEN: usize = SECTOR_SIZE as usize;
+
+        let mut flash = test_flash();
+        flash.write(PRIMARY, &image(0x11)).unwrap();
+        flash
+            .write(PRIMARY + SECTOR_SIZE, &signature(0x11))
+            .unwrap();
+        flash.write(STAGING, &image(0x22)).unwrap();
+        flash
+            .write(STAGING + SECTOR_SIZE, &signature(0x22))
+            .unwrap();
+        let staging = staging(&mut flash);
+
+        install(&mut flash, FROM_PRIMARY, staging).unwrap();
+
+        assert_eq!(
+            read::<SIGNATURE_LEN>(&mut flash, RECOVERY + SECTOR_SIZE),
+            signature(0x11)
+        );
+        assert_eq!(
+            read::<SIGNATURE_LEN>(&mut flash, PRIMARY + SECTOR_SIZE),
+            signature(0x22)
+        );
     }
 
     #[test]
