@@ -54,16 +54,7 @@ pub fn run_radio_test(
             if !spec.binary_path.exists() {
                 bail!("Harness binary not found: {}", spec.binary_path.display());
             }
-            log::info!(
-                "Starting support firmware on harness probe ({harness_probe}): {}",
-                spec.binary_path.display()
-            );
-            let child = spawn_harness_and_wait_until_ready(
-                spec.binary_path,
-                harness_probe,
-                HARNESS_BOOT_TIMEOUT,
-            )?;
-            Some(HarnessGuard { child })
+            Some(start_harness(spec.binary_path, harness_probe)?)
         }
         _ => None,
     };
@@ -125,22 +116,11 @@ pub fn run_radio_test_elf(
         }
     };
 
-    let mut harness_guard = if let (Some(harness_probe), Some(harness_binary_path)) =
-        (harness_probe, harness_binary_path)
-    {
-        log::info!(
-            "Starting support firmware on harness probe ({harness_probe}): {}",
-            harness_binary_path.display()
-        );
-
-        let child = spawn_harness_and_wait_until_ready(
-            harness_binary_path,
-            harness_probe,
-            HARNESS_BOOT_TIMEOUT,
-        )?;
-        Some(HarnessGuard { child })
-    } else {
-        None
+    let mut harness_guard = match (harness_probe, harness_binary_path) {
+        (Some(harness_probe), Some(harness_binary_path)) => {
+            Some(start_harness(harness_binary_path, harness_probe)?)
+        }
+        _ => None,
     };
 
     let mut dut_child = spawn_probe_run("DUT", dut_binary_path, dut_probe, test_filter)?;
@@ -204,18 +184,28 @@ const HARNESS_READY_MARKER: &str = "[HARNESS-READY]";
 const PROBE_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Starts the harness, and starts it once more if that fails. No test has run at that point, and
+/// the USB link of the probe now and then times out while flashing.
+fn start_harness(binary_path: &Path, probe: &str) -> Result<HarnessGuard> {
+    log::info!(
+        "Starting support firmware on harness probe ({probe}): {}",
+        binary_path.display()
+    );
+    let child = spawn_harness_and_wait_until_ready(binary_path, probe).or_else(|error| {
+        log::warn!("{error:#}, retrying once");
+        spawn_harness_and_wait_until_ready(binary_path, probe)
+    })?;
+    Ok(HarnessGuard { child })
+}
+
 /// Spawn `probe-rs run` for the harness, capture its stdout, and block
 /// until the firmware prints a `[HARNESS-READY]` semihosting line (i.e.
 /// flashing is complete and the support firmware is actually running).
-fn spawn_harness_and_wait_until_ready(
-    binary_path: &Path,
-    probe: &str,
-    boot_timeout: Duration,
-) -> Result<Child> {
+fn spawn_harness_and_wait_until_ready(binary_path: &Path, probe: &str) -> Result<Child> {
     log::info!(
         "[HARNESS] probe-rs run --preverify --probe {probe} {} (waiting for {HARNESS_READY_MARKER}, timeout {}s)",
         binary_path.display(),
-        boot_timeout.as_secs(),
+        HARNESS_BOOT_TIMEOUT.as_secs(),
     );
 
     let mut child = Command::new("probe-rs")
@@ -252,7 +242,7 @@ fn spawn_harness_and_wait_until_ready(
         }
     });
 
-    match ready_rx.recv_timeout(boot_timeout) {
+    match ready_rx.recv_timeout(HARNESS_BOOT_TIMEOUT) {
         Ok(()) => {
             log::info!("[HARNESS] firmware booted; starting DUT");
             Ok(child)
@@ -262,7 +252,7 @@ fn spawn_harness_and_wait_until_ready(
             let _ = child.wait();
             bail!(
                 "[HARNESS] firmware did not signal readiness within {}s",
-                boot_timeout.as_secs()
+                HARNESS_BOOT_TIMEOUT.as_secs()
             );
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
