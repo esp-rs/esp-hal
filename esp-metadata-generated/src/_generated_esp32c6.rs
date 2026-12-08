@@ -146,10 +146,10 @@ macro_rules! property {
         true
     };
     ("lp_uart.ram_size") => {
-        32
+        16
     };
     ("lp_uart.ram_size", str) => {
-        stringify!(32)
+        stringify!(16)
     };
     ("uhci.combined_uart_selector_field") => {
         false

@@ -1499,3 +1499,69 @@ mod new_tests {
         }
     }
 }
+
+#[cfg(lp_uart_driver_supported)]
+#[embedded_test::tests(default_timeout = 3)]
+mod lp_uart {
+    use esp_hal::{
+        peripherals::{LP_UART, Peripherals},
+        time::{Duration, Instant},
+        uart::lp_uart::{Config, LpUart},
+    };
+    use hil_test::{assert, assert_eq};
+
+    #[init]
+    fn init() -> Peripherals {
+        esp_hal::init(esp_hal::Config::default())
+    }
+
+    #[test]
+    fn loopback(p: Peripherals) {
+        let mut uart = LpUart::new(p.LP_UART, Config::default(), p.GPIO5, p.GPIO4);
+
+        // The rig boards do not connect the C6 LP UART pads, so loop TX back to RX inside the
+        // peripheral.
+        let regs = LP_UART::regs();
+        regs.conf0().modify(|_, w| w.loopback().set_bit());
+        regs.reg_update().write(|w| w.reg_update().set_bit());
+        while regs.reg_update().read().reg_update().bit_is_set() {}
+
+        let data: [u8; 16] = [
+            0, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 187, 204, 221, 238, 255,
+        ];
+        assert_eq!(uart.write(&data).unwrap(), data.len());
+        uart.flush().unwrap();
+        let mut received = [0; 16];
+        assert_eq!(uart.read(&mut received).unwrap(), data.len());
+        assert_eq!(received, data);
+
+        const MESSAGE: &[u8] = b"This message is longer than the 16-byte LP UART FIFO.";
+        let mut received = [0; MESSAGE.len()];
+        let mut sent = 0;
+        let mut read = 0;
+        while read < MESSAGE.len() {
+            if sent < MESSAGE.len() && uart.write_ready() {
+                sent += uart.write(&MESSAGE[sent..]).unwrap();
+            }
+            if uart.read_ready() {
+                read += uart.read(&mut received[read..]).unwrap();
+            }
+        }
+        assert_eq!(&received[..], MESSAGE);
+
+        // A write to a full TX FIFO stalls the CPU bus. At 9600 baud, one byte takes about 1 ms.
+        uart.change_baud(&Config::default().with_baudrate(9600));
+        let start = Instant::now();
+        let written = uart.write(MESSAGE).unwrap();
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_micros(500),
+            "write took {:?}",
+            elapsed
+        );
+        uart.flush().unwrap();
+        let mut received = [0; MESSAGE.len()];
+        assert_eq!(uart.read(&mut received).unwrap(), written);
+        assert_eq!(&received[..written], &MESSAGE[..written]);
+    }
+}

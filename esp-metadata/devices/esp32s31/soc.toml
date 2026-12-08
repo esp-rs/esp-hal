@@ -623,7 +623,7 @@ channel_count = 8
 
 [device.lp_uart]
 support_status = "not_supported"
-ram_size = 20 # FIXME: placeholder
+ram_size = 16
 
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
