@@ -26,7 +26,6 @@ use hil_test as _;
 
 extern crate alloc;
 
-const PERIPHERAL_ADDRESS: [u8; 6] = [0xff, 0x48, 0x49, 0x4c, 0x42, 0xff];
 const BATTERY_SERVICE_UUID: u16 = 0x180f;
 const BATTERY_LEVEL_UUID: u16 = 0x2a19;
 
@@ -47,11 +46,11 @@ fn init_heap() {
 #[cfg(soc_has_bt)]
 async fn connect<'d, C: trouble_host::Controller>(
     central: &mut trouble_host::central::Central<'d, C, trouble_host::prelude::DefaultPacketPool>,
-    address: trouble_host::Address,
 ) -> trouble_host::connection::Connection<'d, trouble_host::prelude::DefaultPacketPool> {
     use embassy_time::{Duration, with_timeout};
     use trouble_host::prelude::*;
 
+    let address = Address::random(hil_test::ble::PERIPHERAL_ADDRESS);
     let accept_list = [address];
     let connect_config = ConnectConfig {
         scan_config: ScanConfig {

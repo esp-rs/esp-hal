@@ -131,11 +131,27 @@ pub mod ieee802154 {
     pub const PAYLOAD_ACKED: &[u8] = b"esp-radio 802.15.4 HIL, acked";
 }
 
-/// Shared parameters for the BLE L2CAP HIL test.
+/// Shared parameters for the Wi-Fi HIL tests.
+pub mod wifi {
+    /// SSID of the access point that the `wifi_ap_support` firmware opens. It contains the chip
+    /// name, so that the rigs of different chips within radio range do not connect to each other.
+    pub const SSID: &str = concat!("HIL-", esp_hal::chip!());
+}
+
+/// Shared parameters for the BLE HIL tests.
 ///
-/// The `ble_peripheral_support` firmware sends the data and the device-under-test
-/// checks it.
+/// For the L2CAP test, the `ble_peripheral_support` firmware sends the data and the
+/// device-under-test checks it.
 pub mod ble {
+    /// The last two characters of the chip name, for example `c6`. The addresses contain them, so
+    /// that the rigs of different chips within radio range do not connect to each other.
+    const CHIP: &[u8; 2] = esp_hal::chip!().as_bytes().last_chunk().unwrap();
+
+    /// Random static address of the `ble_peripheral_support` firmware.
+    pub const PERIPHERAL_ADDRESS: [u8; 6] = [CHIP[0], CHIP[1], 0x49, 0x4c, 0x42, 0xff];
+    /// Random static address of the device-under-test.
+    pub const CENTRAL_ADDRESS: [u8; 6] = [CHIP[0], CHIP[1], 0x49, 0x4c, 0x43, 0xff];
+
     /// PSM of the L2CAP channel.
     pub const L2CAP_PSM: u16 = 0x0081;
     /// LE data length the support firmware sends with. The ESP32-C6 controller
