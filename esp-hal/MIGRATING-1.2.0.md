@@ -1,8 +1,8 @@
 # Migration Guide from 1.2.0 to 1.3.0
 
-## HMAC driver
+## Crypto
 
-### `Hmac::new` takes the `SHA` peripheral
+### HMAC: `Hmac::new` takes the `SHA` peripheral
 
 Pass `SHA` as the second argument. The `Hmac` owns `SHA` until the `Hmac` is dropped:
 
@@ -21,15 +21,54 @@ let mut sha_backend = ShaBackend::new(peripherals.SHA.reborrow());
 let _driver = sha_backend.start();
 ```
 
-## RNG driver
 
-### `TrngSource::new` takes `I2S0` on the ESP32
+### RNG: `TrngSource::new` takes `I2S0` on the ESP32
 
 On the ESP32, pass `I2S0` as the third argument:
 
 ```rust
 let source = TrngSource::new(peripherals.RNG, peripherals.ADC1, peripherals.I2S0);
 ```
+
+
+### ECC: `Ecc::new`, `Ecc::apply_config` and `EccBackend::new` return a `Result`
+
+```diff
+-let mut ecc = Ecc::new(peripherals.ECC, ecc::Config::default());
++let mut ecc = Ecc::new(peripherals.ECC, ecc::Config::default()).unwrap();
+```
+
+`Config::default()` now enables enhanced security where the chip revision supports it. A point multiplication then runs in constant time, which protects a private scalar such as an ECDH key or an ECDSA nonce from a timing side channel, and takes longer. Turn the mode off only for a public scalar, such as the one in a signature verification:
+
+```diff
+-let config = ecc::Config::default();
++let config = ecc::Config::default().with_enhanced_security(false);
+```
+
+`enhanced_security` is an `Option<bool>`, and `Config::enhanced_security()` returns one. `None`, the default, resolves to the mode the chip revision supports, and logs a warning on an ESP32-H2 below revision 1.2, where the mode is unavailable and a private scalar stays exposed. `with_enhanced_security(true)` on that revision is refused with `ConfigError::EnhancedSecurityUnsupported`.
+
+### ECC: Error type
+
+Use `OperationError` instead of `KeyLengthMismatch` in type annotations. Match `OperationError::ParameterLengthMismatch` for length errors and handle `OperationError::UnsupportedCurve` in exhaustive matches.
+
+
+### RSA: `Rsa::new` takes a `Config`
+
+`Rsa::new(rsa)` becomes `Rsa::new(rsa, rsa::Config::default())`, which returns a `Result`. The default configuration has constant time on and search acceleration off.
+
+### RSA: `Rsa::apply_config` replaces the setters
+
+Set constant time and search acceleration with `rsa::Config`. Turn constant time off, or the search on, only when the exponent is public, such as when verifying a signature. Either makes the run time depend on the exponent, and so exposes a private exponent to the timing side channel that constant time mode prevents.
+
+```rust
+// Verifying with a public exponent only.
+let config = rsa::Config::default()
+    .with_constant_time(false)
+    .with_search_acceleration(true);
+rsa.apply_config(&config).unwrap();
+```
+
+`search_acceleration(x)` becomes `with_search_acceleration(x)`. The old `disable_constant_time(x)` did the opposite of its name: it behaved as `with_constant_time(x)`.
 
 ## DMA
 
@@ -275,28 +314,6 @@ Replace `Dac<'d, DAC1<'d>>` or `Dac<'d, DAC2<'d>>` with `Dac<'d>` in explicit ty
 
 Keep the `Dac` instance alive for as long as its analog output is needed.
 
-## ECC driver
-
-### `Ecc::new`, `Ecc::apply_config` and `EccBackend::new` return a `Result`
-
-```diff
--let mut ecc = Ecc::new(peripherals.ECC, ecc::Config::default());
-+let mut ecc = Ecc::new(peripherals.ECC, ecc::Config::default()).unwrap();
-```
-
-`Config::default()` now enables enhanced security where the chip revision supports it. A point multiplication then runs in constant time, which protects a private scalar such as an ECDH key or an ECDSA nonce from a timing side channel, and takes longer. Turn the mode off only for a public scalar, such as the one in a signature verification:
-
-```diff
--let config = ecc::Config::default();
-+let config = ecc::Config::default().with_enhanced_security(false);
-```
-
-`enhanced_security` is an `Option<bool>`, and `Config::enhanced_security()` returns one. `None`, the default, resolves to the mode the chip revision supports, and logs a warning on an ESP32-H2 below revision 1.2, where the mode is unavailable and a private scalar stays exposed. `with_enhanced_security(true)` on that revision is refused with `ConfigError::EnhancedSecurityUnsupported`.
-
-### ECC error type
-
-Use `OperationError` instead of `KeyLengthMismatch` in type annotations. Match `OperationError::ParameterLengthMismatch` for length errors and handle `OperationError::UnsupportedCurve` in exhaustive matches.
-
 ## USB OTG
 
 ### High speed needs the `embassy-usb` `high-speed` feature
@@ -308,26 +325,6 @@ Use `OperationError` instead of `KeyLengthMismatch` in type annotations. Match `
 ### `*_config_frequency` no longer takes a `ClockTree`
 
 Remove the `clocks` argument: `phy_pll_refclk_config_frequency(clocks, config)` becomes `phy_pll_refclk_config_frequency(config)`.
-
-## RSA driver
-
-### `Rsa::new` takes a `Config`
-
-`Rsa::new(rsa)` becomes `Rsa::new(rsa, rsa::Config::default())`, which returns a `Result`. The default configuration has constant time on and search acceleration off.
-
-### `Rsa::apply_config` replaces the setters
-
-Set constant time and search acceleration with `rsa::Config`. Turn constant time off, or the search on, only when the exponent is public, such as when verifying a signature. Either makes the run time depend on the exponent, and so exposes a private exponent to the timing side channel that constant time mode prevents.
-
-```rust
-// Verifying with a public exponent only.
-let config = rsa::Config::default()
-    .with_constant_time(false)
-    .with_search_acceleration(true);
-rsa.apply_config(&config).unwrap();
-```
-
-`search_acceleration(x)` becomes `with_search_acceleration(x)`. The old `disable_constant_time(x)` did the opposite of its name: it behaved as `with_constant_time(x)`.
 
 ## PARL_IO driver
 
