@@ -1,4 +1,46 @@
+use esp_sync::CountingLock;
+
 use crate::soc::regi2c::{regi2c_read, regi2c_write};
+
+/// Serializes accesses to the analog I2C master, which esp-hal shares with the PHY library.
+///
+/// The lock masks interrupts, and spins on multi-core chips. So that two cores cannot deadlock:
+/// - Take it within [`ClockTree::with`](crate::soc::clocks::ClockTree::with), never the reverse.
+/// - Do not wait for another core while holding it. Park the other core first: the park request is
+///   an interrupt, so a parked core does not hold the lock.
+pub(crate) static REGI2C_LOCK: CountingLock = CountingLock::new();
+
+/// Locks the analog I2C master for code outside esp-hal, and disables interrupts on this core.
+///
+/// Calls nest. Only the outermost [`regi2c_exit_critical`] releases the lock.
+///
+/// # Safety
+///
+/// - Each call must be paired with a [`regi2c_exit_critical`] on the same core.
+/// - Locks, including critical sections, must be released in the reverse order of their
+///   acquisition.
+#[cfg(feature = "rt")]
+#[crate::ram]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn regi2c_enter_critical() {
+    unsafe { REGI2C_LOCK.acquire() };
+}
+
+/// Unlocks the analog I2C master locked by [`regi2c_enter_critical`].
+///
+/// # Panics
+///
+/// Panics if the lock is not acquired.
+///
+/// # Safety
+///
+/// See [`regi2c_enter_critical`].
+#[cfg(feature = "rt")]
+#[crate::ram]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn regi2c_exit_critical() {
+    unsafe { REGI2C_LOCK.release() };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -12,25 +54,36 @@ impl RegI2cMaster {
         Self { master, host_id }
     }
 
-    // On the chips that slow PSRAM down for light sleep, the sleep sets the MPLL with the caches
-    // suspended. The accessors in this file must then be inlined into the RAM caller. With code in
-    // PSRAM, the start-up also calls them before the code is in PSRAM. On other chips, the
-    // accessors end in flash or ROM code anyway, and inlining only copies them into each call site.
     #[allow(unused)]
-    #[cfg_attr(
-        all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
-        inline(always)
-    )]
     pub fn write(&self, reg: u8, data: u8) {
-        regi2c_write(self.master, self.host_id, reg, data);
+        REGI2C_LOCK.lock(|| self.write_unlocked(reg, data));
     }
 
     #[allow(unused)]
+    pub fn read(&self, reg: u8) -> u8 {
+        REGI2C_LOCK.lock(|| self.read_unlocked(reg))
+    }
+
+    // On the chips that slow PSRAM down for light sleep, the sleep sets the MPLL with the caches
+    // suspended. The `*_unlocked` accessors must then be inlined into the RAM caller. With code in
+    // PSRAM, the start-up also calls them before the code is in PSRAM. On other chips, the
+    // accessors end in flash or ROM code anyway, and inlining only copies them into each call site.
+
+    /// Writes `reg`. The caller must hold [`REGI2C_LOCK`], or run before `main`.
     #[cfg_attr(
         all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
         inline(always)
     )]
-    pub fn read(&self, reg: u8) -> u8 {
+    pub fn write_unlocked(&self, reg: u8, data: u8) {
+        regi2c_write(self.master, self.host_id, reg, data);
+    }
+
+    /// Reads `reg`. The caller must hold [`REGI2C_LOCK`], or run before `main`.
+    #[cfg_attr(
+        all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
+        inline(always)
+    )]
+    pub fn read_unlocked(&self, reg: u8) -> u8 {
         regi2c_read(self.master, self.host_id, reg)
     }
 }
@@ -48,21 +101,33 @@ impl RegI2cRegister {
     }
 
     #[allow(unused)]
-    #[cfg_attr(
-        all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
-        inline(always)
-    )]
     pub fn write_reg(&self, data: u8) {
         self.master.write(self.reg_add, data);
     }
 
     #[allow(unused)]
+    pub fn read(&self) -> u8 {
+        self.master.read(self.reg_add)
+    }
+
+    /// Writes the register without taking the lock. See [`RegI2cMaster::write_unlocked`].
+    #[allow(unused)]
     #[cfg_attr(
         all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
         inline(always)
     )]
-    pub fn read(&self) -> u8 {
-        self.master.read(self.reg_add)
+    pub fn write_reg_unlocked(&self, data: u8) {
+        self.master.write_unlocked(self.reg_add, data);
+    }
+
+    /// Reads the register without taking the lock. See [`RegI2cMaster::read_unlocked`].
+    #[allow(unused)]
+    #[cfg_attr(
+        all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
+        inline(always)
+    )]
+    pub fn read_unlocked(&self) -> u8 {
+        self.master.read_unlocked(self.reg_add)
     }
 }
 
@@ -94,24 +159,26 @@ impl RawRegI2cField {
     }
 
     #[allow(unused)]
-    #[cfg_attr(
-        all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
-        inline(always)
-    )]
     pub fn read(&self) -> u8 {
         (self.register.read() >> self.lsb) & self.mask()
     }
 
     #[allow(unused)]
+    pub fn write_field(&self, data: u8) {
+        REGI2C_LOCK.lock(|| self.write_field_unlocked(data));
+    }
+
+    /// Writes the field without taking the lock. See [`RegI2cMaster::write_unlocked`].
     #[cfg_attr(
         all(any(psram_idle_low_speed_switch, code_in_psram), not(is_debug_build)),
         inline(always)
     )]
-    pub fn write_field(&self, data: u8) {
+    pub fn write_field_unlocked(&self, data: u8) {
+        let master = self.register.master;
+        let reg = self.register.reg_add;
         let mask = self.mask() << self.lsb;
-        let bits = self.register.read();
-        self.register
-            .write_reg((bits & !mask) | ((data << self.lsb) & mask));
+        let bits = master.read_unlocked(reg);
+        master.write_unlocked(reg, (bits & !mask) | ((data << self.lsb) & mask));
     }
 }
 
