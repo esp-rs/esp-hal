@@ -788,8 +788,10 @@ fn enable_spll_d3_clock_impl(_clocks: &mut ClockTree, _en: bool) {}
 
 // CRYPTO_CLK
 
-fn enable_crypto_clk_impl(_clocks: &mut ClockTree, _en: bool) {
-    // Nothing to do here.
+fn enable_crypto_clk_impl(_clocks: &mut ClockTree, en: bool) {
+    HP_SYS_CLKRST::regs()
+        .soc_clk_ctrl1()
+        .modify(|_, w| w.crypto_sys_clk_en().bit(en));
 }
 
 fn configure_crypto_clk_impl(
