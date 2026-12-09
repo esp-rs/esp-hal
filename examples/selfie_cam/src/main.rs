@@ -133,6 +133,7 @@ assign_resources! {
         },
         sd: SdResources<'d> {
             sdhost: SDHOST,
+            slot: SDMMC_SLOT0,
             power: GPIO39,
             clk: GPIO24,
             cmd: GPIO25,
