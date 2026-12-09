@@ -262,6 +262,9 @@ peripheral_clocks = { templates = [
     # Reusable reset building blocks. Reset bit name is supplied via {{rst_field}} if not default.
     { name = "default_rst_template",    value = "{{rst_en_template}}" },
     { name = "rst_en_template",         value = "{{control}}::regs().hp_rst_en{{rst_group}}().modify(|_, w| w.rst_en_{{rst_field}}().bit(reset));" },
+    { name = "crypto_clk_template",     value = "{{control}}::regs().peri_clk_ctrl25().modify(|_, w| w.crypto_{{peripheral}}_clk_en().bit(enable));" },
+    { name = "crypto_rst_template",     value = "{{control}}::regs().hp_rst_en2().modify(|_, w| { if !reset { w.rst_en_crypto().clear_bit(){{crypto_parent_rst}}; } w.rst_en_{{rst_field}}().bit(reset) });" },
+    { name = "crypto_parent_rst",       value = "" },
     { name = "no_rst",                  value = "let _ = reset;" },
     { name = "rst_field",               value = "{{peripheral}}" },
     { name = "control",                 value = "crate::peripherals::HP_SYS_CLKRST" },
@@ -309,14 +312,14 @@ peripheral_clocks = { templates = [
     { name = "Emac",  template_params = { clk_en_template = "{{sys_clk_template}}", rst_template = "{{no_rst}}" } },
     { name = "SdioHost", template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "sdmmc", rst_template = "crate::peripherals::LP_AON_CLKRST::regs().lp_aonclkrst_hp_sdmmc_emac_rst_ctrl().modify(|_, w| w.lp_aonclkrst_rst_en_sdmmc().bit(reset));" } },
     { name = "Uhci0", template_params = { clk_en_template = "{{sys_apb_clk_template}}", peripheral = "uhci", rst_group = "1" } },
-    # Crypto -- shared crypto_sys_clk_en bit; each peripheral has its own reset bit.
-    { name = "Aes",   template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Sha",   template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Rsa",   template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Ecc",   template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Ecdsa", template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Hmac",  template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Ds",    template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
+    # Crypto -- CRYPTO_CLK drives the shared crypto_sys_clk_en. Parent and sibling resets hold the peripheral.
+    { name = "Aes",   template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".rst_en_ds().clear_bit()" } },
+    { name = "Sha",   template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".rst_en_ds().clear_bit().rst_en_hmac().clear_bit().rst_en_ecdsa().clear_bit()" } },
+    { name = "Rsa",   template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".rst_en_ds().clear_bit().rst_en_ecdsa().clear_bit()" } },
+    { name = "Ecc",   template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".rst_en_ecdsa().clear_bit()" } },
+    { name = "Ecdsa", template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}" } },
+    { name = "Hmac",  template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}" } },
+    { name = "Ds",    template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}" } },
     # DMA
     { name = "AhbGdma", template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "ahb_pdma", rst_group = "1", rst_field = "ahb_pdma" } },
     { name = "AxiGdma", template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "axi_pdma", rst_group = "1", rst_field = "axi_pdma" } },
