@@ -247,11 +247,7 @@ pub(super) fn read_next_from_fifo(info: &Info) -> u8 {
         esp32s2 => {
             // On the ESP32-S2 we need to use PeriBus2 to read the FIFO:
             let fifo_reg = unsafe {
-                &*fifo_reg
-                    .as_ptr()
-                    .cast::<u8>()
-                    .add(0x20C00000)
-                    .cast::<crate::pac::uart0::FIFO>()
+                crate::pac::uart0::FIFO::from_ptr(fifo_reg.as_ptr().cast::<u8>().add(0x20C00000))
             };
         }
         _ => {}
