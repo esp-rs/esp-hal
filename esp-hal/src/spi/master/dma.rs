@@ -1076,14 +1076,6 @@ where
             return Err(Error::MaxDmaTransferSizeExceeded);
         }
 
-        self.dma_driver()
-            .state
-            .rx_transfer_in_progress
-            .set(bytes_to_read > 0);
-        self.dma_driver()
-            .state
-            .tx_transfer_in_progress
-            .set(bytes_to_write > 0);
         unsafe {
             self.dma_driver().start_transfer_dma(
                 full_duplex,
@@ -1092,8 +1084,17 @@ where
                 rx_buffer,
                 tx_buffer,
                 &mut self.channel,
-            )
+            )?;
         }
+        self.dma_driver()
+            .state
+            .rx_transfer_in_progress
+            .set(bytes_to_read > 0);
+        self.dma_driver()
+            .state
+            .tx_transfer_in_progress
+            .set(bytes_to_write > 0);
+        Ok(())
     }
 
     /// # Safety
@@ -1912,12 +1913,23 @@ impl DmaDriver {
 
         self.enable_dma();
 
+        if rx_len > 0
+            && let Err(error) = unsafe { channel.rx.prepare_transfer(rx_buffer) }
+        {
+            self.disable_dma();
+            return Err(error.into());
+        }
+        if tx_len > 0
+            && let Err(error) = unsafe { channel.tx.prepare_transfer(tx_buffer) }
+        {
+            self.disable_dma();
+            return Err(error.into());
+        }
+
         if rx_len > 0 {
-            unsafe {
-                channel
-                    .rx
-                    .prepare_transfer(rx_buffer)
-                    .and_then(|_| channel.rx.start_transfer())?;
+            if let Err(error) = channel.rx.start_transfer() {
+                self.disable_dma();
+                return Err(error.into());
             }
         } else {
             #[cfg(spi_master_version = "1")]
@@ -1934,13 +1946,14 @@ impl DmaDriver {
                 }
             }
         }
-        if tx_len > 0 {
-            unsafe {
-                channel
-                    .tx
-                    .prepare_transfer(tx_buffer)
-                    .and_then(|_| channel.tx.start_transfer())?;
+        if tx_len > 0
+            && let Err(error) = channel.tx.start_transfer()
+        {
+            if rx_len > 0 {
+                channel.rx.stop_transfer();
             }
+            self.disable_dma();
+            return Err(error.into());
         }
 
         #[cfg(not(any(spi_master_version = "1", spi_master_version = "2")))]
