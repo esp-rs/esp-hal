@@ -1479,6 +1479,44 @@ mod assist_debug {
     }
 }
 
+#[cfg(sdmmc_has_gpio_matrix)]
+#[embedded_test::tests(default_timeout = 3)]
+mod sdmmc_slot_drop {
+    use esp_hal::{
+        gpio::{OutputSignal, Pin},
+        peripherals::GPIO,
+        sdmmc::{Config, SdHostController, SlotConfig},
+    };
+
+    fn is_plain_gpio_output(pin: u8) -> bool {
+        GPIO::regs()
+            .func_out_sel_cfg(pin as usize)
+            .read()
+            .out_sel()
+            .bits()
+            == OutputSignal::GPIO as _
+    }
+
+    #[test]
+    fn dropped_slot_disconnects_its_pins() {
+        let peripherals = esp_hal::init(esp_hal::Config::default());
+
+        let (cmd, _) = hil_test::common_test_pins!(peripherals);
+        let cmd_pin = cmd.number();
+
+        let controller = SdHostController::new(peripherals.SDHOST, Config::default()).unwrap();
+        // Slot 1 uses the GPIO matrix on each chip that has one.
+        let slot = controller
+            .slot::<1>(SlotConfig::default())
+            .unwrap()
+            .with_cmd(cmd);
+        assert!(!is_plain_gpio_output(cmd_pin));
+
+        core::mem::drop(slot);
+        assert!(is_plain_gpio_output(cmd_pin));
+    }
+}
+
 #[cfg(esp32p4)]
 #[embedded_test::tests(default_timeout = 10, executor = hil_test::Executor::new())]
 mod sdmmc {
