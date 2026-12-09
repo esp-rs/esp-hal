@@ -1,6 +1,6 @@
 //! PSRAM driver for ESP32-P4.
 
-pub(crate) use oct_hex::low_speed;
+pub(crate) use oct_hex::{low_speed, wait_for_idle};
 
 use crate::{
     clock::ll::{ClockTree, PsramFunctionClockConfig, PsramInstance},
