@@ -42,9 +42,9 @@ internal_memory_cached = true
 has_swd_watchdog = true
 has_bus_clock_update = true
 
-# SOC_DRAM_HIGH = 0x4FFC0000 (from soc.h). The start skips the default 256 KB of L2 cache.
+# SOC_DRAM_LOW = 0x4FF00000, SOC_DRAM_HIGH = 0x4FFC0000 (from soc.h)
 memory_map = { ranges = [
-    { name = "dram", start = 0x4FF4_0000, end = 0x4FFC_0000 },
+    { name = "dram", start = 0x4FF0_0000, end = 0x4FFC_0000 },
     { name = "irom", start = 0x4000_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x4000_0000, end = 0x4400_0000 },
 ] }
