@@ -639,14 +639,15 @@ fn main() -> ! {
     }
 }
 
-/// Returns the configuration of the light sleeps of this program.
-///
 /// The ESP32-C3 and ESP32-S3 refuse light sleep while a USB host is connected, so the light sleep
 /// disconnects USB Serial/JTAG there.
 fn light_sleep_config() -> RtcSleepConfig {
-    #[allow(unused_mut)]
-    let mut config = RtcSleepConfig::default();
-    #[cfg(any(esp32c3, esp32s3))]
-    config.set_keep_usb_serial_jtag(false);
-    config
+    cfg_select! {
+        any(esp32c3, esp32s3) => {
+            let mut config = RtcSleepConfig::default();
+            config.set_keep_usb_serial_jtag_connected(false);
+            config
+        }
+        _ => RtcSleepConfig::default(),
+    }
 }

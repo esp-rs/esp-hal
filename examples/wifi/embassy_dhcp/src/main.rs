@@ -22,7 +22,9 @@
 //!   the ESP32-C5, -C6, -C61 and -S31 support this.
 //!
 //! While a USB host is connected to USB Serial/JTAG, the ESP32-C3 and ESP32-S3 do not enter light
-//! sleep, so `LIGHT_SLEEP` saves no current there. Use the UART port to measure the saving.
+//! sleep by default, so `LIGHT_SLEEP` saves no current there. Use the UART port, or pass a
+//! configuration with `keep_usb_serial_jtag_connected` off to `sleep::configure_with`, to
+//! measure the saving.
 
 //% CHIP_FILTER: wifi_driver_supported
 

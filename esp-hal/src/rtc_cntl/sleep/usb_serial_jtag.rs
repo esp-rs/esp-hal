@@ -126,7 +126,9 @@ pub(super) fn disconnect_for_sleep(
 ) -> Option<Disconnected> {
     let light = kind == SleepKind::Light;
     cfg_select! {
-        sleep_keeps_usb_serial_jtag => (light && !config.keep_usb_serial_jtag).then(disconnect),
+        sleep_keeps_usb_serial_jtag => {
+            (light && !config.keep_usb_serial_jtag_connected).then(disconnect)
+        }
         _ => {
             let _ = config;
             light.then(disconnect)

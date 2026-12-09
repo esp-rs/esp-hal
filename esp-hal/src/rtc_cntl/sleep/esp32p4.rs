@@ -687,7 +687,7 @@ pub struct RtcSleepConfig {
     /// While a host is connected, the light sleep keeps USB Serial/JTAG running, which increases
     /// the light-sleep current. If `false`, the light sleep disconnects USB Serial/JTAG from the
     /// host, and reconnects it on wake. The default is `true`.
-    pub keep_usb_serial_jtag: bool,
+    pub keep_usb_serial_jtag_connected: bool,
 }
 
 impl Default for RtcSleepConfig {
@@ -695,7 +695,7 @@ impl Default for RtcSleepConfig {
         Self {
             deep: false,
             pd_flags: PowerDownFlags(0),
-            keep_usb_serial_jtag: true,
+            keep_usb_serial_jtag_connected: true,
         }
     }
 }
@@ -845,7 +845,8 @@ impl RtcSleepConfig {
             // the 0.6 V light-sleep operating point.
             //
             // USB Serial/JTAG needs XTAL as the SPLL reference.
-            self.pd_flags.set_pd_xtal(!self.keep_usb_serial_jtag);
+            self.pd_flags
+                .set_pd_xtal(!self.keep_usb_serial_jtag_connected);
             self.pd_flags.set_pd_rc_fast(true);
             self.pd_flags.set_pd_xtal32k(!lp_slow_uses_xtal32k);
         }
@@ -874,12 +875,12 @@ impl RtcSleepConfig {
             clocks::requested_mpll_mhz(clocks)
         });
 
-        let power = PowerSleepConfig::defaults(self.pd_flags, self.keep_usb_serial_jtag);
+        let power = PowerSleepConfig::defaults(self.pd_flags, self.keep_usb_serial_jtag_connected);
         power.apply();
 
         // Neither the PAC nor ESP-IDF names the gates USB Serial/JTAG needs, so open all of them.
         // See <https://github.com/espressif/esp-idf/blob/4dbfecac7e/components/soc/esp32p4/include/soc/pmu_icg_mapping.h>.
-        let icg = if self.keep_usb_serial_jtag {
+        let icg = if self.keep_usb_serial_jtag_connected {
             u32::MAX
         } else {
             0
@@ -890,9 +891,10 @@ impl RtcSleepConfig {
         PMU::regs()
             .hp_sleep_icg_hp_apb()
             .write(|w| unsafe { w.bits(icg) });
-        PMU::regs()
-            .hp_sleep_sysclk()
-            .modify(|_, w| w.hp_sleep_icg_sys_clock_en().bit(self.keep_usb_serial_jtag));
+        PMU::regs().hp_sleep_sysclk().modify(|_, w| {
+            w.hp_sleep_icg_sys_clock_en()
+                .bit(self.keep_usb_serial_jtag_connected)
+        });
 
         let config = if self.deep {
             SleepTimeConfig::deep_sleep()
@@ -914,8 +916,11 @@ impl RtcSleepConfig {
             DigitalSleepConfig::defaults_deep_sleep(self.pd_flags).apply();
             AnalogSleepConfig::defaults_deep_sleep().apply(true);
         } else {
-            AnalogSleepConfig::defaults_light_sleep(self.pd_flags, self.keep_usb_serial_jtag)
-                .apply(false);
+            AnalogSleepConfig::defaults_light_sleep(
+                self.pd_flags,
+                self.keep_usb_serial_jtag_connected,
+            )
+            .apply(false);
             DigitalSleepConfig::defaults_light_sleep(self.pd_flags).apply();
         }
 

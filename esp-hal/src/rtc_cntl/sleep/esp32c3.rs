@@ -245,7 +245,7 @@ bitfield::bitfield! {
     /// Light sleep cannot keep USB Serial/JTAG running on this chip, so light sleep is refused
     /// while a host is connected. If `false`, the light sleep disconnects USB Serial/JTAG from the
     /// host, and reconnects it on wake. The default is `true`.
-    pub keep_usb_serial_jtag, set_keep_usb_serial_jtag: 34;
+    pub keep_usb_serial_jtag_connected, set_keep_usb_serial_jtag_connected: 34;
 }
 
 impl Default for RtcSleepConfig {
@@ -253,7 +253,7 @@ impl Default for RtcSleepConfig {
         let mut cfg = Self(Default::default());
         cfg.set_deep_slp_reject(true);
         cfg.set_light_slp_reject(true);
-        cfg.set_keep_usb_serial_jtag(true);
+        cfg.set_keep_usb_serial_jtag_connected(true);
         // Powering RC_FAST down allows the lowest light-sleep voltage. `apply` raises the voltage
         // when a hook keeps XTAL or RC_FAST running.
         // https://github.com/espressif/esp-idf/blob/fff9895c82d/components/esp_hw_support/port/esp32c3/rtc_sleep.c#L150-L161
