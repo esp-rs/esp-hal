@@ -88,6 +88,10 @@ pub(crate) struct SchedulerState {
     /// hook makes no new attempt, so the cores do not keep parking and waking each other.
     #[cfg(all(sleep_light_sleep, multi_core))]
     pub(crate) light_sleep_refused: bool,
+
+    /// The configuration of the automatic light sleep. `None` means `RtcSleepConfig::default()`.
+    #[cfg(sleep_light_sleep)]
+    pub(crate) light_sleep_config: Option<esp_hal::rtc_cntl::sleep::RtcSleepConfig>,
 }
 
 pub(crate) struct CpuState {
@@ -172,6 +176,9 @@ impl SchedulerState {
 
             #[cfg(all(sleep_light_sleep, multi_core))]
             light_sleep_refused: false,
+
+            #[cfg(sleep_light_sleep)]
+            light_sleep_config: None,
         }
     }
 

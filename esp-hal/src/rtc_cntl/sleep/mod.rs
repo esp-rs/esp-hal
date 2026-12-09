@@ -17,7 +17,7 @@
     sleep_keeps_usb_serial_jtag => r#"
 ## USB Serial/JTAG
 
-The `keep_usb_serial_jtag` field of [`RtcSleepConfig`], `true` by default, keeps USB Serial/JTAG
+The `keep_usb_serial_jtag_connected` field of [`RtcSleepConfig`], `true` by default, keeps USB Serial/JTAG
 connected to a USB host across light sleep, so that the console and the debugger keep working. If
 the field is `false`, the light sleep disconnects USB Serial/JTAG from the host.
 "#,
@@ -25,7 +25,7 @@ the field is `false`, the light sleep disconnects USB Serial/JTAG from the host.
 ## USB Serial/JTAG
 
 Light sleep cannot keep USB Serial/JTAG running on this chip, so every light sleep disconnects it
-from the host. [`RtcSleepConfig::keep_usb_serial_jtag`], `true` by default, makes light sleep refuse
+from the host. [`RtcSleepConfig::keep_usb_serial_jtag_connected`], `true` by default, makes light sleep refuse
 to start while a host is connected, so that the console and the debugger keep working. If it is
 `false`, light sleep also starts while a host is connected.
 "#,
@@ -198,7 +198,7 @@ pub enum LightSleep {
     /// Wait for an interrupt instead.
     #[cfg_attr(
         all(soc_has_usb_device, not(sleep_keeps_usb_serial_jtag)),
-        doc = "\n\nA USB host connected to USB Serial/JTAG also refuses the sleep, unless [`RtcSleepConfig::keep_usb_serial_jtag`] is `false`. The disconnect of the host raises no interrupt, so a caller must try the sleep again after a delay."
+        doc = "\n\nA USB host connected to USB Serial/JTAG also refuses the sleep, unless [`RtcSleepConfig::keep_usb_serial_jtag_connected`] is `false`. The disconnect of the host raises no interrupt, so a caller must try the sleep again after a delay."
     )]
     Refused,
 }
@@ -376,7 +376,7 @@ impl<'d> LowPower<'d> {
     /// result.
     #[cfg_attr(
         all(soc_has_usb_device, not(sleep_keeps_usb_serial_jtag)),
-        doc = "\n\nThe function refuses the sleep while a USB host is connected to USB Serial/JTAG, unless [`RtcSleepConfig::keep_usb_serial_jtag`] is `false`."
+        doc = "\n\nThe function refuses the sleep while a USB host is connected to USB Serial/JTAG, unless [`RtcSleepConfig::keep_usb_serial_jtag_connected`] is `false`."
     )]
     #[cfg_attr(
         cpu_retention = "software",
@@ -422,7 +422,7 @@ impl<'d> LowPower<'d> {
         may_sleep: Option<fn() -> bool>,
     ) -> LightSleep {
         #[cfg(all(soc_has_usb_device, not(sleep_keeps_usb_serial_jtag)))]
-        if config.keep_usb_serial_jtag() && usb_serial_jtag::host_connected() {
+        if config.keep_usb_serial_jtag_connected() && usb_serial_jtag::host_connected() {
             return LightSleep::Refused;
         }
 
@@ -513,12 +513,13 @@ impl<'d> LowPower<'d> {
         let rtc = Rtc::new(unsafe { crate::peripherals::RTC_TIMER::steal() });
 
         let mut config = config;
-        // From here on, the field tells whether this sleep keeps USB Serial/JTAG running. Before
-        // `set_sleep_kind`, which picks the power-down flags from it.
+        // From here, the field tells whether this sleep keeps USB Serial/JTAG running.
+        // `set_sleep_kind` reads it.
         #[cfg(sleep_keeps_usb_serial_jtag)]
         {
-            config.keep_usb_serial_jtag &=
-                kind == SleepKind::Light && usb_serial_jtag::host_connected();
+            config.keep_usb_serial_jtag_connected = config.keep_usb_serial_jtag_connected
+                && kind == SleepKind::Light
+                && usb_serial_jtag::host_connected();
         }
         config.set_sleep_kind(kind);
         #[cfg(modem_retention = "regdma")]
@@ -749,9 +750,9 @@ extern "C" fn esp_phy_default_deep_sleep_prepare() {}
 #[cfg(all(supports_cpu_power_down, feature = "rt"))]
 fn usb_keeps_cpu_powered(config: &RtcSleepConfig) -> bool {
     cfg_select! {
-        sleep_keeps_cpu_powered_for_usb_serial_jtag => config.keep_usb_serial_jtag,
+        sleep_keeps_cpu_powered_for_usb_serial_jtag => config.keep_usb_serial_jtag_connected,
         sleep_keeps_usb_serial_jtag => {
-            config.keep_usb_serial_jtag && crate::debugger::debugger_connected()
+            config.keep_usb_serial_jtag_connected && crate::debugger::debugger_connected()
         }
         _ => {
             let _ = config;

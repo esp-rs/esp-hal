@@ -524,7 +524,7 @@ pub struct RtcSleepConfig {
     /// While a host is connected, the light sleep keeps USB Serial/JTAG running, which increases
     /// the light-sleep current. If `false`, the light sleep disconnects USB Serial/JTAG from the
     /// host, and reconnects it on wake. The default is `true`.
-    pub keep_usb_serial_jtag: bool,
+    pub keep_usb_serial_jtag_connected: bool,
 }
 
 impl Default for RtcSleepConfig {
@@ -532,7 +532,7 @@ impl Default for RtcSleepConfig {
         Self {
             deep: false,
             pd_flags: PowerDownFlags(0),
-            keep_usb_serial_jtag: true,
+            keep_usb_serial_jtag_connected: true,
         }
     }
 }
@@ -675,7 +675,8 @@ impl RtcSleepConfig {
             self.pd_flags.set_pd_rc_fast(true);
         } else {
             // USB Serial/JTAG needs XTAL and BBPLL to keep answering the host.
-            self.pd_flags.set_pd_xtal(!self.keep_usb_serial_jtag);
+            self.pd_flags
+                .set_pd_xtal(!self.keep_usb_serial_jtag_connected);
             self.pd_flags.set_pd_rc_fast(true);
             self.pd_flags
                 .set_pd_modem(crate::rtc_cntl::regdma::modem_power_down());
@@ -703,7 +704,7 @@ impl RtcSleepConfig {
 
         let (cpu_root_clk, mpll) = ClockTree::with(|clocks| {
             let old = clocks.cpu_root_clk();
-            if self.keep_usb_serial_jtag {
+            if self.keep_usb_serial_jtag_connected {
                 clocks::request_bbpll_clk(clocks);
             }
             clocks.bus_clock_update(|group| {
@@ -714,7 +715,7 @@ impl RtcSleepConfig {
             (old, clocks::requested_mpll(clocks))
         });
 
-        let power = PowerSleepConfig::defaults(self.pd_flags, self.keep_usb_serial_jtag);
+        let power = PowerSleepConfig::defaults(self.pd_flags, self.keep_usb_serial_jtag_connected);
         power.apply(self.deep);
 
         let config = if self.deep {
@@ -735,14 +736,17 @@ impl RtcSleepConfig {
             AnalogSleepConfig::defaults_deep_sleep().apply();
         } else {
             AnalogSleepConfig::defaults_light_sleep(self.pd_flags).apply();
-            DigitalSleepConfig::defaults_light_sleep(self.pd_flags, self.keep_usb_serial_jtag)
-                .apply();
+            DigitalSleepConfig::defaults_light_sleep(
+                self.pd_flags,
+                self.keep_usb_serial_jtag_connected,
+            )
+            .apply();
         }
 
         // JTAG needs the debug and HP core clocks. The parked core runs on its clock and then needs
         // the bus and memory clocks as well, so keep every gate open. That costs current, so only
         // an attached debugger keeps them.
-        let icg = if self.keep_usb_serial_jtag && crate::debugger::debugger_connected() {
+        let icg = if self.keep_usb_serial_jtag_connected && crate::debugger::debugger_connected() {
             u32::MAX
         } else {
             0
@@ -785,7 +789,7 @@ impl RtcSleepConfig {
 
         SavedState {
             cpu_root_clk,
-            keep_usb_serial_jtag: self.keep_usb_serial_jtag,
+            keep_usb_serial_jtag: self.keep_usb_serial_jtag_connected,
             psram_slowed,
             mpll,
             deep: self.deep,

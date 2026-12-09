@@ -571,7 +571,7 @@ pub struct RtcSleepConfig {
     /// While a host is connected, the light sleep keeps USB Serial/JTAG running, which increases
     /// the light-sleep current. If `false`, the light sleep disconnects USB Serial/JTAG from the
     /// host, and reconnects it on wake. The default is `true`.
-    pub keep_usb_serial_jtag: bool,
+    pub keep_usb_serial_jtag_connected: bool,
 }
 
 impl Default for RtcSleepConfig {
@@ -582,7 +582,7 @@ impl Default for RtcSleepConfig {
         Self {
             deep: false,
             pd_flags: PowerDownFlags(0),
-            keep_usb_serial_jtag: true,
+            keep_usb_serial_jtag_connected: true,
         }
     }
 }
@@ -739,7 +739,8 @@ impl RtcSleepConfig {
             // which is the dominant saving.
             //
             // USB Serial/JTAG needs XTAL and BBPLL to keep answering the host.
-            self.pd_flags.set_pd_xtal(!self.keep_usb_serial_jtag);
+            self.pd_flags
+                .set_pd_xtal(!self.keep_usb_serial_jtag_connected);
             self.pd_flags.set_pd_rc_fast(true);
             self.pd_flags
                 .set_pd_modem(crate::rtc_cntl::regdma::modem_power_down());
@@ -755,7 +756,7 @@ impl RtcSleepConfig {
     pub(crate) fn start_sleep(&self, wakeup_mask: u32, reject_mask: u32) -> SavedState {
         let soc_root_clk = ClockTree::with(|clocks| {
             let old = clocks.soc_root_clk();
-            if self.keep_usb_serial_jtag {
+            if self.keep_usb_serial_jtag_connected {
                 clocks::request_pll_clk(clocks);
             }
             clocks::configure_soc_root_clk(clocks, SocRootClkConfig::Xtal);
@@ -764,7 +765,7 @@ impl RtcSleepConfig {
 
         // pmu_sleep_config_default + pmu_sleep_init.
 
-        let power = PowerSleepConfig::defaults(self.pd_flags, self.keep_usb_serial_jtag);
+        let power = PowerSleepConfig::defaults(self.pd_flags, self.keep_usb_serial_jtag_connected);
         power.apply();
 
         // Needs to happen after rtc_clk_cpu_freq_set_xtal
@@ -785,8 +786,11 @@ impl RtcSleepConfig {
             AnalogSleepConfig::defaults_deep_sleep().apply();
         } else {
             AnalogSleepConfig::defaults_light_sleep(self.pd_flags).apply();
-            DigitalSleepConfig::defaults_light_sleep(self.pd_flags, self.keep_usb_serial_jtag)
-                .apply();
+            DigitalSleepConfig::defaults_light_sleep(
+                self.pd_flags,
+                self.keep_usb_serial_jtag_connected,
+            )
+            .apply();
         }
 
         // https://github.com/espressif/esp-idf/blob/ce2100d/components/esp_hw_support/lowpower/port/esp32c6/sleep_clock_icg.c#L40-L48
@@ -794,8 +798,13 @@ impl RtcSleepConfig {
         let mut icg_func = HpBackupClk::default();
         icg_func.set_retention(!self.deep && clocks::wifi_pwr_clk_runs_in_sleep());
         // JTAG needs the HP core clock, which costs current, so only an attached debugger keeps it.
-        icg_func.set_hpcore(self.keep_usb_serial_jtag && crate::debugger::debugger_connected());
-        super::pmu_common::configure_hp_sleep_clocks(icg_func.0, self.keep_usb_serial_jtag);
+        icg_func.set_hpcore(
+            self.keep_usb_serial_jtag_connected && crate::debugger::debugger_connected(),
+        );
+        super::pmu_common::configure_hp_sleep_clocks(
+            icg_func.0,
+            self.keep_usb_serial_jtag_connected,
+        );
 
         param.apply();
 
@@ -835,7 +844,7 @@ impl RtcSleepConfig {
 
         SavedState {
             soc_root_clk,
-            keep_usb_serial_jtag: self.keep_usb_serial_jtag,
+            keep_usb_serial_jtag: self.keep_usb_serial_jtag_connected,
         }
     }
 

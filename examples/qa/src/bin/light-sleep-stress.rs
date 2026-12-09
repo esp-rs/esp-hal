@@ -1126,8 +1126,8 @@ fn main() -> ! {
     let core1_stack = unsafe { &mut *addr_of_mut!(CORE1_STACK) };
 
     if phase.caller == Caller::Automatic {
-        #[cfg_attr(not(supports_cpu_power_down), expect(unused_mut))]
         let mut sleep = esp_rtos::sleep::configure(peripherals.LPWR);
+        sleep.apply_light_sleep_config(&light_sleep_config());
         #[cfg(supports_cpu_power_down)]
         if retention {
             sleep
@@ -1185,14 +1185,15 @@ fn main() -> ! {
     bare_loop(0, lpwr, rng, retention, Some(controller))
 }
 
-/// Returns the configuration of the light sleeps of this program.
-///
 /// The ESP32-C3 and ESP32-S3 refuse light sleep while a USB host is connected, so the light sleep
 /// disconnects USB Serial/JTAG there.
 fn light_sleep_config() -> RtcSleepConfig {
-    #[allow(unused_mut)]
-    let mut config = RtcSleepConfig::default();
-    #[cfg(any(esp32c3, esp32s3))]
-    config.set_keep_usb_serial_jtag(false);
-    config
+    cfg_select! {
+        any(esp32c3, esp32s3) => {
+            let mut config = RtcSleepConfig::default();
+            config.set_keep_usb_serial_jtag_connected(false);
+            config
+        }
+        _ => RtcSleepConfig::default(),
+    }
 }
