@@ -1,6 +1,6 @@
 //! PSRAM driver for ESP32-S31.
 
-pub(crate) use oct_hex::low_speed;
+pub(crate) use oct_hex::{low_speed, wait_for_idle};
 
 use crate::{
     clock::ll::{ClockTree, MpllClkConfig, PsramFunctionClockConfig, PsramInstance},
@@ -262,14 +262,6 @@ fn rd_dummy_bits() -> u8 {
         .read()
         .sram_rdummy_cyclelen()
         .bits()
-}
-
-/// Waits until the PSRAM controller ends every transaction.
-#[inline(always)]
-pub(crate) fn wait_for_idle() {
-    // Bits 26–31 are the six FIFO-empty bits.
-    const ALL_TRANSACTION_DONE: u32 = 0xfc00_0000;
-    while MEMSPI2::regs().smem_axi_addr_ctrl().read().bits() != ALL_TRANSACTION_DONE {}
 }
 
 /// Moves the chip and the controller to `new`'s latencies. `old_rd_dummy_bits` is the read dummy

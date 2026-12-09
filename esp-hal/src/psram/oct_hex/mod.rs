@@ -213,6 +213,15 @@ fn write_bus_clock_divider(div: u8) {
     MEMSPI3::regs().clock().write(|w| unsafe { w.bits(bits) });
 }
 
+// Bits 26–31 are the six FIFO-empty bits.
+const ALL_TRANSACTION_DONE: u32 = 0xfc00_0000;
+
+/// Waits until the PSRAM controller ends every transaction.
+#[inline(always)]
+pub(crate) fn wait_for_idle() {
+    while MEMSPI2::regs().smem_axi_addr_ctrl().read().bits() != ALL_TRANSACTION_DONE {}
+}
+
 /// The PSRAM low-speed mode, used while the CPU clock comes from XTAL_CLK.
 ///
 /// A PSRAM clock that is too fast for the AXI bus clock lets writes overflow the MSPI FIFO. Only
@@ -279,9 +288,6 @@ pub(crate) mod low_speed {
     /// assembly instructions, and every value is ready before the freeze.
     #[crate::ram]
     unsafe fn write_bus_clock_frozen(bits: u32) {
-        // Bits 26–31 are the six FIFO-empty bits.
-        const ALL_TRANSACTION_DONE: u32 = 0xfc00_0000;
-
         let axi_status = MEMSPI2::regs().smem_axi_addr_ctrl().as_ptr();
         let mspi2 = MEMSPI2::regs().sram_clk().as_ptr();
         let mspi3 = MEMSPI3::regs().clock().as_ptr();
@@ -297,7 +303,7 @@ pub(crate) mod low_speed {
                 "sw {bits}, 0({mspi2})",
                 "sw {bits}, 0({mspi3})",
                 status = out(reg) _,
-                done = in(reg) ALL_TRANSACTION_DONE,
+                done = in(reg) super::ALL_TRANSACTION_DONE,
                 axi_status = in(reg) axi_status,
                 bits = in(reg) bits,
                 mspi2 = in(reg) mspi2,
