@@ -156,9 +156,9 @@ so the exempt merges of one freeze do not pile up on the next. Review and CI
 carry on as usual, only the merge queue rejects pull requests targeting `main`
 while the issue is open.
 
-Only one freeze issue can be open at a time. If another open issue already
-carries `merge-freeze`, a workflow removes the label from the new issue and
-says which freeze is active.
+Close the previous freeze issue before opening the next one. If several are
+open, the newest one holds the freeze and gets the exempt merges recorded. A
+comment on it and a warning in CI name the others.
 
 To land a release blocker anyway, label the pull request with
 `merge-freeze-exempt`. Such merge gets recorded on the freeze issue.

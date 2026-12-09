@@ -1,5 +1,5 @@
 // Merge freeze: `gate` enforces it, `recordExemptMerge` notes what slipped
-// through, `rejectSecondFreeze` keeps it to one issue.
+// through, `reportDuplicateFreeze` flags a freeze issue nobody closed.
 //
 // The state is an open issue labelled `merge-freeze`, opened and closed by
 // hand. While it is open, merges into `main` are rejected unless the pull
@@ -12,6 +12,7 @@ const FROZEN_BRANCH = "main";
 const FREEZE_LABEL = "merge-freeze";
 const EXEMPT_LABEL = "merge-freeze-exempt";
 const NOTICE_MARKER = "<!-- merge-freeze-notice -->";
+const DUPLICATE_MARKER = "<!-- merge-freeze-duplicate -->";
 const auditMarker = (prNumber) => `<!-- merge-freeze-audit:${prNumber} -->`;
 
 // The gate is required for every merge, so a transient API error would block all
@@ -34,10 +35,11 @@ async function withRetries({ core, attempts = 3, delayMs = 2000 }, action) {
   }
 }
 
-// More than one issue may end up claiming to hold the freeze, so the oldest
-// wins and a stray duplicate cannot take over. Pull requests are dropped
-// because the API lists them alongside issues, and one carrying the label must
-// not freeze anything.
+// Every freeze gets its own issue, so the newest open one is the current
+// freeze. An older one still open is a duplicate nobody closed: the freeze is
+// active either way, but records and notices must not land on it. Pull
+// requests are dropped because the API lists them alongside issues, and one
+// carrying the label must not freeze anything.
 async function findFreezeIssue({ github, context }) {
   const { owner, repo } = context.repo;
   const issues = await github.paginate(github.rest.issues.listForRepo, {
@@ -46,11 +48,20 @@ async function findFreezeIssue({ github, context }) {
     state: "open",
     labels: FREEZE_LABEL,
     sort: "created",
-    direction: "asc",
+    direction: "desc",
     per_page: 100,
   });
 
-  return issues.find((issue) => !issue.pull_request) || null;
+  const [issue = null, ...duplicates] = issues.filter(
+    (issue) => !issue.pull_request,
+  );
+  return { issue, duplicates };
+}
+
+function duplicatesMessage(issue, duplicates) {
+  const one = duplicates.length === 1;
+  const numbers = duplicates.map((duplicate) => `#${duplicate.number}`).join(", ");
+  return `${numbers} ${one ? "is" : "are"} still open with \`${FREEZE_LABEL}\`. #${issue.number} is the newest and holds the freeze, so close the older ${one ? "one" : "ones"}.`;
 }
 
 async function upsertComment({
@@ -138,11 +149,12 @@ async function pullRequestNumbersFromMergeGroup({ github, context, core }) {
 async function gate({ github, context, core }) {
   const { owner, repo } = context.repo;
   let issue;
+  let duplicates;
 
   try {
-    issue = await withRetries({ core }, () =>
+    ({ issue, duplicates } = await withRetries({ core }, () =>
       findFreezeIssue({ github, context }),
-    );
+    ));
   } catch (error) {
     core.setFailed(
       `Could not determine whether a merge freeze is active: ${error.message}`,
@@ -153,6 +165,10 @@ async function gate({ github, context, core }) {
   if (!issue) {
     core.info("No merge freeze active.");
     return;
+  }
+
+  if (duplicates.length > 0) {
+    core.warning(duplicatesMessage(issue, duplicates));
   }
 
   const mergeGroup = (context.payload || {}).merge_group;
@@ -265,7 +281,7 @@ async function recordExemptMerge({ github, context, core }) {
   if (String((pull.base || {}).ref || "") !== FROZEN_BRANCH) return;
   if (!(pull.labels || []).some((label) => label.name === EXEMPT_LABEL)) return;
 
-  const issue = await findFreezeIssue({ github, context });
+  const { issue, duplicates } = await findFreezeIssue({ github, context });
   if (!issue) {
     core.info(
       `#${pull.number} was merged with \`${EXEMPT_LABEL}\`, but no freeze is active - nothing to record.`,
@@ -282,52 +298,38 @@ async function recordExemptMerge({ github, context, core }) {
     body: `#${pull.number} (${pull.title}) was merged during the freeze, exempted by \`${EXEMPT_LABEL}\`.`,
   });
   core.info(`Recorded #${pull.number} on freeze issue #${issue.number}.`);
+
+  await noteDuplicates({ github, context, core, issue, duplicates });
 }
 
-// GitHub cannot refuse a label, so a second freeze issue is undone right after
-// it appears. The issue that held the label first keeps it, whatever its age:
-// labelling an old issue must not take the freeze over from the current one.
-async function rejectSecondFreeze({ github, context, core }) {
-  const { owner, repo } = context.repo;
-  const newcomer = (context.payload || {}).issue;
-  if (!newcomer || newcomer.pull_request) return;
+// Runs when an issue gets the freeze label, so a duplicate shows up on the
+// freeze issue right away and not only at the next exempt merge.
+async function reportDuplicateFreeze({ github, context, core }) {
+  const { issue, duplicates } = await findFreezeIssue({ github, context });
+  if (!issue) return;
 
-  const issues = (
-    await github.paginate(github.rest.issues.listForRepo, {
-      owner,
-      repo,
-      state: "open",
-      labels: FREEZE_LABEL,
-      sort: "created",
-      direction: "asc",
-      per_page: 100,
-    })
-  ).filter((issue) => !issue.pull_request);
+  await noteDuplicates({ github, context, core, issue, duplicates });
+}
 
-  // Closed or unlabelled again before this ran.
-  if (!issues.some((issue) => issue.number === newcomer.number)) return;
-
-  const active = issues.find((issue) => issue.number !== newcomer.number);
-  if (!active) {
-    core.info(`#${newcomer.number} is the only freeze issue.`);
-    return;
+// The gate can only read issues, so the duplicate warning goes on the freeze
+// issue from the audit workflow. Once the duplicates are closed, an earlier
+// warning is marked resolved instead of left behind.
+async function noteDuplicates({ github, context, core, issue, duplicates }) {
+  if (duplicates.length > 0) {
+    core.warning(duplicatesMessage(issue, duplicates));
   }
-
-  await github.rest.issues.removeLabel({
-    owner,
-    repo,
-    issue_number: newcomer.number,
-    name: FREEZE_LABEL,
+  await upsertComment({
+    github,
+    context,
+    core,
+    issueNumber: issue.number,
+    marker: DUPLICATE_MARKER,
+    body:
+      duplicates.length > 0
+        ? duplicatesMessage(issue, duplicates)
+        : `No other issue carries \`${FREEZE_LABEL}\` any more.`,
+    updateOnly: duplicates.length === 0,
   });
-  await github.rest.issues.createComment({
-    owner,
-    repo,
-    issue_number: newcomer.number,
-    body: `Merge freeze #${active.number} is already active, so \`${FREEZE_LABEL}\` was removed from this issue. Close #${active.number} first, then add the label here again.`,
-  });
-  core.info(
-    `Removed \`${FREEZE_LABEL}\` from #${newcomer.number}, #${active.number} holds the freeze.`,
-  );
 }
 
-module.exports = { gate, recordExemptMerge, rejectSecondFreeze };
+module.exports = { gate, recordExemptMerge, reportDuplicateFreeze };
