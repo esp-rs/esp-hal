@@ -1,5 +1,10 @@
+use esp_sync::RawMutex;
+
 use super::{Config, ThresholdMode};
 use crate::peripherals::{Interrupt, LPWR, SENS};
+
+/// Protects the pad and interrupt enable bits, which the interrupt handler also changes.
+static LOCK: RawMutex = RawMutex::new();
 
 pub(super) fn init() {
     let rtccntl = LPWR::regs();
@@ -9,19 +14,21 @@ pub(super) fn init() {
     rtccntl
         .state0()
         .write(|w| w.touch_slp_timer_en().clear_bit());
-    // Disable touch interrupt
-    rtccntl.int_ena().write(|w| w.touch().clear_bit());
-    // Clear pending interrupts
-    rtccntl.int_clr().write(|w| w.touch().bit(true));
+    LOCK.lock(|| {
+        // Disable touch interrupt
+        rtccntl.int_ena().modify(|_, w| w.touch().clear_bit());
+        // Clear pending interrupts
+        rtccntl.int_clr().write(|w| w.touch().bit(true));
 
-    // Disable all interrupts and touch pads
-    sens.sar_touch_enable().write(|w| unsafe {
-        w.touch_pad_outen1()
-            .bits(0b0)
-            .touch_pad_outen2()
-            .bits(0b0)
-            .touch_pad_worken()
-            .bits(0b0)
+        // Disable all interrupts and touch pads
+        sens.sar_touch_enable().write(|w| unsafe {
+            w.touch_pad_outen1()
+                .bits(0b0)
+                .touch_pad_outen2()
+                .bits(0b0)
+                .touch_pad_worken()
+                .bits(0b0)
+        });
     });
 }
 
@@ -61,33 +68,51 @@ pub(super) fn apply_config(config: &Config) {
         .write(|w| w.touch_slp_timer_en().set_bit());
 }
 
-/// `TouchPin::set_touch` enables the pad.
-pub(super) fn add_pad(_touch_nr: u8) {}
+fn measurement_done() -> bool {
+    SENS::regs()
+        .sar_touch_ctrl2()
+        .read()
+        .touch_meas_done()
+        .bit_is_set()
+}
+
+pub(super) fn add_pad(touch_nr: u8) {
+    LOCK.lock(|| {
+        SENS::regs().sar_touch_enable().modify(|r, w| unsafe {
+            w.touch_pad_worken()
+                .bits(r.touch_pad_worken().bits() | (1 << touch_nr))
+        })
+    });
+
+    // The flag stays set from the last measurement, which may be from before the pad and the
+    // configuration. Wait for a measurement that starts after them: the flag clears when a
+    // measurement starts.
+    while !measurement_done() {}
+    while measurement_done() {}
+    while !measurement_done() {}
+}
 
 pub(super) fn remove_pad(touch_nr: u8) {
-    unlisten(touch_nr);
-    SENS::regs().sar_touch_enable().modify(|r, w| unsafe {
-        w.touch_pad_worken()
-            .bits(r.touch_pad_worken().bits() & !(1 << touch_nr))
+    LOCK.lock(|| {
+        set_listening(1 << touch_nr, false);
+        SENS::regs().sar_touch_enable().modify(|r, w| unsafe {
+            w.touch_pad_worken()
+                .bits(r.touch_pad_worken().bits() & !(1 << touch_nr))
+        });
     });
 }
 
 pub(super) fn try_read(touch_nr: u8) -> Option<u32> {
-    let sens = SENS::regs();
-    sens.sar_touch_ctrl2()
-        .read()
-        .touch_meas_done()
-        .bit_is_set()
-        .then(|| {
-            // Each register holds the readings of two pads.
-            let out = sens.sar_touch_out(touch_nr as usize / 2).read();
-            let value = if touch_nr.is_multiple_of(2) {
-                out.touch_meas_out0().bits()
-            } else {
-                out.touch_meas_out1().bits()
-            };
-            u32::from(value)
-        })
+    measurement_done().then(|| {
+        // Each register holds the readings of two pads.
+        let out = SENS::regs().sar_touch_out(touch_nr as usize / 2).read();
+        let value = if touch_nr.is_multiple_of(2) {
+            out.touch_meas_out0().bits()
+        } else {
+            out.touch_meas_out1().bits()
+        };
+        u32::from(value)
+    })
 }
 
 fn set_threshold(touch_nr: u8, threshold: u16) {
@@ -103,42 +128,36 @@ fn set_threshold(touch_nr: u8, threshold: u16) {
         });
 }
 
-pub(super) fn listen(touch_nr: u8, threshold: u16) {
-    set_threshold(touch_nr, threshold);
-    enable_interrupt(touch_nr);
-}
-
-fn enable_interrupt(touch_nr: u8) {
-    // enable touch interrupts
-    LPWR::regs().int_ena().write(|w| w.touch().set_bit());
-
-    SENS::regs().sar_touch_enable().modify(|r, w| unsafe {
-        w.touch_pad_outen1()
-            .bits(r.touch_pad_outen1().bits() | (1 << touch_nr))
-    });
-}
-
-pub(super) fn unlisten(touch_nr: u8) {
-    SENS::regs().sar_touch_enable().modify(|r, w| unsafe {
-        w.touch_pad_outen1()
-            .bits(r.touch_pad_outen1().bits() & !(1 << touch_nr))
-    });
-    if SENS::regs()
+fn listening_pads() -> u16 {
+    SENS::regs()
         .sar_touch_enable()
         .read()
         .touch_pad_outen1()
         .bits()
-        == 0
-    {
-        LPWR::regs().int_ena().write(|w| w.touch().clear_bit());
-    }
 }
 
-fn unlisten_all() {
-    SENS::regs()
-        .sar_touch_enable()
-        .modify(|_, w| unsafe { w.touch_pad_outen1().bits(0) });
-    LPWR::regs().int_ena().write(|w| w.touch().clear_bit());
+/// Adds or removes `pads` from the pads that raise the touch interrupt. The caller holds
+/// [`LOCK`].
+fn set_listening(pads: u16, listen: bool) {
+    SENS::regs().sar_touch_enable().modify(|r, w| unsafe {
+        let listening = r.touch_pad_outen1().bits();
+        w.touch_pad_outen1().bits(if listen {
+            listening | pads
+        } else {
+            listening & !pads
+        })
+    });
+    let any = listening_pads() != 0;
+    LPWR::regs().int_ena().modify(|_, w| w.touch().bit(any));
+}
+
+pub(super) fn listen(touch_nr: u8, threshold: u16) {
+    set_threshold(touch_nr, threshold);
+    LOCK.lock(|| set_listening(1 << touch_nr, true));
+}
+
+pub(super) fn unlisten(touch_nr: u8) {
+    LOCK.lock(|| set_listening(1 << touch_nr, false));
 }
 
 pub(super) fn clear_interrupt() {
@@ -147,7 +166,7 @@ pub(super) fn clear_interrupt() {
         .write(|w| w.touch().clear_bit_by_one());
     SENS::regs()
         .sar_touch_ctrl2()
-        .write(|w| w.touch_meas_en_clr().set_bit());
+        .modify(|_, w| w.touch_meas_en_clr().set_bit());
 }
 
 fn pins_touched() -> u16 {
@@ -174,9 +193,9 @@ pub(super) fn disable_interrupt() {
 }
 
 pub(super) async fn wait_for_touch(touch_nr: u8, threshold: u16) {
-    set_threshold(touch_nr, threshold);
-    enable_interrupt(touch_nr);
-    asynch::TouchFuture::new(touch_nr).await;
+    let touched = asynch::TouchFuture::new(touch_nr);
+    listen(touch_nr, threshold);
+    touched.await;
 }
 
 mod asynch {
@@ -193,7 +212,7 @@ mod asynch {
     static TOUCH_WAKERS: [AtomicWaker; NUM_TOUCH_PINS] =
         [const { AtomicWaker::new() }; NUM_TOUCH_PINS];
 
-    // Helper variable to store which pins need handling.
+    /// The pads that were touched since their [`TouchFuture`] was created.
     static TOUCHED_PINS: AtomicU16 = AtomicU16::new(0);
 
     #[must_use = "futures do nothing unless you `.await` or poll them"]
@@ -203,6 +222,8 @@ mod asynch {
 
     impl TouchFuture {
         pub(super) fn new(touch_nr: u8) -> Self {
+            // A dropped future can leave its pad marked as touched.
+            TOUCHED_PINS.fetch_and(!(1 << touch_nr), Ordering::Release);
             Self { touch_nr }
         }
     }
@@ -228,14 +249,20 @@ mod asynch {
     #[handler]
     #[ram]
     pub(super) fn handle_touch_interrupt() {
-        let touch_pads = pins_touched();
+        // Touched pads stop listening, so that they do not raise the interrupt again. Other pads
+        // keep listening, also if the interrupt was pending from before they listened.
+        let touched = LOCK.lock(|| {
+            let touched = pins_touched() & listening_pads();
+            set_listening(touched, false);
+            clear_interrupt();
+            touched
+        });
+
+        TOUCHED_PINS.fetch_or(touched, Ordering::Release);
         for (i, waker) in TOUCH_WAKERS.iter().enumerate() {
-            if touch_pads & (1 << i) != 0 {
+            if touched & (1 << i) != 0 {
                 waker.wake();
             }
         }
-        TOUCHED_PINS.store(touch_pads, Ordering::Relaxed);
-        clear_interrupt();
-        unlisten_all();
     }
 }

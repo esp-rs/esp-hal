@@ -18,15 +18,28 @@
 
 use hil_test as _;
 
-#[cfg(touch_version = "2")]
+#[cfg(touch_driver_supported)]
 #[embedded_test::tests(default_timeout = 3)]
 mod touch {
     use esp_hal::{
         delay::Delay,
+        gpio::{Input, InputConfig, Pull},
         peripherals::Peripherals,
         touch::{Config, Touch},
     };
     use hil_test::assert;
+
+    /// Returns a configuration whose readings are proportional to `scale`.
+    #[cfg(touch_version = "1")]
+    fn config(scale: u16) -> Config {
+        Config::default().with_measurement_duration(0x1000 * scale)
+    }
+
+    /// Returns a configuration whose readings are proportional to `scale`.
+    #[cfg(touch_version = "2")]
+    fn config(scale: u16) -> Config {
+        Config::default().with_charge_cycles(500 * scale)
+    }
 
     #[init]
     fn init() -> Peripherals {
@@ -34,33 +47,54 @@ mod touch {
     }
 
     #[test]
-    fn reading_is_proportional_to_charge_cycles(mut p: Peripherals) {
-        let (mut pin, _) = hil_test::common_test_pins!(p);
+    fn reading_is_proportional_to_the_configuration(mut p: Peripherals) {
+        let (mut pin, other_pin) = hil_test::common_test_pins!(p);
+        // The boards connect the two pins. On the ESP32, the other pin has a pull-down after
+        // reset, which stops the measurement.
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
 
-        let mut read = |charge_cycles| {
-            let config = Config::default().with_charge_cycles(charge_cycles);
-            let touch = Touch::new(p.TOUCH.reborrow(), config).unwrap();
+        let mut read = |scale| {
+            let touch = Touch::new(p.TOUCH.reborrow(), config(scale)).unwrap();
             touch.pad(pin.reborrow()).read()
         };
 
-        let short = read(500);
-        let long = read(1000);
+        let short = read(1);
+        let long = read(2);
 
         assert!(short > 0);
         assert!((long * 10 / short).abs_diff(20) <= 2);
     }
 
+    #[cfg(touch_version = "1")]
+    #[test]
+    fn first_reading_is_from_the_new_configuration(p: Peripherals) {
+        // The ESP32 board has no free second touch pin, so this test uses one pad.
+        let (mut pin, other_pin) = hil_test::common_test_pins!(p);
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
+        let mut touch = Touch::new(p.TOUCH, Config::default()).unwrap();
+
+        // A reading from the previous configuration differs by a factor of 2.
+        for scale in [1, 2, 1, 2] {
+            touch.apply_config(&config(scale)).unwrap();
+            let mut pad = touch.pad(pin.reborrow());
+
+            let first = pad.read();
+            Delay::new().delay_millis(50);
+            let settled = pad.read();
+
+            assert!(first.abs_diff(settled) * 10 < settled);
+        }
+    }
+
+    #[cfg(touch_version = "2")]
     #[test]
     fn first_reading_is_from_the_new_configuration(mut p: Peripherals) {
         let (mut pin, _) = hil_test::common_test_pins!(p);
         let mut touch = Touch::new(p.TOUCH, Config::default()).unwrap();
 
         // A reading from the previous configuration differs by a factor of 2.
-        for (charge_cycles, low_pad_first) in
-            [(500, true), (1000, true), (500, false), (1000, false)]
-        {
-            let config = Config::default().with_charge_cycles(charge_cycles);
-            touch.apply_config(&config).unwrap();
+        for (scale, low_pad_first) in [(1, true), (2, true), (1, false), (2, false)] {
+            touch.apply_config(&config(scale)).unwrap();
             // On the ESP32-S2, the scan-done flag also rises before pad 14, the last pad.
             // A restarted scan continues at the pad where it stopped, which skips a new lower pad.
             let (mut low_pad, mut high_pad) = if low_pad_first {
@@ -79,6 +113,50 @@ mod touch {
                 assert!(first.abs_diff(settled) * 10 < settled);
             }
         }
+    }
+
+    #[cfg(touch_version = "1")]
+    #[test]
+    fn interrupt_follows_the_threshold(p: Peripherals) {
+        let (pin, _) = hil_test::common_test_pins!(p);
+        let touch = Touch::new(p.TOUCH, Config::default()).unwrap();
+        let mut pad = touch.pad(pin);
+
+        // With `ThresholdMode::LessThan`, no reading is below 0, and every reading is below
+        // `u16::MAX`.
+        pad.listen(0);
+        Delay::new().delay_millis(50);
+        assert!(!pad.is_interrupt_set());
+
+        pad.listen(u16::MAX);
+        while !pad.is_interrupt_set() {}
+
+        pad.clear_interrupt();
+        pad.unlisten();
+    }
+}
+
+#[cfg(touch_version = "1")]
+#[embedded_test::tests(default_timeout = 3, executor = hil_test::Executor::new())]
+mod touch_async {
+    use esp_hal::{
+        peripherals::Peripherals,
+        touch::{Config, Touch},
+    };
+
+    #[init]
+    async fn init() -> Peripherals {
+        esp_hal::init(esp_hal::Config::default())
+    }
+
+    #[test]
+    async fn wait_for_touch_ends_below_the_threshold(p: Peripherals) {
+        let (pin, _) = hil_test::common_test_pins!(p);
+        let touch = Touch::new(p.TOUCH, Config::default()).unwrap().into_async();
+        let mut pad = touch.pad(pin);
+
+        // With `ThresholdMode::LessThan`, every reading is below `u16::MAX`.
+        pad.wait_for_touch(u16::MAX).await;
     }
 }
 
