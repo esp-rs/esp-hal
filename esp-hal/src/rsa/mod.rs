@@ -154,7 +154,11 @@ impl Drop for RsaGuard {
                     .rsa_pd_ctrl()
                     .modify(|_, w| w.rsa_pd().set_bit());
             }
-            esp32s31 => {}
+            esp32s31 => {
+                SYSTEM::regs()
+                    .rsa_mem_lp_ctrl()
+                    .modify(|_, w| w.rsa_mem_lp_en().set_bit());
+            }
             _ => {
                 SYSTEM::regs().rsa_pd_ctrl().modify(|_, w| {
                     w.rsa_mem_force_pd().clear_bit();
