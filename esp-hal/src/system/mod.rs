@@ -375,7 +375,11 @@ pub fn software_reset_to_download_mode() -> ! {
         any(esp32c2, esp32c3, esp32s3) => crate::peripherals::LPWR::regs()
             .option1()
             .modify(|_, w| w.force_download_boot().set_bit()),
-        any(esp32c5, esp32c6, esp32c61, esp32h2, esp32h4) => crate::peripherals::LP_AON::regs()
+        // 0b01 selects the UART/USB download mode, 0b10 the UART/SDIO download mode.
+        esp32c5 => crate::peripherals::LP_AON::regs()
+            .sys_cfg()
+            .modify(|_, w| w.force_download_boot().set(0b01)),
+        any(esp32c6, esp32c61, esp32h2, esp32h4) => crate::peripherals::LP_AON::regs()
             .sys_cfg()
             .modify(|_, w| w.force_download_boot().set_bit()),
         any(esp32p4, esp32s31) => crate::peripherals::LP_SYS::regs()
