@@ -116,6 +116,6 @@ touch! {
     // Touch channel 8 is GPIO33 and channel 9 is GPIO32, but the hardware swaps the register
     // fields of the two channels.
     // See https://github.com/espressif/esp-idf/blob/63cfb033de58a1436ca6311704ac0d6b4269fe99/components/esp_hal_touch_sens/esp32/include/hal/touch_sensor_ll.h#L35-L38.
-    (9, GPIO33)
     (8, GPIO32)
+    (9, GPIO33)
 }

@@ -85,10 +85,12 @@ pub(super) fn add_pad(touch_nr: u8) {
     });
 
     // The flag stays set from the last measurement, which may be from before the pad and the
-    // configuration. Wait for a measurement that starts after them: the flag clears when a
-    // measurement starts.
+    // configuration.
+    // A running measurement started before this call, so let it end.
     while !measurement_done() {}
+    // Wait for the next measurement to start.
     while measurement_done() {}
+    // Wait for that measurement to end.
     while !measurement_done() {}
 }
 
