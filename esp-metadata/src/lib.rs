@@ -949,6 +949,20 @@ This pin may be available with certain limitations. Check your hardware to make 
             }
         }
 
+        if let Some(sdmmc) = self.device.peri_config.sdmmc.as_ref()
+            && sdmmc.support_status.is_supported()
+        {
+            for index in 0..sdmmc.slot_config.len() {
+                let name = format_ident!("SDMMC_SLOT{index}");
+                let singleton_doc = format!("SDMMC slot {index}.");
+                let tokens = quote! {
+                    #[doc = #singleton_doc] #name <= virtual ()
+                };
+                all_peripherals.push(quote! { @peri_type #tokens (unstable) });
+                singleton_peripherals.push(unstable_singleton(&quote! {}, &name));
+            }
+        }
+
         if let Some(rmt) = self.device.peri_config.rmt.as_ref()
             && rmt.support_status.is_supported()
         {
