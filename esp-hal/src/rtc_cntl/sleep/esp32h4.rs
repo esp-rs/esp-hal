@@ -9,7 +9,6 @@ use crate::{
             HpAnalog,
             HpSysCntlReg,
             HpSysPower,
-            ICG_FUNC_ENA_HPCORE,
             LP_CALI_DBIAS,
             LpAnalog,
             LpSysPower,
@@ -775,13 +774,11 @@ impl RtcSleepConfig {
         }
 
         // JTAG needs the HP core clock, which costs current, so only an attached debugger keeps it.
-        let icg_func =
-            if self.keep_usb_serial_jtag_connected && crate::debugger::debugger_connected() {
-                ICG_FUNC_ENA_HPCORE
-            } else {
-                0
-            };
-        super::pmu_common::configure_hp_sleep_clocks(icg_func, self.keep_usb_serial_jtag_connected);
+        super::pmu_common::configure_hp_sleep_clocks(
+            0,
+            self.keep_usb_serial_jtag_connected,
+            self.keep_usb_serial_jtag_connected && crate::debugger::debugger_connected(),
+        );
 
         param.apply();
 

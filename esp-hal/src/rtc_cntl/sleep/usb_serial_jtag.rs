@@ -159,7 +159,7 @@ fn disconnect() -> Disconnected {
         w.dp_pullup().clear_bit();
         w.dm_pullup().clear_bit()
     });
-    let pad_pullups = pad_enabled.then(pads).flatten().map(|pads| {
+    let pad_pullups = pads().filter(|_| pad_enabled).map(|pads| {
         pads.map(|pad| {
             let reg = crate::gpio::io_mux_reg(pad);
             let pullup = reg.read().fun_wpu().bit();
