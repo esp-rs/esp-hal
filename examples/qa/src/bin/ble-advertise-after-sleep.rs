@@ -4,7 +4,6 @@
 
 //% FEATURES: esp-radio esp-radio/ble esp-radio/unstable esp-hal/unstable
 //% CHIP_FILTER: bt_driver_supported && sleep_driver_supported
-//% ENV-IF(esp32c3 || esp32s3): ESP_HAL_CONFIG_KEEP_USB_SERIAL_JTAG_CONNECTED=false
 
 #![no_std]
 #![no_main]
@@ -108,7 +107,7 @@ async fn main(_s: Spawner) {
             lpwr.set_wakeup_deadline(
                 esp_hal::time::Instant::now() + esp_hal::time::Duration::from_secs(SLEEP_SECS),
             );
-            lpwr.sleep_light(RtcSleepConfig::default());
+            lpwr.sleep_light(light_sleep_config());
 
             log::info!(
                 "[iter {iteration}] woke up - scan for \"TrouBLE\" now: on an affected C6 it will \
@@ -182,4 +181,16 @@ async fn advertise<'values, 'server, C: Controller>(
     info!("[ble][adv] advertising");
     let conn = advertiser.accept().await?.with_attribute_server(server)?;
     Ok(conn)
+}
+
+/// Returns the configuration of the light sleeps of this program.
+///
+/// The ESP32-C3 and ESP32-S3 refuse light sleep while a USB host is connected, so the light sleep
+/// disconnects USB Serial/JTAG there.
+fn light_sleep_config() -> RtcSleepConfig {
+    #[allow(unused_mut)]
+    let mut config = RtcSleepConfig::default();
+    #[cfg(any(esp32c3, esp32s3))]
+    config.set_keep_usb_serial_jtag(false);
+    config
 }
