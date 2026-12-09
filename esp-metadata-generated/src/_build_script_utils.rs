@@ -7694,7 +7694,7 @@ impl Chip {
                         (
                             "dram",
                             MemoryRegion {
-                                address_range: 0x4FF40000..0x4FFC0000,
+                                address_range: 0x4FF00000..0x4FFC0000,
                             },
                         ),
                         (
