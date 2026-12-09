@@ -1219,6 +1219,7 @@ where
             .pending_in_interrupts()
             .contains(DmaRxInterrupt::DescriptorError)
         {
+            self.stop_transfer();
             Err(DmaError::DescriptorError)
         } else {
             Ok(())
@@ -1227,6 +1228,7 @@ where
 
     pub(crate) fn stop_transfer(&mut self) {
         self.rx_impl.stop();
+        self.rx_impl.reset();
         self.end_transfer();
     }
 
@@ -1479,6 +1481,7 @@ where
             .pending_out_interrupts()
             .contains(DmaTxInterrupt::DescriptorError)
         {
+            self.stop_transfer();
             Err(DmaError::DescriptorError)
         } else {
             Ok(())
@@ -1487,6 +1490,7 @@ where
 
     pub(crate) fn stop_transfer(&mut self) {
         self.tx_impl.stop();
+        self.tx_impl.reset();
         self.end_transfer();
     }
 
