@@ -1,12 +1,10 @@
-# Migration Guide from 1.0.0 to {{currentVersion}}
-
-## wifi
-
-### data and len exclude FCS and are empty for miscellaneous or receive-error callbacks. 
-
-Remove caller-side FCS subtraction.
+# Migration Guide from 1.0.0-beta.2 to 1.0.0-rc.0
 
 ## Wi-Fi
+
+### Sniffer `data` and `len` exclude FCS and are empty for miscellaneous or receive-error callbacks
+
+Remove caller-side FCS subtraction.
 
 ### Default country is now world safe mode
 
@@ -26,8 +24,6 @@ Previously every country allowed channels 1-13 and IEEE 802.11d was disabled. Th
 let config = ControllerConfig::default()
     .with_country_info(CountryInfo::from(*b"US").with_ieee80211d_enabled(false));
 ```
-
-## Wi-Fi
 
 ### `AccessPointInfo` moved to `scan` module
 
