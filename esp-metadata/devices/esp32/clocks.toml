@@ -197,12 +197,14 @@ peripheral_clocks = { templates = [
     { name = "clk_en_field", value = "{{peripheral}}_clk_en" },
     { name = "rst_register", value = "{{reg_group}}_rst_en" },
     { name = "rst_field", value = "{{peripheral}}_rst" },
+    # The PAC has no fields for Secure Boot (bit 3, mask 0x08) or Digital Signature (bit 4, mask 0x10).
+    { name = "crypto_rst_template", value = "{{control}}::regs().peri_rst_en().modify(|r, w| { if !reset { unsafe { w.bits(r.bits() & !{{crypto_parent_rst}}) }; } w.{{rst_field}}().bit(reset) });" },
     # {{peripheral}} is derived automatically (e.g. SpiDma -> spi_dma)
 ], peripheral_clocks = [
     # TODO: peripheral_clocks are implicit APB clock gates, we will need to tie them into the system to track APB use.
-    { name = "Aes", template_params = { reg_group = "peri", peripheral = "crypto_aes" } },
-    { name = "Rsa", template_params = { reg_group = "peri", peripheral = "crypto_rsa" } },
-    { name = "Sha", template_params = { reg_group = "peri", peripheral = "crypto_sha" } },
+    { name = "Aes", template_params = { reg_group = "peri", peripheral = "crypto_aes", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = "0x18" } },
+    { name = "Rsa", template_params = { reg_group = "peri", peripheral = "crypto_rsa", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = "0x10" } },
+    { name = "Sha", template_params = { reg_group = "peri", peripheral = "crypto_sha", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = "0x08" } },
 
     { name = "Emac", template_params = { reg_group = "wifi" } },
     { name = "SdioHost", template_params = { reg_group = "wifi" } },
