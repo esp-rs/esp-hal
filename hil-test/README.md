@@ -219,18 +219,19 @@ If the test is supported by all the targets, you can omit the header. See [`xtas
 ## Serial tests
 
 probe-rs cannot run a test that stops the JTAG link or resets the chip, for example a sleep test.
-Such a test is a plain `#[main]` program with the `serial-test` feature, and reports its result on
+Such a test is a plain `#[main]` program with `//% SERIAL-TEST: true`, and reports its result on
 UART0:
 
 ```rust
-//% FEATURES: unstable serial-test
+//% SERIAL-TEST: true
+//% FEATURES: unstable
 
 #[esp_hal::main]
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
     hil_test::init_logger!(peripherals);
     // ...
-    assert!(ok, "what went wrong");
+    hil_test::assert!(ok, "what went wrong");
     hil_test::pass()
 }
 ```

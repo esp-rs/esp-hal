@@ -360,11 +360,31 @@ pub fn tests(
             .with_context(|| format!("Failed to write {}", path.display()))?;
     }
 
+    if let CargoAction::Build(Some(out_dir)) = &action {
+        let chip_dir = out_dir.join(chip.to_string());
+        // The ELFs of earlier builds stay in the directory.
+        let mut serial_tests = super::run::load_names(&chip_dir, SERIAL_TESTS_FILENAME)?;
+        serial_tests.extend(
+            built_artifacts
+                .iter()
+                .filter(|artifact| artifact_meta[*artifact].is_serial_test())
+                .cloned(),
+        );
+        if !serial_tests.is_empty() {
+            let path = chip_dir.join(SERIAL_TESTS_FILENAME);
+            std::fs::write(&path, serde_json::to_string(&serial_tests)?)
+                .with_context(|| format!("Failed to write {}", path.display()))?;
+        }
+    }
+
     Ok(())
 }
 
 /// Lists the selectors that `elfs` may leave unmatched, because they have no test for the chip.
 pub(crate) const SKIPPED_SELECTORS_FILENAME: &str = "skipped-selectors.json";
+
+/// Lists the tests that `elfs` runs with the serial test runner.
+pub(crate) const SERIAL_TESTS_FILENAME: &str = "serial-tests.json";
 
 const RADIO_ELF_MANIFEST_FILENAME: &str = "radio-elfs.json";
 

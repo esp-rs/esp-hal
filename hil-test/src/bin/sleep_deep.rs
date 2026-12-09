@@ -9,7 +9,8 @@
 // Off until the serial test runner works on the CI runners. Then the filter is:
 // sleep_deep_sleep && sleep_has_wakeup_source_timer && !esp32
 //% CHIP_FILTER: false
-//% FEATURES: unstable serial-test
+//% SERIAL-TEST: true
+//% FEATURES: unstable
 
 #![no_std]
 #![no_main]
@@ -47,15 +48,18 @@ fn main() -> ! {
     }
 
     let cause = wakeup_cause();
-    assert!(
+    hil_test::assert!(
         cause.contains(WakeupSource::Timer),
-        "deep sleep woke on {cause:?}"
+        "deep sleep woke on {}",
+        cause
     );
     // The RTC timer starts at the reset of the runner and runs through the sleep.
     let since_reset = rtc.time_since_power_up();
-    assert!(
+    hil_test::assert!(
         since_reset >= SLEEP_LENGTH,
-        "deep sleep woke {since_reset} after the reset, the sleep was {SLEEP_LENGTH}"
+        "deep sleep woke {} after the reset, the sleep was {}",
+        since_reset,
+        SLEEP_LENGTH
     );
 
     hil_test::pass()

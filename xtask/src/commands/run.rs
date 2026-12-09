@@ -10,7 +10,7 @@ use clap::Args;
 use serde::Deserialize;
 use strum::IntoEnumIterator as _;
 
-use super::tests::SKIPPED_SELECTORS_FILENAME;
+use super::tests::{SERIAL_TESTS_FILENAME, SKIPPED_SELECTORS_FILENAME};
 use crate::{
     Package,
     cargo::{CargoAction, CargoArgsBuilder},
@@ -162,7 +162,6 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
     let mut filter_matched = vec![false; filters.len()];
 
     let mut elfs = Vec::<(String, PathBuf)>::new();
-    let mut serial_tests = HashSet::new();
     for entry in fs::read_dir(&args.path)
         .with_context(|| format!("Failed to read {}", args.path.display()))?
     {
@@ -174,6 +173,7 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
         if path.file_name().is_some_and(|name| {
             name == std::ffi::OsStr::new(RADIO_ELF_MANIFEST_FILENAME)
                 || name == std::ffi::OsStr::new(SKIPPED_SELECTORS_FILENAME)
+                || name == std::ffi::OsStr::new(SERIAL_TESTS_FILENAME)
         }) {
             continue;
         }
@@ -184,11 +184,9 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
             .unwrap()
             .to_string_lossy()
             .to_string();
-        if crate::serial_runner::is_serial_test(&path)? {
-            serial_tests.insert(elf_name.clone());
-        }
         elfs.push((elf_name, path));
     }
+    let serial_tests = load_names(&args.path, SERIAL_TESTS_FILENAME)?;
     // A serial test that fails can leave the chip asleep, where probe-rs cannot reach it.
     elfs.sort_by_key(|(name, _)| (serial_tests.contains(name), name.clone()));
 
@@ -334,7 +332,7 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
         .filter(|(_, matched)| !**matched)
         .map(|(filter, _)| filter.raw.as_str())
         .collect::<Vec<_>>();
-    let skipped_selectors = load_skipped_selectors(&args.path)?;
+    let skipped_selectors = load_names(&args.path, SKIPPED_SELECTORS_FILENAME)?;
     let (skipped, unmatched): (Vec<_>, Vec<_>) = unmatched.into_iter().partition(|raw| {
         let raw = raw.to_lowercase();
         skipped_selectors
@@ -453,16 +451,16 @@ fn load_radio_test_manifest(path: &Path) -> Result<Option<HashMap<String, RadioE
     Ok(Some(by_artifact))
 }
 
-fn load_skipped_selectors(path: &Path) -> Result<HashSet<String>> {
-    let skipped_path = path.join(SKIPPED_SELECTORS_FILENAME);
-    if !skipped_path.exists() {
+pub(crate) fn load_names(path: &Path, file_name: &str) -> Result<HashSet<String>> {
+    let list_path = path.join(file_name);
+    if !list_path.exists() {
         return Ok(HashSet::new());
     }
 
-    let content = fs::read_to_string(&skipped_path)
-        .with_context(|| format!("Failed to read {}", skipped_path.display()))?;
+    let content = fs::read_to_string(&list_path)
+        .with_context(|| format!("Failed to read {}", list_path.display()))?;
     serde_json::from_str(&content)
-        .with_context(|| format!("Failed to parse {}", skipped_path.display()))
+        .with_context(|| format!("Failed to parse {}", list_path.display()))
 }
 
 fn resolve_harness_binary_path(elfs: &[(String, PathBuf)], harness_name: &str) -> Option<PathBuf> {

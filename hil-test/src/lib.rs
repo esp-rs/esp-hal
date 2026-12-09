@@ -79,28 +79,21 @@ macro_rules! init_logger {
 /// Both report through the logger, so call [`init_logger!`] first.
 #[cfg(feature = "serial-test")]
 pub fn pass() -> ! {
-    hil_test_report(format_args!("PASS"))
+    defmt::println!("HIL-TEST-RESULT: PASS");
+    loop {}
 }
 
 #[cfg(feature = "serial-test")]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
-    // `{info}` puts the message on a second line, and the runner reads one line.
-    match info.location() {
-        Some(location) => hil_test_report(format_args!(
-            "FAIL: panicked at {location}: {}",
-            info.message()
-        )),
-        None => hil_test_report(format_args!("FAIL: panicked: {}", info.message())),
-    }
+    defmt::error!("{}", info);
+    fail()
 }
 
-/// xtask finds the serial tests by this symbol.
 #[cfg(feature = "serial-test")]
-#[unsafe(no_mangle)]
-#[inline(never)]
-fn hil_test_report(result: core::fmt::Arguments<'_>) -> ! {
-    defmt::println!("HIL-TEST-RESULT: {}", defmt::Display2Format(&result));
+#[defmt::panic_handler]
+fn fail() -> ! {
+    defmt::println!("HIL-TEST-RESULT: FAIL");
     loop {}
 }
 
@@ -135,26 +128,25 @@ unsafe impl defmt::Logger for Logger {
     unsafe fn write(_bytes: &[u8]) {}
 }
 
-// The defmt macros don't pass their message to the panic handler, which a serial test reports.
-#[cfg(all(feature = "defmt", not(feature = "serial-test")))]
+#[cfg(feature = "defmt")]
 #[macro_export]
 macro_rules! assert {
     ($($t:tt)*) => { defmt::assert!($($t)*) }
 }
 
-#[cfg(all(feature = "defmt", not(feature = "serial-test")))]
+#[cfg(feature = "defmt")]
 #[macro_export]
 macro_rules! assert_eq {
     ($($t:tt)*) => { defmt::assert_eq!($($t)*) }
 }
 
-#[cfg(all(feature = "defmt", not(feature = "serial-test")))]
+#[cfg(feature = "defmt")]
 #[macro_export]
 macro_rules! assert_ne {
     ($($t:tt)*) => { defmt::assert_ne!($($t)*) }
 }
 
-#[cfg(all(feature = "defmt", not(feature = "serial-test")))]
+#[cfg(feature = "defmt")]
 #[macro_export]
 macro_rules! assert_matches {
     ($left:expr, $pattern:pat $(if $guard:expr)? $(,)?) => {
@@ -171,25 +163,25 @@ macro_rules! panic {
     ($($t:tt)*) => { defmt::panic!($($t)*) }
 }
 
-#[cfg(any(not(feature = "defmt"), feature = "serial-test"))]
+#[cfg(not(feature = "defmt"))]
 #[macro_export]
 macro_rules! assert {
     ($($t:tt)*) => { ::core::assert!($($t)*) }
 }
 
-#[cfg(any(not(feature = "defmt"), feature = "serial-test"))]
+#[cfg(not(feature = "defmt"))]
 #[macro_export]
 macro_rules! assert_eq {
     ($($t:tt)*) => { ::core::assert_eq!($($t)*) }
 }
 
-#[cfg(any(not(feature = "defmt"), feature = "serial-test"))]
+#[cfg(not(feature = "defmt"))]
 #[macro_export]
 macro_rules! assert_ne {
     ($($t:tt)*) => { ::core::assert_ne!($($t)*) }
 }
 
-#[cfg(any(not(feature = "defmt"), feature = "serial-test"))]
+#[cfg(not(feature = "defmt"))]
 #[macro_export]
 macro_rules! assert_matches {
     ($($t:tt)*) => { ::core::assert_matches!($($t)*) }

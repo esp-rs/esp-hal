@@ -4,7 +4,8 @@
 //! (GPIO12) high, so after a reset the ROM powers the flash at 1.8 V and can't boot.
 
 //% CHIP_FILTER: esp32c2 || esp32c6 || esp32s3
-//% FEATURES: unstable serial-test
+//% SERIAL-TEST: true
+//% FEATURES: unstable
 
 #![no_std]
 #![no_main]

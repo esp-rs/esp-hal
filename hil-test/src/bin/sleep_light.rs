@@ -8,7 +8,8 @@
 // Off until the serial test runner works on the CI runners. Then the filter is:
 // sleep_light_sleep && sleep_has_wakeup_source_timer && !esp32
 //% CHIP_FILTER: false
-//% FEATURES: unstable serial-test
+//% SERIAL-TEST: true
+//% FEATURES: unstable
 
 #![no_std]
 #![no_main]
@@ -42,15 +43,20 @@ fn main() -> ! {
         let result = lpwr.sleep_light(RtcSleepConfig::default());
         let slept = Instant::now() - start;
 
-        assert_eq!(result, LightSleep::Ended, "light sleep {n}");
-        assert!(
+        hil_test::assert_eq!(result, LightSleep::Ended, "light sleep {}", n);
+        hil_test::assert!(
             SLEEP_LENGTH * 9 / 10 <= slept && slept <= SLEEP_LENGTH * 3 / 2,
-            "light sleep {n} returned after {slept} of {SLEEP_LENGTH}"
+            "light sleep {} returned after {} of {}",
+            n,
+            slept,
+            SLEEP_LENGTH
         );
         let cause = wakeup_cause();
-        assert!(
+        hil_test::assert!(
             cause.contains(WakeupSource::Timer),
-            "light sleep {n} woke on {cause:?}"
+            "light sleep {} woke on {}",
+            n,
+            cause
         );
     }
 

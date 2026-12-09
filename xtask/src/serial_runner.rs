@@ -3,22 +3,18 @@
 //! and reads their result on UART0.
 
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
 
 use anyhow::{Context as _, Result, bail};
-use object::Object as _;
 
 use crate::metadata::Chip;
 
 /// `hil-test` prints the result after this prefix.
 const RESULT_MARKER: &str = "HIL-TEST-RESULT:";
-
-/// Only the serial tests have this function of `hil-test`.
-const REPORT_SYMBOL: &str = "hil_test_report";
+const PASS: &str = "HIL-TEST-RESULT: PASS";
 
 /// The time to flash the test and get its result.
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -27,14 +23,6 @@ const PARK_TIMEOUT: Duration = Duration::from_secs(30);
 /// The app offset of the default espflash partition table, and the sector with the app header.
 const APP_OFFSET: &str = "0x10000";
 const APP_HEADER_LENGTH: &str = "0x1000";
-
-/// Returns whether `elf` is a serial test.
-pub fn is_serial_test(elf: &Path) -> Result<bool> {
-    let data = fs::read(elf).with_context(|| format!("Failed to read {}", elf.display()))?;
-    let file = object::File::parse(&*data)
-        .with_context(|| format!("Failed to parse {}", elf.display()))?;
-    Ok(file.symbol_by_name(REPORT_SYMBOL).is_some())
-}
 
 /// Runs the serial test `name` on `chip` `repeat` times. Skips it if no UART bridge has the chip.
 ///
@@ -98,17 +86,8 @@ fn run(elf: &Path, chip: Chip, port: &str) -> Result<()> {
     });
     let _ = espflash.kill();
     let _ = espflash.wait();
-    result_of(&line.context("The test reported no result")?)
-}
-
-/// Returns the result in `line`, with the reason of a failure.
-fn result_of(line: &str) -> Result<()> {
-    let result = line
-        .split_once(RESULT_MARKER)
-        .map_or(line, |(_, result)| result)
-        .trim();
-    if result != "PASS" {
-        bail!("{}", result.trim_start_matches("FAIL:").trim());
+    if !line.context("The test reported no result")?.contains(PASS) {
+        bail!("The test reported a failure, see its log");
     }
     Ok(())
 }
@@ -163,20 +142,4 @@ fn detach(command: &mut Command) {
 
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     command.creation_flags(DETACHED_PROCESS);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_the_result() {
-        assert!(result_of("0.001 INFO HIL-TEST-RESULT: PASS").is_ok());
-        assert_eq!(
-            result_of("HIL-TEST-RESULT: FAIL: light sleep 3 was refused")
-                .unwrap_err()
-                .to_string(),
-            "light sleep 3 was refused"
-        );
-    }
 }
