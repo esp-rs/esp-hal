@@ -1504,17 +1504,24 @@ mod sdmmc_slot_drop {
     fn dropped_slot_disconnects_its_pins() {
         let peripherals = esp_hal::init(esp_hal::Config::default());
 
-        let (cmd, _) = hil_test::common_test_pins!(peripherals);
+        let (mut cmd, _) = hil_test::common_test_pins!(peripherals);
         let cmd_pin = cmd.number();
 
         let controller = SdHostController::new(peripherals.SDHOST, Config::default()).unwrap();
         // Slot 1 uses the GPIO matrix on each chip that has one.
+        let mut slot_peri = peripherals.SDMMC_SLOT1;
         let slot = controller
-            .slot::<1>(SlotConfig::default())
-            .unwrap()
-            .with_cmd(cmd);
+            .slot(slot_peri.reborrow(), SlotConfig::default())
+            .with_cmd(cmd.reborrow());
         assert!(!is_plain_gpio_output(cmd_pin));
 
+        core::mem::drop(slot);
+        assert!(is_plain_gpio_output(cmd_pin));
+
+        let slot = controller
+            .slot(slot_peri.reborrow(), SlotConfig::default())
+            .with_cmd(cmd.reborrow());
+        assert!(!is_plain_gpio_output(cmd_pin));
         core::mem::drop(slot);
         assert!(is_plain_gpio_output(cmd_pin));
     }
@@ -1576,8 +1583,10 @@ mod sdmmc {
             SdHostController::new(peripherals.SDHOST, Config::default()).unwrap()
         );
         let slot = controller
-            .slot::<0>(SlotConfig::default().with_input_delay_phase(DelayPhase::_0))
-            .unwrap()
+            .slot(
+                peripherals.SDMMC_SLOT0,
+                SlotConfig::default().with_input_delay_phase(DelayPhase::_0),
+            )
             .with_clk(peripherals.GPIO43)
             .with_cmd(peripherals.GPIO44)
             .with_data0(peripherals.GPIO39)

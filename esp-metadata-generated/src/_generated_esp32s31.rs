@@ -7761,6 +7761,9 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((@ peri_type #[doc = "DAC1 peripheral singleton"]
         DAC1 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
         "DAC2 peripheral singleton"] DAC2 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "SDMMC slot 0."] SDMMC_SLOT0 <=
+        virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
+        "SDMMC slot 1."] SDMMC_SLOT1 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "RMT channel 0. Transmit only."]
         RMT_CH0 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
         = "RMT channel 1. Transmit only."] RMT_CH1 <= virtual() (unstable)));
@@ -8032,6 +8035,8 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((PCNT1_UNIT3(unstable)));
         _for_each_inner_peripheral!((DAC1(unstable)));
         _for_each_inner_peripheral!((DAC2(unstable)));
+        _for_each_inner_peripheral!((SDMMC_SLOT0(unstable)));
+        _for_each_inner_peripheral!((SDMMC_SLOT1(unstable)));
         _for_each_inner_peripheral!((RMT_CH0(unstable)));
         _for_each_inner_peripheral!((RMT_CH1(unstable)));
         _for_each_inner_peripheral!((RMT_CH2(unstable)));
@@ -8361,7 +8366,9 @@ macro_rules! for_each_peripheral {
         (unstable)), (@ peri_type #[doc = "PCNT1_UNIT3 peripheral singleton"] PCNT1_UNIT3
         <= virtual() (unstable)), (@ peri_type #[doc = "DAC1 peripheral singleton"] DAC1
         <= virtual() (unstable)), (@ peri_type #[doc = "DAC2 peripheral singleton"] DAC2
-        <= virtual() (unstable)), (@ peri_type #[doc = "RMT channel 0. Transmit only."]
+        <= virtual() (unstable)), (@ peri_type #[doc = "SDMMC slot 0."] SDMMC_SLOT0 <=
+        virtual() (unstable)), (@ peri_type #[doc = "SDMMC slot 1."] SDMMC_SLOT1 <=
+        virtual() (unstable)), (@ peri_type #[doc = "RMT channel 0. Transmit only."]
         RMT_CH0 <= virtual() (unstable)), (@ peri_type #[doc =
         "RMT channel 1. Transmit only."] RMT_CH1 <= virtual() (unstable)), (@ peri_type
         #[doc = "RMT channel 2. Transmit only."] RMT_CH2 <= virtual() (unstable)), (@
@@ -8545,7 +8552,8 @@ macro_rules! for_each_peripheral {
         (DMA2D_RX_CH1(unstable)), (DMA2D_RX_CH2(unstable)), (PCNT0_UNIT0(unstable)),
         (PCNT0_UNIT1(unstable)), (PCNT0_UNIT2(unstable)), (PCNT0_UNIT3(unstable)),
         (PCNT1_UNIT0(unstable)), (PCNT1_UNIT1(unstable)), (PCNT1_UNIT2(unstable)),
-        (PCNT1_UNIT3(unstable)), (DAC1(unstable)), (DAC2(unstable)), (RMT_CH0(unstable)),
+        (PCNT1_UNIT3(unstable)), (DAC1(unstable)), (DAC2(unstable)),
+        (SDMMC_SLOT0(unstable)), (SDMMC_SLOT1(unstable)), (RMT_CH0(unstable)),
         (RMT_CH1(unstable)), (RMT_CH2(unstable)), (RMT_CH3(unstable)),
         (RMT_CH4(unstable)), (RMT_CH5(unstable)), (RMT_CH6(unstable)),
         (RMT_CH7(unstable)), (SDM_CH0(unstable)), (SDM_CH1(unstable)),

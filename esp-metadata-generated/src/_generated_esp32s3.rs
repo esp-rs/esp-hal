@@ -6331,6 +6331,9 @@ macro_rules! for_each_peripheral {
         "PCNT0_UNIT2 peripheral singleton"] PCNT0_UNIT2 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc =
         "PCNT0_UNIT3 peripheral singleton"] PCNT0_UNIT3 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "SDMMC slot 0."] SDMMC_SLOT0 <=
+        virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
+        "SDMMC slot 1."] SDMMC_SLOT1 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "RMT channel 0. Transmit only."]
         RMT_CH0 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
         = "RMT channel 1. Transmit only."] RMT_CH1 <= virtual() (unstable)));
@@ -6520,6 +6523,8 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((PCNT0_UNIT1(unstable)));
         _for_each_inner_peripheral!((PCNT0_UNIT2(unstable)));
         _for_each_inner_peripheral!((PCNT0_UNIT3(unstable)));
+        _for_each_inner_peripheral!((SDMMC_SLOT0(unstable)));
+        _for_each_inner_peripheral!((SDMMC_SLOT1(unstable)));
         _for_each_inner_peripheral!((RMT_CH0(unstable)));
         _for_each_inner_peripheral!((RMT_CH1(unstable)));
         _for_each_inner_peripheral!((RMT_CH2(unstable)));
@@ -6809,6 +6814,8 @@ macro_rules! for_each_peripheral {
         (unstable)), (@ peri_type #[doc = "PCNT0_UNIT2 peripheral singleton"] PCNT0_UNIT2
         <= virtual() (unstable)), (@ peri_type #[doc =
         "PCNT0_UNIT3 peripheral singleton"] PCNT0_UNIT3 <= virtual() (unstable)), (@
+        peri_type #[doc = "SDMMC slot 0."] SDMMC_SLOT0 <= virtual() (unstable)), (@
+        peri_type #[doc = "SDMMC slot 1."] SDMMC_SLOT1 <= virtual() (unstable)), (@
         peri_type #[doc = "RMT channel 0. Transmit only."] RMT_CH0 <= virtual()
         (unstable)), (@ peri_type #[doc = "RMT channel 1. Transmit only."] RMT_CH1 <=
         virtual() (unstable)), (@ peri_type #[doc = "RMT channel 2. Transmit only."]
@@ -6936,34 +6943,34 @@ macro_rules! for_each_peripheral {
         (DMA_CH0(unstable)), (DMA_CH1(unstable)), (DMA_CH2(unstable)),
         (DMA_CH3(unstable)), (DMA_CH4(unstable)), (PCNT0_UNIT0(unstable)),
         (PCNT0_UNIT1(unstable)), (PCNT0_UNIT2(unstable)), (PCNT0_UNIT3(unstable)),
-        (RMT_CH0(unstable)), (RMT_CH1(unstable)), (RMT_CH2(unstable)),
-        (RMT_CH3(unstable)), (RMT_CH4(unstable)), (RMT_CH5(unstable)),
-        (RMT_CH6(unstable)), (RMT_CH7(unstable)), (SDM_CH0(unstable)),
-        (SDM_CH1(unstable)), (SDM_CH2(unstable)), (SDM_CH3(unstable)),
-        (SDM_CH4(unstable)), (SDM_CH5(unstable)), (SDM_CH6(unstable)),
-        (SDM_CH7(unstable)), (AES(unstable)), (APB_CTRL(unstable)),
-        (APB_SARADC(unstable)), (ASSIST_DEBUG(unstable)), (DMA(unstable)),
-        (DS(unstable)), (EXTMEM(unstable)), (GPIO(unstable)), (GPIO_SD(unstable)),
-        (HMAC(unstable)), (I2C_ANA_MST(unstable)), (I2C0), (I2C1), (I2S0(unstable)),
-        (I2S1(unstable)), (INTERRUPT_CORE0(unstable)), (INTERRUPT_CORE1(unstable)),
-        (IO_MUX(unstable)), (LCD_CAM(unstable)), (LEDC(unstable)), (LPWR(unstable)),
-        (RTC_TIMER(unstable)), (MCPWM0(unstable)), (MCPWM1(unstable)), (PCNT(unstable)),
-        (PERI_BACKUP(unstable)), (RMT(unstable)), (RNG(unstable)), (RSA(unstable)),
-        (RTC_CNTL(unstable)), (LP_I2C0(unstable)), (RTC_IO(unstable)),
-        (SDHOST(unstable)), (SENS(unstable)), (SENSITIVE(unstable)), (SHA(unstable)),
-        (SPI0(unstable)), (SPI1(unstable)), (SPI2), (SPI3), (SYSTEM(unstable)),
-        (SYSTIMER(unstable)), (TIMG0(unstable)), (TIMG1(unstable)), (TSENS(unstable)),
-        (TWAI0(unstable)), (UART0), (UART1), (UART2), (UHCI0(unstable)),
-        (USB_FS(unstable)), (USB_DEVICE(unstable)), (WCL(unstable)), (XTS_AES(unstable)),
-        (ADC1(unstable)), (ADC2(unstable)), (BT(unstable)), (CPU_CTRL(unstable)),
-        (FLASH(unstable)), (GPIO_DEDICATED(unstable)), (PSRAM(unstable)),
-        (ULP_RISCV_CORE(unstable)), (WIFI), (IPC(unstable)), (FROM_CPU_INTR2(unstable)),
-        (FROM_CPU_INTR3(unstable)))); _for_each_inner_peripheral!((dma_eligible(SPI2,
-        Spi2, 0, AhbGdmaChannel), (SPI3, Spi3, 1, AhbGdmaChannel), (UHCI0, Uhci0, 2,
-        AhbGdmaChannel), (I2S0, I2s0, 3, AhbGdmaChannel), (I2S1, I2s1, 4,
-        AhbGdmaChannel), (LCD_CAM, LcdCam, 5, AhbGdmaChannel), (AES, Aes, 6,
-        AhbGdmaChannel), (SHA, Sha, 7, AhbGdmaChannel), (APB_SARADC, ApbSaradc, 8,
-        AhbGdmaChannel), (RMT, Rmt, 9, AhbGdmaChannel)));
+        (SDMMC_SLOT0(unstable)), (SDMMC_SLOT1(unstable)), (RMT_CH0(unstable)),
+        (RMT_CH1(unstable)), (RMT_CH2(unstable)), (RMT_CH3(unstable)),
+        (RMT_CH4(unstable)), (RMT_CH5(unstable)), (RMT_CH6(unstable)),
+        (RMT_CH7(unstable)), (SDM_CH0(unstable)), (SDM_CH1(unstable)),
+        (SDM_CH2(unstable)), (SDM_CH3(unstable)), (SDM_CH4(unstable)),
+        (SDM_CH5(unstable)), (SDM_CH6(unstable)), (SDM_CH7(unstable)), (AES(unstable)),
+        (APB_CTRL(unstable)), (APB_SARADC(unstable)), (ASSIST_DEBUG(unstable)),
+        (DMA(unstable)), (DS(unstable)), (EXTMEM(unstable)), (GPIO(unstable)),
+        (GPIO_SD(unstable)), (HMAC(unstable)), (I2C_ANA_MST(unstable)), (I2C0), (I2C1),
+        (I2S0(unstable)), (I2S1(unstable)), (INTERRUPT_CORE0(unstable)),
+        (INTERRUPT_CORE1(unstable)), (IO_MUX(unstable)), (LCD_CAM(unstable)),
+        (LEDC(unstable)), (LPWR(unstable)), (RTC_TIMER(unstable)), (MCPWM0(unstable)),
+        (MCPWM1(unstable)), (PCNT(unstable)), (PERI_BACKUP(unstable)), (RMT(unstable)),
+        (RNG(unstable)), (RSA(unstable)), (RTC_CNTL(unstable)), (LP_I2C0(unstable)),
+        (RTC_IO(unstable)), (SDHOST(unstable)), (SENS(unstable)), (SENSITIVE(unstable)),
+        (SHA(unstable)), (SPI0(unstable)), (SPI1(unstable)), (SPI2), (SPI3),
+        (SYSTEM(unstable)), (SYSTIMER(unstable)), (TIMG0(unstable)), (TIMG1(unstable)),
+        (TSENS(unstable)), (TWAI0(unstable)), (UART0), (UART1), (UART2),
+        (UHCI0(unstable)), (USB_FS(unstable)), (USB_DEVICE(unstable)), (WCL(unstable)),
+        (XTS_AES(unstable)), (ADC1(unstable)), (ADC2(unstable)), (BT(unstable)),
+        (CPU_CTRL(unstable)), (FLASH(unstable)), (GPIO_DEDICATED(unstable)),
+        (PSRAM(unstable)), (ULP_RISCV_CORE(unstable)), (WIFI), (IPC(unstable)),
+        (FROM_CPU_INTR2(unstable)), (FROM_CPU_INTR3(unstable))));
+        _for_each_inner_peripheral!((dma_eligible(SPI2, Spi2, 0, AhbGdmaChannel), (SPI3,
+        Spi3, 1, AhbGdmaChannel), (UHCI0, Uhci0, 2, AhbGdmaChannel), (I2S0, I2s0, 3,
+        AhbGdmaChannel), (I2S1, I2s1, 4, AhbGdmaChannel), (LCD_CAM, LcdCam, 5,
+        AhbGdmaChannel), (AES, Aes, 6, AhbGdmaChannel), (SHA, Sha, 7, AhbGdmaChannel),
+        (APB_SARADC, ApbSaradc, 8, AhbGdmaChannel), (RMT, Rmt, 9, AhbGdmaChannel)));
     };
 }
 /// This macro can be used to generate code for each `GPIOn` instance.

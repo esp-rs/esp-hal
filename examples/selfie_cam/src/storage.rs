@@ -143,8 +143,7 @@ impl Storage {
         let controller =
             CONTROLLER.init(SdHostController::new(r.sdhost, Config::default()).unwrap());
         let slot = controller
-            .slot::<0>(SlotConfig::default())
-            .unwrap()
+            .slot(r.slot, SlotConfig::default())
             .with_clk(r.clk)
             .with_cmd(r.cmd)
             .with_data0(r.data0)
