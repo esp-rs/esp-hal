@@ -52,6 +52,21 @@ macro_rules! init_logger {
                     .split();
                 $crate::esp_log::init(WRITER.init(tx));
             }
+            // espflash reads an ESP32-C2 at the baud rate of its ROM, which assumes a 40 MHz crystal:
+            // 74880 with a 26 MHz one.
+            all(esp32c2, feature = "serial-test") => {
+                static WRITER: static_cell::StaticCell<
+                    esp_hal::uart::UartTx<'static, esp_hal::Blocking>,
+                > = static_cell::StaticCell::new();
+                let baudrate = 115_200 * esp_hal::clock::xtal_clock().as_mhz() / 40;
+                let tx = esp_hal::uart::UartTx::new(
+                    $peripherals.UART0,
+                    esp_hal::uart::Config::default().with_baudrate(baudrate),
+                )
+                .unwrap()
+                .with_tx($peripherals.GPIO20);
+                $crate::esp_log::init(WRITER.init(tx));
+            }
             _ => {
                 $crate::esp_log::init_uart!($peripherals);
             }
