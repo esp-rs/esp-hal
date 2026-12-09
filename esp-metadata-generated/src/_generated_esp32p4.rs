@@ -6805,8 +6805,8 @@ macro_rules! implement_peripheral_clocks {
             match peripheral {
                 Peripheral::Aes => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_aes_clk_en().bit(enable));
                 }
                 Peripheral::AhbGdma => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -6833,18 +6833,18 @@ macro_rules! implement_peripheral_clocks {
                 }
                 Peripheral::Ds => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_ds_clk_en().bit(enable));
                 }
                 Peripheral::Ecc => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_ecc_clk_en().bit(enable));
                 }
                 Peripheral::Ecdsa => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_ecdsa_clk_en().bit(enable));
                 }
                 Peripheral::Emac => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -6858,8 +6858,8 @@ macro_rules! implement_peripheral_clocks {
                 }
                 Peripheral::Hmac => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_hmac_clk_en().bit(enable));
                 }
                 Peripheral::I2c0 => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -6950,8 +6950,8 @@ macro_rules! implement_peripheral_clocks {
                 }
                 Peripheral::Rsa => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_rsa_clk_en().bit(enable));
                 }
                 Peripheral::SdioHost => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -6960,8 +6960,8 @@ macro_rules! implement_peripheral_clocks {
                 }
                 Peripheral::Sha => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_sha_clk_en().bit(enable));
                 }
                 Peripheral::Spi2 => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -7107,7 +7107,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Aes => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_aes().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit().rst_en_ds().clear_bit();
+                            }
+                            w.rst_en_aes().bit(reset)
+                        });
                 }
                 Peripheral::AhbGdma => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -7132,17 +7137,32 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Ds => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_ds().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit();
+                            }
+                            w.rst_en_ds().bit(reset)
+                        });
                 }
                 Peripheral::Ecc => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_ecc().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit().rst_en_ecdsa().clear_bit();
+                            }
+                            w.rst_en_ecc().bit(reset)
+                        });
                 }
                 Peripheral::Ecdsa => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_ecdsa().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit();
+                            }
+                            w.rst_en_ecdsa().bit(reset)
+                        });
                 }
                 Peripheral::Emac => {
                     let _ = reset;
@@ -7153,7 +7173,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Hmac => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_hmac().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit();
+                            }
+                            w.rst_en_hmac().bit(reset)
+                        });
                 }
                 Peripheral::I2c0 => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -7255,7 +7280,17 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Rsa => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_rsa().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto()
+                                    .clear_bit()
+                                    .rst_en_ds()
+                                    .clear_bit()
+                                    .rst_en_ecdsa()
+                                    .clear_bit();
+                            }
+                            w.rst_en_rsa().bit(reset)
+                        });
                 }
                 Peripheral::SdioHost => {
                     crate::peripherals::LP_AON_CLKRST::regs()
@@ -7265,7 +7300,19 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Sha => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_sha().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto()
+                                    .clear_bit()
+                                    .rst_en_ds()
+                                    .clear_bit()
+                                    .rst_en_hmac()
+                                    .clear_bit()
+                                    .rst_en_ecdsa()
+                                    .clear_bit();
+                            }
+                            w.rst_en_sha().bit(reset)
+                        });
                 }
                 Peripheral::Spi2 => {
                     crate::peripherals::HP_SYS_CLKRST::regs()

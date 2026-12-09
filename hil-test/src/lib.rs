@@ -370,14 +370,16 @@ pub use esp_rtos::embassy::Executor;
 #[cfg(not(feature = "embassy"))]
 pub use executor::Executor;
 
-/// Starts the RTT logger if `log-rtt` is enabled, and disables every watchdog timer with raw
-/// register writes.
+/// Starts the RTT logger if `log-rtt` is enabled, disables every watchdog timer with raw register
+/// writes, and leaves the crypto accelerators the way the ROM's Secure Boot check does.
 ///
 /// Disabling the watchdogs prevents the firmware reset loop if no debugger is attached. The
 /// function must not depend on esp-hal drivers, because a driver that is broken or half-initialized
 /// must not stop the tests from running.
 #[embedded_test::setup]
 fn init_rtt_and_disable_watchdogs() {
+    disable_crypto_like_secure_boot();
+
     #[cfg(feature = "log-rtt")]
     {
         let channels = cfg_select! {
@@ -475,5 +477,31 @@ fn init_rtt_and_disable_watchdogs() {
         timg1
             .wdtwprotect()
             .write(|w| unsafe { w.wdt_wkey().bits(0) });
+    }
+}
+
+// Secure Boot ends with these disables. They gate the SHA and RSA clocks and assert the resets.
+// Some ROMs count the enables, so each disable follows an enable.
+fn disable_crypto_like_secure_boot() {
+    #[cfg(soc_has_sha)]
+    unsafe extern "C" {
+        fn ets_sha_enable();
+        fn ets_sha_disable();
+    }
+    #[cfg(soc_has_rsa)]
+    unsafe extern "C" {
+        fn ets_bigint_enable();
+        fn ets_bigint_disable();
+    }
+
+    #[cfg(soc_has_sha)]
+    unsafe {
+        ets_sha_enable();
+        ets_sha_disable();
+    }
+    #[cfg(soc_has_rsa)]
+    unsafe {
+        ets_bigint_enable();
+        ets_bigint_disable();
     }
 }

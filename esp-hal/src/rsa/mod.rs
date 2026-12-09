@@ -31,7 +31,7 @@ use crate::{
     asynch::AtomicWaker,
     interrupt::InterruptHandler,
     pac,
-    peripherals::RSA,
+    peripherals::{RSA, SYSTEM},
     rtc_cntl::WakeLock,
     system::{CryptoClockGuard, GenericPeripheralGuard, Peripheral as PeripheralEnable},
     trm_markdown_link,
@@ -112,16 +112,22 @@ impl RsaGuard {
         let _clock_guard = CryptoClockGuard::new();
         let _guard = GenericPeripheralGuard::new();
         cfg_select! {
-            rsa_version = "1" => {}
-            esp32s31 => {}
-            _ => {
-                crate::peripherals::SYSTEM::regs()
+            rsa_version = "1" => {
+                SYSTEM::regs()
                     .rsa_pd_ctrl()
-                    .modify(|_, w| {
-                        w.rsa_mem_force_pd().clear_bit();
-                        w.rsa_mem_force_pu().set_bit();
-                        w.rsa_mem_pd().clear_bit()
-                    });
+                    .modify(|_, w| w.rsa_pd().clear_bit());
+            }
+            esp32s31 => {
+                SYSTEM::regs()
+                    .rsa_mem_lp_ctrl()
+                    .modify(|_, w| w.rsa_mem_lp_en().clear_bit());
+            }
+            _ => {
+                SYSTEM::regs().rsa_pd_ctrl().modify(|_, w| {
+                    w.rsa_mem_force_pd().clear_bit();
+                    w.rsa_mem_force_pu().set_bit();
+                    w.rsa_mem_pd().clear_bit()
+                });
             }
         }
 
@@ -143,16 +149,18 @@ impl Drop for RsaGuard {
         }
 
         cfg_select! {
-            rsa_version = "1" => {}
+            rsa_version = "1" => {
+                SYSTEM::regs()
+                    .rsa_pd_ctrl()
+                    .modify(|_, w| w.rsa_pd().set_bit());
+            }
             esp32s31 => {}
             _ => {
-                crate::peripherals::SYSTEM::regs()
-                    .rsa_pd_ctrl()
-                    .modify(|_, w| {
-                        w.rsa_mem_force_pd().clear_bit();
-                        w.rsa_mem_force_pu().clear_bit();
-                        w.rsa_mem_pd().set_bit()
-                    });
+                SYSTEM::regs().rsa_pd_ctrl().modify(|_, w| {
+                    w.rsa_mem_force_pd().clear_bit();
+                    w.rsa_mem_force_pu().clear_bit();
+                    w.rsa_mem_pd().set_bit()
+                });
             }
         }
     }
