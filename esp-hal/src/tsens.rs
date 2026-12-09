@@ -94,18 +94,19 @@ pub enum MeasurementRange {
 
 struct RangeSettings {
     dac: u8,
-    offset: i8,
+    // In hundredths of a DAC step.
+    offset: i16,
 }
 
 impl MeasurementRange {
     fn settings(self) -> RangeSettings {
         // See <https://github.com/espressif/esp-idf/blob/d445e947156f276dfe0db5804e4edf6ae90fe6fb/components/esp_hal_ana_conv/esp32s3/temperature_sensor_periph.c#L9-L16>.
         let (dac, offset) = match self {
-            Self::Minus40To20C => (10, 2),
-            Self::Minus30To50C => (11, 1),
+            Self::Minus40To20C => (10, property!("temp_sensor.minus40_to_20c_offset")),
+            Self::Minus30To50C => (11, 100),
             Self::Minus10To80C => (15, 0),
-            Self::Plus20To100C => (7, -1),
-            Self::Plus50To125C => (5, -2),
+            Self::Plus20To100C => (7, -100),
+            Self::Plus50To125C => (5, -200),
         };
         RangeSettings { dac, offset }
     }
@@ -121,7 +122,7 @@ pub enum ConfigError {}
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Temperature {
     raw_value: u8,
-    offset: i8,
+    offset: i16,
     calibration: Option<i16>,
 }
 
@@ -129,7 +130,7 @@ impl Temperature {
     /// Returns the temperature in Celsius before factory calibration.
     #[inline]
     pub fn to_uncalibrated_celsius(&self) -> f32 {
-        f32::from(self.raw_value) * 0.4386 - f32::from(self.offset) * 27.88 - 20.52
+        f32::from(self.raw_value) * 0.4386 - f32::from(self.offset) / 100.0 * 27.88 - 20.52
     }
 
     /// Returns the calibrated temperature in Celsius.

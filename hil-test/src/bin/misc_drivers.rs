@@ -141,13 +141,16 @@ mod tsens {
         assert_eq!(base.range(), MeasurementRange::Minus10To80C);
         let mut sensor = TemperatureSensor::new(p.TSENS, base).unwrap();
         let baseline = sensor.get_temperature().to_uncalibrated_celsius();
+        let minus40_hundredths: u16 =
+            esp_metadata_generated::property!("temp_sensor.minus40_to_20c_offset");
+        let minus40_offset = f32::from(minus40_hundredths) / 100.0;
         for _ in 0..4 {
             for (range, offset) in [
-                (MeasurementRange::Minus40To20C, 2i8),
-                (MeasurementRange::Minus30To50C, 1),
-                (MeasurementRange::Minus10To80C, 0),
-                (MeasurementRange::Plus20To100C, -1),
-                (MeasurementRange::Plus50To125C, -2),
+                (MeasurementRange::Minus40To20C, minus40_offset),
+                (MeasurementRange::Minus30To50C, 1.0),
+                (MeasurementRange::Minus10To80C, 0.0),
+                (MeasurementRange::Plus20To100C, -1.0),
+                (MeasurementRange::Plus50To125C, -2.0),
             ] {
                 let config = base.with_range(range);
                 sensor.apply_config(&config).unwrap();
@@ -158,7 +161,7 @@ mod tsens {
                 sensor.apply_config(&config).unwrap();
                 let sample = sensor.get_temperature();
                 let expected_count =
-                    (baseline + f32::from(offset) * 27.88 - ADC_ZERO_CELSIUS) / ADC_STEP_CELSIUS;
+                    (baseline + offset * 27.88 - ADC_ZERO_CELSIUS) / ADC_STEP_CELSIUS;
                 if (2.0..=253.0).contains(&expected_count) {
                     assert!(
                         (sample.to_uncalibrated_celsius() - baseline).abs()

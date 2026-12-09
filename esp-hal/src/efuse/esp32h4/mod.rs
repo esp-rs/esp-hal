@@ -32,6 +32,15 @@ pub fn block_version() -> (u8, u8) {
     )
 }
 
+/// Returns the factory temperature offset to subtract, in tenths of a degree Celsius.
+///
+/// See <https://github.com/espressif/esp-idf/blob/e4df0c12f70daf0a7958e586e223c519fa9a1576/components/esp_hal_ana_conv/esp32h4/include/hal/temperature_sensor_ll.h#L280-L284>.
+#[instability::unstable]
+pub fn temperature_sensor_calibration() -> Option<i16> {
+    let value = super::read_field_le::<u16>(TEMP_CALIB);
+    Some(super::sign_magnitude(u32::from(value), 9) as i16)
+}
+
 /// Returns the major hardware revision.
 #[instability::unstable]
 pub fn major_chip_version() -> u8 {

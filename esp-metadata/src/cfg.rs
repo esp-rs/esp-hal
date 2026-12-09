@@ -186,6 +186,10 @@ fn default_cpu_pmp_granularity() -> Option<u32> {
     Some(4)
 }
 
+fn default_temp_sensor_minus40_to_20c_offset() -> u32 {
+    200
+}
+
 /// Define driver configuration structs, and a PeriConfig struct
 /// that contains all of them.
 macro_rules! driver_configs {
@@ -939,6 +943,9 @@ driver_configs![
                 /// The sensor needs this time at every clock frequency.
                 #[serde(default)]
                 min_stabilization_time_us: u32,
+                /// DAC offset of the -40 °C to 20 °C range, in hundredths of a DAC step.
+                #[serde(default = "default_temp_sensor_minus40_to_20c_offset")]
+                minus40_to_20c_offset: u32,
             }
         },
         TouchProperties {
