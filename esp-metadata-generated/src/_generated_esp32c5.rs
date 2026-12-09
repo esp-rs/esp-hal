@@ -145,6 +145,12 @@ macro_rules! property {
     ("uart.has_sclk_enable") => {
         true
     };
+    ("lp_uart.ram_size") => {
+        32
+    };
+    ("lp_uart.ram_size", str) => {
+        stringify!(32)
+    };
     ("uhci.combined_uart_selector_field") => {
         true
     };
