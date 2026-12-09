@@ -98,21 +98,32 @@ pub(super) fn last_sleep_was_deep() -> bool {
 /// Selects the HP_SLEEP system clock and clock gates.
 ///
 /// A sleep that keeps USB Serial/JTAG running opens the gates of USB Serial/JTAG, the HP bus and
-/// IOMUX on top of `icg_func`, and runs the system clock from the PLL. The gates have the same
-/// bits on all the chips that use this function.
+/// IOMUX on top of `icg_func`, and runs the system clock from the PLL. `keep_jtag_clocks` also
+/// opens the gate of the HP core, which JTAG needs. The gates have the same bits on all the chips
+/// that use this function.
 ///
 /// See <https://github.com/espressif/esp-idf/blob/4dbfecac7e/components/soc/esp32c6/include/soc/pmu_icg_mapping.h>.
 #[cfg(any(esp32c5, esp32c6, esp32c61, esp32h2, esp32h4))]
 #[inline(always)]
-pub(super) fn configure_hp_sleep_clocks(icg_func: u32, keep_usb_serial_jtag: bool) {
+pub(super) fn configure_hp_sleep_clocks(
+    icg_func: u32,
+    keep_usb_serial_jtag: bool,
+    keep_jtag_clocks: bool,
+) {
     use crate::rtc_cntl::rtc::{HP_SYSCLK_PLL, HP_SYSCLK_XTAL};
 
     const PMU_ICG_FUNC_ENA_USB_DEVICE: u32 = 1 << 6;
     const PMU_ICG_FUNC_ENA_HPBUS: u32 = 1 << 15;
+    const PMU_ICG_FUNC_ENA_HPCORE: u32 = 1 << 17;
     const PMU_ICG_FUNC_ENA_IOMUX: u32 = 1 << 28;
     const PMU_ICG_APB_ENA_USB_DEVICE: u32 = 1 << 17;
     const PMU_ICG_APB_ENA_IOMUX: u32 = 1 << 26;
 
+    let icg_func = if keep_jtag_clocks {
+        icg_func | PMU_ICG_FUNC_ENA_HPCORE
+    } else {
+        icg_func
+    };
     let (icg_func, icg_apb, sysclk) = if keep_usb_serial_jtag {
         (
             icg_func

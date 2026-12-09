@@ -850,11 +850,11 @@ impl RtcSleepConfig {
         // keeps them.
         let debugger = self.keep_usb_serial_jtag_connected && crate::debugger::debugger_connected();
         let mut icg_func = HpBackupClk::default();
-        icg_func.set_hpcore(debugger);
         icg_func.set_tg0(debugger);
         super::pmu_common::configure_hp_sleep_clocks(
             icg_func.0,
             self.keep_usb_serial_jtag_connected,
+            debugger,
         );
 
         param.apply();

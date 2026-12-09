@@ -638,7 +638,7 @@ impl RtcSleepConfig {
             AnalogSleepConfig::defaults_light_sleep(self.pd_flags).apply();
         }
 
-        super::pmu_common::configure_hp_sleep_clocks(0, self.keep_usb_serial_jtag_connected);
+        super::pmu_common::configure_hp_sleep_clocks(0, self.keep_usb_serial_jtag_connected, false);
 
         param.apply();
 

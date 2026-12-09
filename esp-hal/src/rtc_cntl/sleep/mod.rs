@@ -17,17 +17,17 @@
     sleep_keeps_usb_serial_jtag => r#"
 ## USB Serial/JTAG
 
-The `keep_usb_serial_jtag_connected` field of [`RtcSleepConfig`], `true` by default, keeps USB Serial/JTAG
-connected to a USB host across light sleep, so that the console and the debugger keep working. If
-the field is `false`, the light sleep disconnects USB Serial/JTAG from the host.
+The `keep_usb_serial_jtag_connected` field of [`RtcSleepConfig`], `true` by default, keeps USB
+Serial/JTAG connected to a USB host across light sleep, so that the console and the debugger keep
+working. If the field is `false`, the light sleep disconnects USB Serial/JTAG from the host.
 "#,
     soc_has_usb_device => r#"
 ## USB Serial/JTAG
 
 Light sleep cannot keep USB Serial/JTAG running on this chip, so every light sleep disconnects it
-from the host. [`RtcSleepConfig::keep_usb_serial_jtag_connected`], `true` by default, makes light sleep refuse
-to start while a host is connected, so that the console and the debugger keep working. If it is
-`false`, light sleep also starts while a host is connected.
+from the host. [`RtcSleepConfig::keep_usb_serial_jtag_connected`], `true` by default, makes light
+sleep refuse to start while a host is connected, so that the console and the debugger keep working.
+If it is `false`, light sleep also starts while a host is connected.
 "#,
     _ => "",
 }]
@@ -35,24 +35,16 @@ to start while a host is connected, so that the console and the debugger keep wo
     sleep_keeps_cpu_powered_for_usb_serial_jtag => r#"
 
 While a host is connected, light sleep keeps USB Serial/JTAG running and the CPU powered, even if
-CPU power-down is enabled, which increases the light-sleep current.
+CPU power-down is enabled, which increases the light-sleep current. While a debugger is attached,
+such a light sleep also keeps what JTAG needs. The debug module stays active after the debugger
+disconnects, so this lasts until the next chip reset.
 "#,
     sleep_keeps_usb_serial_jtag => r#"
 
 While a host is connected, light sleep keeps USB Serial/JTAG running, which increases the
-light-sleep current. While a debugger is attached, such a light sleep also keeps the CPU powered.
-"#,
-    _ => "",
-}]
-#![doc = cfg_select! {
-    sleep_keeps_jtag_clocks_for_debugger => r#"
-While a debugger is attached, such a light sleep also keeps the clocks that JTAG needs. The debug
-module stays active after the debugger disconnects, so the higher current remains until the next
-chip reset.
-"#,
-    all(sleep_keeps_usb_serial_jtag, not(sleep_keeps_cpu_powered_for_usb_serial_jtag)) => r#"
-The debug module stays active after the debugger disconnects, so the higher current remains until
-the next chip reset.
+light-sleep current. While a debugger is attached, such a light sleep also keeps the CPU powered
+and the clocks that JTAG needs. The debug module stays active after the debugger disconnects, so
+the higher current lasts until the next chip reset.
 "#,
     _ => "",
 }]
