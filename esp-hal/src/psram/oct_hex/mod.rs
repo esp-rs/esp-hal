@@ -279,14 +279,26 @@ pub(crate) mod low_speed {
     /// assembly instructions, and every value is ready before the freeze.
     #[crate::ram]
     unsafe fn write_bus_clock_frozen(bits: u32) {
+        // Bits 26–31 are the six FIFO-empty bits.
+        const ALL_TRANSACTION_DONE: u32 = 0xfc00_0000;
+
+        let axi_status = MEMSPI2::regs().smem_axi_addr_ctrl().as_ptr();
         let mspi2 = MEMSPI2::regs().sram_clk().as_ptr();
         let mspi3 = MEMSPI3::regs().clock().as_ptr();
 
         crate::soc::freeze_ext_mem_cache();
+        // The freeze stops new cache requests, but a transfer that started before it can still
+        // run. A new clock in the middle of a transfer corrupts it.
         unsafe {
             core::arch::asm!(
+                "1:",
+                "lw {status}, 0({axi_status})",
+                "bne {status}, {done}, 1b",
                 "sw {bits}, 0({mspi2})",
                 "sw {bits}, 0({mspi3})",
+                status = out(reg) _,
+                done = in(reg) ALL_TRANSACTION_DONE,
+                axi_status = in(reg) axi_status,
                 bits = in(reg) bits,
                 mspi2 = in(reg) mspi2,
                 mspi3 = in(reg) mspi3,
