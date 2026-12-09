@@ -62,8 +62,9 @@ fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // Without a debugger, a semihosting call raises a debug exception that panics again. On
     // Xtensa, the nested panics run at the debug interrupt level, so the stack grows into the
     // peripheral registers until the chip resets, and the chip state can stay damaged after the
-    // reset.
-    #[cfg(target_arch = "xtensa")]
+    // reset. On RISC-V, the stack grows over the trap handler at the bottom of SRAM.
+    // `debugger_connected` is always false on chips without ASSIST_DEBUG.
+    #[cfg(any(xtensa, soc_has_assist_debug))]
     if !esp_hal::debugger::debugger_connected() {
         loop {
             core::hint::spin_loop();
