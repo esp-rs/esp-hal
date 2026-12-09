@@ -4579,7 +4579,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Aes => {
                     crate::peripherals::SYSTEM::regs()
                         .peri_rst_en()
-                        .modify(|_, w| w.crypto_aes_rst().bit(reset));
+                        .modify(|r, w| {
+                            if !reset {
+                                unsafe { w.bits(r.bits() & !0x18) };
+                            }
+                            w.crypto_aes_rst().bit(reset)
+                        });
                 }
                 Peripheral::Emac => {
                     crate::peripherals::SYSTEM::regs()
@@ -4637,7 +4642,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Rsa => {
                     crate::peripherals::SYSTEM::regs()
                         .peri_rst_en()
-                        .modify(|_, w| w.crypto_rsa_rst().bit(reset));
+                        .modify(|r, w| {
+                            if !reset {
+                                unsafe { w.bits(r.bits() & !0x10) };
+                            }
+                            w.crypto_rsa_rst().bit(reset)
+                        });
                 }
                 Peripheral::SdioHost => {
                     crate::peripherals::SYSTEM::regs()
@@ -4647,7 +4657,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Sha => {
                     crate::peripherals::SYSTEM::regs()
                         .peri_rst_en()
-                        .modify(|_, w| w.crypto_sha_rst().bit(reset));
+                        .modify(|r, w| {
+                            if !reset {
+                                unsafe { w.bits(r.bits() & !0x08) };
+                            }
+                            w.crypto_sha_rst().bit(reset)
+                        });
                 }
                 Peripheral::Spi2 => {
                     crate::peripherals::SYSTEM::regs()
