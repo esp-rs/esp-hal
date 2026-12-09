@@ -91,15 +91,6 @@ fn pad_is_enabled() -> bool {
         .bit_is_set()
 }
 
-/// Returns whether the coming light sleep keeps USB Serial/JTAG running.
-///
-/// A light sleep keeps it running while a USB host is connected, unless the
-/// `keep-usb-serial-jtag-connected` option is disabled.
-#[cfg(sleep_keeps_usb_serial_jtag)]
-pub(super) fn keep_in_light_sleep() -> bool {
-    cfg!(keep_usb_serial_jtag_connected) && host_connected()
-}
-
 /// The GPIOs of the D- and D+ pads that USB Serial/JTAG drives, if they are known.
 ///
 /// The `USB_EXCHG_PINS` eFuse swaps the two lines, so the sleep handles the pull-ups of both pads.

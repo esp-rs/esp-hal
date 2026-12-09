@@ -611,8 +611,12 @@ pub struct RtcSleepConfig {
     pub deep: bool,
     /// Powers Down flags.
     pub pd_flags: PowerDownFlags,
-    /// Whether the sleep keeps USB Serial/JTAG running.
-    pub(super) keep_usb_serial_jtag: bool,
+    /// Keeps USB Serial/JTAG connected to a USB host across a light sleep.
+    ///
+    /// While a host is connected, the light sleep keeps USB Serial/JTAG running, which increases
+    /// the light-sleep current. If `false`, the light sleep disconnects USB Serial/JTAG from the
+    /// host, and reconnects it on wake. The default is `true`.
+    pub keep_usb_serial_jtag: bool,
 }
 
 impl Default for RtcSleepConfig {
@@ -623,7 +627,7 @@ impl Default for RtcSleepConfig {
         Self {
             deep: false,
             pd_flags: PowerDownFlags(0),
-            keep_usb_serial_jtag: false,
+            keep_usb_serial_jtag: true,
         }
     }
 }

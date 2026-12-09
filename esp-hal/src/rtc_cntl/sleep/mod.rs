@@ -17,17 +17,17 @@
     sleep_keeps_usb_serial_jtag => r#"
 ## USB Serial/JTAG
 
-The `ESP_HAL_CONFIG_KEEP_USB_SERIAL_JTAG_CONNECTED` option, enabled by default, keeps USB
-Serial/JTAG connected to a USB host across light sleep, so that the console and the debugger keep
-working. When the option is disabled, every light sleep disconnects USB Serial/JTAG from the host.
+The `keep_usb_serial_jtag` field of [`RtcSleepConfig`], `true` by default, keeps USB Serial/JTAG
+connected to a USB host across light sleep, so that the console and the debugger keep working. If
+the field is `false`, the light sleep disconnects USB Serial/JTAG from the host.
 "#,
     soc_has_usb_device => r#"
 ## USB Serial/JTAG
 
 Light sleep cannot keep USB Serial/JTAG running on this chip, so every light sleep disconnects it
-from the host. The `ESP_HAL_CONFIG_KEEP_USB_SERIAL_JTAG_CONNECTED` option, enabled by default,
-makes light sleep refuse to start while a host is connected, so that the console and the debugger
-keep working. When the option is disabled, light sleep also starts while a host is connected.
+from the host. [`RtcSleepConfig::keep_usb_serial_jtag`], `true` by default, makes light sleep refuse
+to start while a host is connected, so that the console and the debugger keep working. If it is
+`false`, light sleep also starts while a host is connected.
 "#,
     _ => "",
 }]
@@ -198,7 +198,7 @@ pub enum LightSleep {
     /// Wait for an interrupt instead.
     #[cfg_attr(
         all(soc_has_usb_device, not(sleep_keeps_usb_serial_jtag)),
-        doc = "\n\nA USB host connected to USB Serial/JTAG also refuses the sleep, unless the `ESP_HAL_CONFIG_KEEP_USB_SERIAL_JTAG_CONNECTED` option is disabled. The disconnect of the host raises no interrupt, so a caller must try the sleep again after a delay."
+        doc = "\n\nA USB host connected to USB Serial/JTAG also refuses the sleep, unless [`RtcSleepConfig::keep_usb_serial_jtag`] is `false`. The disconnect of the host raises no interrupt, so a caller must try the sleep again after a delay."
     )]
     Refused,
 }
@@ -376,7 +376,7 @@ impl<'d> LowPower<'d> {
     /// result.
     #[cfg_attr(
         all(soc_has_usb_device, not(sleep_keeps_usb_serial_jtag)),
-        doc = "\n\nThe function refuses the sleep while a USB host is connected to USB Serial/JTAG, unless the `ESP_HAL_CONFIG_KEEP_USB_SERIAL_JTAG_CONNECTED` option is disabled."
+        doc = "\n\nThe function refuses the sleep while a USB host is connected to USB Serial/JTAG, unless [`RtcSleepConfig::keep_usb_serial_jtag`] is `false`."
     )]
     #[cfg_attr(
         cpu_retention = "software",
@@ -422,7 +422,7 @@ impl<'d> LowPower<'d> {
         may_sleep: Option<fn() -> bool>,
     ) -> LightSleep {
         #[cfg(all(soc_has_usb_device, not(sleep_keeps_usb_serial_jtag)))]
-        if cfg!(keep_usb_serial_jtag_connected) && usb_serial_jtag::host_connected() {
+        if config.keep_usb_serial_jtag() && usb_serial_jtag::host_connected() {
             return LightSleep::Refused;
         }
 
@@ -513,11 +513,12 @@ impl<'d> LowPower<'d> {
         let rtc = Rtc::new(unsafe { crate::peripherals::RTC_TIMER::steal() });
 
         let mut config = config;
-        // Before `set_sleep_kind`, which picks the power-down flags from it.
+        // From here on, the field tells whether this sleep keeps USB Serial/JTAG running. Before
+        // `set_sleep_kind`, which picks the power-down flags from it.
         #[cfg(sleep_keeps_usb_serial_jtag)]
         {
-            config.keep_usb_serial_jtag =
-                kind == SleepKind::Light && usb_serial_jtag::keep_in_light_sleep();
+            config.keep_usb_serial_jtag &=
+                kind == SleepKind::Light && usb_serial_jtag::host_connected();
         }
         config.set_sleep_kind(kind);
         #[cfg(modem_retention = "regdma")]
