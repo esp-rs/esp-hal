@@ -369,7 +369,7 @@ support_status = "partial"
 channel_count = 4
 
 [device.lp_uart]
-support_status = { status = "not_supported", issue = 5155 }
+support_status = { status = "partial", issue = 6745 }
 ram_size = 32
 
 [device.lp_i2c_master]
