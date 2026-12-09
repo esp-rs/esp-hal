@@ -150,9 +150,15 @@ Around a release we stop merging into `main`, so that what gets published is
 tested in isolation from new changes.
 
 A "freeze" is an open issue labelled `merge-freeze`, pinned so that everyone can
-see it. Anyone with write access starts a freeze by opening or reopening that
-issue and lifts it by closing it. Review and CI carry on as usual, only the
-merge queue rejects pull requests targeting `main` while it is open.
+see it. Anyone with write access starts a freeze by opening a new issue with
+that label and lifts it by closing the issue. Every freeze gets its own issue,
+so the exempt merges of one freeze do not pile up on the next. Review and CI
+carry on as usual, only the merge queue rejects pull requests targeting `main`
+while the issue is open.
+
+Only one freeze issue can be open at a time. If another open issue already
+carries `merge-freeze`, a workflow removes the label from the new issue and
+says which freeze is active.
 
 To land a release blocker anyway, label the pull request with
 `merge-freeze-exempt`. Such merge gets recorded on the freeze issue.

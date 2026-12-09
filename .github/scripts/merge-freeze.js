@@ -1,5 +1,5 @@
 // Merge freeze: `gate` enforces it, `recordExemptMerge` notes what slipped
-// through.
+// through, `rejectSecondFreeze` keeps it to one issue.
 //
 // The state is an open issue labelled `merge-freeze`, opened and closed by
 // hand. While it is open, merges into `main` are rejected unless the pull
@@ -284,4 +284,50 @@ async function recordExemptMerge({ github, context, core }) {
   core.info(`Recorded #${pull.number} on freeze issue #${issue.number}.`);
 }
 
-module.exports = { gate, recordExemptMerge };
+// GitHub cannot refuse a label, so a second freeze issue is undone right after
+// it appears. The issue that held the label first keeps it, whatever its age:
+// labelling an old issue must not take the freeze over from the current one.
+async function rejectSecondFreeze({ github, context, core }) {
+  const { owner, repo } = context.repo;
+  const newcomer = (context.payload || {}).issue;
+  if (!newcomer || newcomer.pull_request) return;
+
+  const issues = (
+    await github.paginate(github.rest.issues.listForRepo, {
+      owner,
+      repo,
+      state: "open",
+      labels: FREEZE_LABEL,
+      sort: "created",
+      direction: "asc",
+      per_page: 100,
+    })
+  ).filter((issue) => !issue.pull_request);
+
+  // Closed or unlabelled again before this ran.
+  if (!issues.some((issue) => issue.number === newcomer.number)) return;
+
+  const active = issues.find((issue) => issue.number !== newcomer.number);
+  if (!active) {
+    core.info(`#${newcomer.number} is the only freeze issue.`);
+    return;
+  }
+
+  await github.rest.issues.removeLabel({
+    owner,
+    repo,
+    issue_number: newcomer.number,
+    name: FREEZE_LABEL,
+  });
+  await github.rest.issues.createComment({
+    owner,
+    repo,
+    issue_number: newcomer.number,
+    body: `Merge freeze #${active.number} is already active, so \`${FREEZE_LABEL}\` was removed from this issue. Close #${active.number} first, then add the label here again.`,
+  });
+  core.info(
+    `Removed \`${FREEZE_LABEL}\` from #${newcomer.number}, #${active.number} holds the freeze.`,
+  );
+}
+
+module.exports = { gate, recordExemptMerge, rejectSecondFreeze };
