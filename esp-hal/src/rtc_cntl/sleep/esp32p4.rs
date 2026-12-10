@@ -1216,9 +1216,9 @@ pub(crate) fn pmu_sleep_finish(saved: &SavedState) {
 
     if let Some(mpll_mhz) = saved.mpll_mhz {
         clocks::set_mpll_power(true);
-        regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field(3);
+        regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field_unlocked(3);
         crate::rom::ets_delay_us(10);
-        clocks::set_mpll_frequency(mpll_mhz);
+        clocks::set_mpll_frequency_unlocked(mpll_mhz);
     }
     if let Some(source) = saved.psram_clk_src {
         set_psram_clock(source, true);
