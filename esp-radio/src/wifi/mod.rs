@@ -1174,6 +1174,7 @@ pub enum WifiError {
         feature = "ieee802154",
         doc = "Wi-Fi is already in use, for example by an ESP-NOW or sniffer instance, or the radio is in use by IEEE 802.15.4."
     )]
+    #[cfg(feature = "unstable")]
     InUse,
 
     /// A Target Wake Time (TWT) operation failed.
@@ -2999,8 +3000,16 @@ impl<'d> WifiController<'d> {
             cfg(all(feature = "sniffer", feature = "unstable")) => "A sniffer instance is available through the controller's [`WifiController::sniffer()`] method.",
             _ => "",
         },
+        "in_use" => {
+            cfg(feature = "unstable") => "[`WifiError::InUse`] when Wi-Fi is already in use, for example by an ESP-NOW or sniffer instance from a dropped controller.",
+            _ => "",
+        },
         "ieee802154_in_use" => {
             cfg(feature = "ieee802154") => "[`WifiError::InUse`] also while IEEE 802.15.4 is running, as their coexistence is not supported.",
+            _ => "",
+        },
+        "panics" => {
+            cfg(not(feature = "unstable")) => "# Panics\n\nPanics if Wi-Fi is still in use by a previously created controller that was leaked, for example with [`core::mem::forget`].",
             _ => "",
         },
     )]
@@ -3028,13 +3037,14 @@ impl<'d> WifiController<'d> {
     ///
     /// # Errors
     ///
-    /// [`WifiError::InUse`] when Wi-Fi is already in use, for example by an ESP-NOW or sniffer
-    /// instance from a dropped controller.
+    /// # {in_use}
     ///
     /// # {ieee802154_in_use}
     ///
     /// Other [`WifiError`]s when the driver fails to initialize, or when applying the country
     /// information or the initial configuration fails (see [`Self::set_config`]).
+    ///
+    /// # {panics}
     pub fn new(
         device: crate::hal::peripherals::WIFI<'d>,
         config: ControllerConfig,
@@ -3117,7 +3127,10 @@ impl<'d> WifiController<'d> {
         })?;
 
         if !first {
+            #[cfg(feature = "unstable")]
             return Err(WifiError::InUse);
+            #[cfg(not(feature = "unstable"))]
+            panic!("Wi-Fi is still in use by a leaked `WifiController`");
         }
 
         event::enable_wifi_events(
