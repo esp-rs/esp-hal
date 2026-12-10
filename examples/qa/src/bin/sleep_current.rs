@@ -2,7 +2,8 @@
 //!
 //! The program holds every case for [`HOLD`], then moves to the next. The console
 //! prints the case name before the hold, so you can align the meter with the
-//! UART log. The console is on the UART, because USB Serial/JTAG stops across sleep.
+//! UART log. The console is on the UART. A USB host on USB Serial/JTAG keeps more of the chip
+//! powered in sleep, and the ESP32-C3 and ESP32-S3 disconnect USB Serial/JTAG across sleep.
 //!
 //! Active cases combine CPU clock (default and maximum), core count, and either a
 //! busy loop or WAITI/WFI. Sleep cases are light sleep without CPU power-down,
@@ -608,7 +609,7 @@ fn main() -> ! {
 
                 delay.delay_millis(100);
                 lpwr.set_wakeup_deadline(Instant::now() + HOLD);
-                lpwr.sleep_light(RtcSleepConfig::default());
+                lpwr.sleep_light(light_sleep_config());
                 log::info!("woke from light sleep, cause={:?}", wakeup_cause());
 
                 #[cfg(psram_driver_supported)]
@@ -635,5 +636,18 @@ fn main() -> ! {
 
         phase = (phase + 1) % CASES.len();
         store_phase(phase as u32);
+    }
+}
+
+/// The ESP32-C3 and ESP32-S3 refuse light sleep while a USB host is connected, so the light sleep
+/// disconnects USB Serial/JTAG there.
+fn light_sleep_config() -> RtcSleepConfig {
+    cfg_select! {
+        any(esp32c3, esp32s3) => {
+            let mut config = RtcSleepConfig::default();
+            config.set_keep_usb_serial_jtag_connected(false);
+            config
+        }
+        _ => RtcSleepConfig::default(),
     }
 }

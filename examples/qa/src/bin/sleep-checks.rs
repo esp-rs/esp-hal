@@ -34,7 +34,8 @@
 //!   software first.
 //! - A power-on reset starts the list again.
 //!
-//! The console is on the UART, because USB Serial/JTAG stops across sleep.
+//! The console is on the UART. A USB host on USB Serial/JTAG keeps more of the chip powered in
+//! sleep, and the ESP32-C3 and ESP32-S3 disconnect USB Serial/JTAG across sleep.
 
 //% CHIP_FILTER: sleep_light_sleep && sleep_has_wakeup_source_timer
 
@@ -391,7 +392,7 @@ fn with_fpu_pattern(f: impl FnOnce() -> Result<(), &'static str>) -> Result<(), 
 }
 
 fn request_on_core0(board: &mut Board<'_>) -> Result<(), &'static str> {
-    if board.lpwr.sleep_light(RtcSleepConfig::default()) == LightSleep::Refused {
+    if board.lpwr.sleep_light(light_sleep_config()) == LightSleep::Refused {
         return Err("the light sleep was refused");
     }
     Ok(())
@@ -476,7 +477,7 @@ fn app_core_entry() -> ! {
             SLEEP => {
                 let mut lpwr = LowPower::new(unsafe { esp_hal::peripherals::LPWR::steal() });
                 let result = with_fpu_pattern(|| {
-                    let _ = lpwr.sleep_light(RtcSleepConfig::default());
+                    let _ = lpwr.sleep_light(light_sleep_config());
                     Ok(())
                 });
                 CORE1_FPU_LOST.store(result.is_err(), Ordering::Relaxed);
@@ -493,7 +494,7 @@ fn app_core_entry() -> ! {
                 let mut lpwr = LowPower::new(unsafe { esp_hal::peripherals::LPWR::steal() });
                 lpwr.set_wakeup_deadline(Instant::now() + SLEEP_LENGTH);
                 let before = Instant::now();
-                let result = lpwr.sleep_light(RtcSleepConfig::default());
+                let result = lpwr.sleep_light(light_sleep_config());
                 let took = Instant::now() - before;
                 CORE1_TOOK_US.store(took.as_micros() as u32, Ordering::Relaxed);
                 CORE1_REFUSED.store(result == LightSleep::Refused, Ordering::Relaxed);
@@ -992,5 +993,18 @@ fn main() -> ! {
     board.rtc.rwdt.disable();
     loop {
         core::hint::spin_loop();
+    }
+}
+
+/// The ESP32-C3 and ESP32-S3 refuse light sleep while a USB host is connected, so the light sleep
+/// disconnects USB Serial/JTAG there.
+fn light_sleep_config() -> RtcSleepConfig {
+    cfg_select! {
+        any(esp32c3, esp32s3) => {
+            let mut config = RtcSleepConfig::default();
+            config.set_keep_usb_serial_jtag_connected(false);
+            config
+        }
+        _ => RtcSleepConfig::default(),
     }
 }

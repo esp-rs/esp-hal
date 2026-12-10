@@ -33,6 +33,16 @@ pub struct Sleep {
     pub light_sleep_hook: IdleFn,
 }
 
+impl Sleep {
+    /// Applies a configuration to the automatic light sleep.
+    ///
+    /// Without this call, automatic light sleep uses `RtcSleepConfig::default()`. The
+    /// configuration applies from the next light sleep.
+    pub fn apply_light_sleep_config(&mut self, config: &RtcSleepConfig) {
+        SCHEDULER.with(|scheduler| scheduler.light_sleep_config = Some(*config));
+    }
+}
+
 #[cfg(supports_cpu_power_down)]
 impl Sleep {
     /// Lets automatic light sleep power the CPU domain down.
@@ -41,9 +51,19 @@ impl Sleep {
     /// draws less current than a light sleep that keeps the domain powered. The saving costs the
     /// memory, and it adds the save and the restore to the sleep and the wake.
     ///
-    /// Every light sleep after this call powers the CPU domain down. Nothing turns it off again,
-    /// because the memory stays with the driver for the life of the program.
-    ///
+    /// After this call, light sleep powers the CPU domain down. Nothing turns it off again, because
+    /// the memory stays with the driver for the life of the program.
+    #[cfg_attr(
+        sleep_keeps_cpu_powered_for_usb_serial_jtag,
+        doc = "\n\nOnly a light sleep that keeps USB Serial/JTAG connected to a host keeps the CPU domain powered. See the `keep_usb_serial_jtag_connected` field of `RtcSleepConfig`, and [`Sleep::apply_light_sleep_config`]."
+    )]
+    #[cfg_attr(
+        all(
+            sleep_keeps_usb_serial_jtag,
+            not(sleep_keeps_cpu_powered_for_usb_serial_jtag)
+        ),
+        doc = "\n\nOnly a light sleep that keeps USB Serial/JTAG connected to a host while a debugger is attached keeps the CPU domain powered. See the `keep_usb_serial_jtag_connected` field of `RtcSleepConfig`, and [`Sleep::apply_light_sleep_config`]."
+    )]
     /// # Errors
     ///
     /// Returns [`CpuRetentionMemoryError`] if a buffer is installed already, or if `memory` is
@@ -128,7 +148,8 @@ impl DeepSleep {
 /// two wins.
 ///
 /// The minimum-residency threshold is configurable via the
-/// `ESP_RTOS_CONFIG_LIGHT_SLEEP_MIN_US` build-time option (default `1000`).
+/// `ESP_RTOS_CONFIG_LIGHT_SLEEP_MIN_US` build-time option (default `1000`). The light sleep uses
+/// `RtcSleepConfig::default()`, unless the program calls [`Sleep::apply_light_sleep_config`].
 #[doc = ""]
 #[doc = cfg_select! {
     supports_cpu_power_down => "Light sleep keeps the CPU domain powered, unless the program calls [`Sleep::enable_cpu_powerdown`].",
@@ -172,30 +193,27 @@ extern "C" fn auto_light_sleep_hook() -> ! {
         // can take a `WakeLock`, and a sleep must not start after that.
         let irq_token = unsafe { SingleCoreInterruptLock.enter() };
 
-        let sleep = SCHEDULER.with(|scheduler| {
+        let config = SCHEDULER.with(|scheduler| {
             if WakeLock::is_active() {
-                return false;
+                return None;
             }
 
             #[cfg(multi_core)]
             {
                 if scheduler.light_sleep_refused {
-                    return false;
+                    return None;
                 }
                 if scheduler.run_queue.has_ready_tasks() {
-                    return false;
+                    return None;
                 }
                 for cpu in Cpu::all() {
                     if !scheduler.cpu_idle(cpu) {
-                        return false;
+                        return None;
                     }
                 }
             }
 
-            let Some(time_driver) = scheduler.time_driver.as_mut() else {
-                return false;
-            };
-            let next_wakeup = time_driver.next_wakeup();
+            let next_wakeup = scheduler.time_driver.as_mut()?.next_wakeup();
 
             let mut lpwr = LowPower::new(unsafe { LPWR::steal() });
 
@@ -210,21 +228,20 @@ extern "C" fn auto_light_sleep_hook() -> ! {
                 lpwr.set_wakeup_deadline(Instant::EPOCH + Duration::from_micros(next_wakeup));
 
                 if next_wakeup.saturating_sub(crate::now()) < LIGHT_SLEEP_MIN_US {
-                    return false;
+                    return None;
                 }
             }
 
-            true
+            Some(scheduler.light_sleep_config.unwrap_or_default())
         });
 
-        if sleep {
+        if let Some(config) = config {
             // Each driver enables the wakeup source it owns. This hook does not know which
             // sources are enabled. `sleep_light_if` returns immediately when none are enabled.
             // It also returns immediately when a source refuses the sleep. Do not call it
             // again here. The refusal is still true, and a retry would spin. `WFI` below
             // waits for an interrupt.
-            let result = LowPower::new(unsafe { LPWR::steal() })
-                .sleep_light_if(RtcSleepConfig::default(), may_sleep);
+            let result = LowPower::new(unsafe { LPWR::steal() }).sleep_light_if(config, may_sleep);
 
             SCHEDULER.with(|scheduler| {
                 #[cfg(multi_core)]

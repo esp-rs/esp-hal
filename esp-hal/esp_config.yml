@@ -268,7 +268,7 @@ options:
       - value: true
 
   - name: keep-usb-serial-jtag-enabled
-    description: "Keeps USB-Serial-JTAG connected at startup. Disable to save power if neither
+    description: "Keeps USB-Serial-JTAG enabled at startup. Disable to save power if neither
       the application nor a debugger uses it."
     default:
       - value: true

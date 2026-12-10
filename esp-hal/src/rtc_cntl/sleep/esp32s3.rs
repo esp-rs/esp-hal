@@ -147,6 +147,12 @@ bitfield::bitfield! {
     pub deep_slp_reject, set_deep_slp_reject: 32;
     /// enable light sleep reject
     pub light_slp_reject, set_light_slp_reject: 33;
+    /// Keeps USB Serial/JTAG connected to a USB host across a light sleep.
+    ///
+    /// Light sleep cannot keep USB Serial/JTAG running on this chip, so light sleep is refused
+    /// while a host is connected. If `false`, the light sleep disconnects USB Serial/JTAG from the
+    /// host, and reconnects it on wake. The default is `true`.
+    pub keep_usb_serial_jtag_connected, set_keep_usb_serial_jtag_connected: 34;
 }
 
 impl Default for RtcSleepConfig {
@@ -154,6 +160,7 @@ impl Default for RtcSleepConfig {
         let mut cfg = Self(Default::default());
         cfg.set_deep_slp_reject(true);
         cfg.set_light_slp_reject(true);
+        cfg.set_keep_usb_serial_jtag_connected(true);
         cfg.set_rtc_dbias_slp(RTC_CNTL_DBIAS_1V10);
         // Powering RC_FAST down allows the lowest light-sleep voltage. `apply` raises the voltage
         // when a hook keeps XTAL or RC_FAST running.

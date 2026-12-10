@@ -74,9 +74,11 @@
 //! again at [`FIRST_PHASE`]. A sleep that never ends hangs the test, because the RTC watchdog is
 //! not active during a light sleep.
 //!
-//! The console is on the UART, because USB Serial/JTAG stops across sleep.
+//! The console is on the UART. A USB host on USB Serial/JTAG keeps more of the chip powered in
+//! sleep, and the ESP32-C3 and ESP32-S3 disconnect USB Serial/JTAG across sleep.
 
 //% CHIP_FILTER: sleep_light_sleep && sleep_has_wakeup_source_timer
+
 #![no_std]
 #![no_main]
 
@@ -704,7 +706,7 @@ fn sleep_round(core: usize, lpwr: &mut LowPower<'_>, rng: &mut Rng, retention: b
     // longer than `TOLERANCE`.
     let before = Instant::now();
     lpwr.set_wakeup_deadline(before + length);
-    let result = lpwr.sleep_light(RtcSleepConfig::default());
+    let result = lpwr.sleep_light(light_sleep_config());
     let slept = Instant::now() - before;
     let n = count(&COUNTS.sleeps);
     if result == LightSleep::Refused {
@@ -1124,8 +1126,8 @@ fn main() -> ! {
     let core1_stack = unsafe { &mut *addr_of_mut!(CORE1_STACK) };
 
     if phase.caller == Caller::Automatic {
-        #[cfg_attr(not(supports_cpu_power_down), expect(unused_mut))]
         let mut sleep = esp_rtos::sleep::configure(peripherals.LPWR);
+        sleep.apply_light_sleep_config(&light_sleep_config());
         #[cfg(supports_cpu_power_down)]
         if retention {
             sleep
@@ -1181,4 +1183,17 @@ fn main() -> ! {
         core::mem::forget(guard);
     }
     bare_loop(0, lpwr, rng, retention, Some(controller))
+}
+
+/// The ESP32-C3 and ESP32-S3 refuse light sleep while a USB host is connected, so the light sleep
+/// disconnects USB Serial/JTAG there.
+fn light_sleep_config() -> RtcSleepConfig {
+    cfg_select! {
+        any(esp32c3, esp32s3) => {
+            let mut config = RtcSleepConfig::default();
+            config.set_keep_usb_serial_jtag_connected(false);
+            config
+        }
+        _ => RtcSleepConfig::default(),
+    }
 }
