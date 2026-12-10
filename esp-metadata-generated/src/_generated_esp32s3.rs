@@ -3167,7 +3167,9 @@ macro_rules! define_clock_tree_types {
         pub fn configure_pll_clk(clocks: &mut ClockTree, config: PllClkConfig) {
             if clocks.cpu_pll_div_out.is_some() {
                 assert!(
-                    !((config.value() == 320000000) && (cpu_pll_div_out_frequency() == 240000000))
+                    !((config.value() == 320000000) && (cpu_pll_div_out_frequency() == 240000000)),
+                    "Invalid `PLL_CLK` configuration: `VALUE == 320_000_000 && CPU_PLL_DIV_OUT == \
+                     240_000_000`"
                 );
             }
             let old_config = clocks.pll_clk.replace(config);
@@ -3405,7 +3407,11 @@ macro_rules! define_clock_tree_types {
         }
         pub fn configure_cpu_pll_div_out(clocks: &mut ClockTree, config: CpuPllDivOutConfig) {
             if clocks.pll_clk.is_some() {
-                assert!(!((config.value() == 240000000) && (pll_clk_frequency() == 320000000)));
+                assert!(
+                    !((config.value() == 240000000) && (pll_clk_frequency() == 320000000)),
+                    "Invalid `CPU_PLL_DIV_OUT` configuration: `VALUE == 240_000_000 && PLL_CLK == \
+                     320_000_000`"
+                );
             }
             let old_config = clocks.cpu_pll_div_out.replace(config);
             refresh_cpu_pll_div_out_downstream(clocks);

@@ -2562,7 +2562,9 @@ macro_rules! define_clock_tree_types {
             if clocks.cpu_pll_div.is_some() {
                 assert!(
                     !((config.value() == 480000000)
-                        && (unwrap!(clocks.cpu_pll_div).divisor() == 4))
+                        && (unwrap!(clocks.cpu_pll_div).divisor() == 4)),
+                    "Invalid `PLL_CLK` configuration: `VALUE == 480_000_000 && \
+                     divisor(CPU_PLL_DIV) == 4`"
                 );
             }
             let old_config = clocks.pll_clk.replace(config);
@@ -2766,7 +2768,10 @@ macro_rules! define_clock_tree_types {
         }
         pub fn configure_cpu_pll_div(clocks: &mut ClockTree, config: CpuPllDivConfig) {
             if clocks.pll_clk.is_some() {
-                assert!(!((pll_clk_frequency() == 480000000) && (config.divisor() == 4)));
+                assert!(
+                    !((pll_clk_frequency() == 480000000) && (config.divisor() == 4)),
+                    "Invalid `CPU_PLL_DIV` configuration: `PLL_CLK == 480_000_000 && divisor == 4`"
+                );
             }
             let old_config = clocks.cpu_pll_div.replace(config);
             refresh_cpu_pll_div_downstream(clocks);
