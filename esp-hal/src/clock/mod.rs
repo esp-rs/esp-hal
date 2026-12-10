@@ -376,8 +376,10 @@ impl RtcClock {
         let effective_calibration_clock_frequency =
             calibration_clock_frequency / calibration_divider;
 
-        // Set up timeout based on the calibration clock frequency. This is counted in XTAL_CLK
-        // cycles.
+        // Set up timeout based on the calibration clock frequency. The timeout fires when the
+        // counted XTAL_CLK cycles reach half of the threshold, so a threshold of four times the
+        // expected count allows twice the expected time. After the first calibration, the
+        // expected frequency is the measured one, so there is no other margin.
         #[cfg(not(esp32))]
         {
             let function_clk_freq = clocks::TimgInstance::Timg0.function_clock_frequency() as u64;
@@ -388,7 +390,7 @@ impl RtcClock {
             TIMG0::regs().rtccalicfg2().modify(|_, w| unsafe {
                 let writer = w.rtc_cali_timeout_thres();
                 let mask = (1 << writer.width()) - 1;
-                writer.bits((expected_function_clock_cycles * 2).min(mask));
+                writer.bits((expected_function_clock_cycles * 4).min(mask));
                 w
             });
         }
