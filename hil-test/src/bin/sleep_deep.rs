@@ -6,9 +6,9 @@
 //! Not on ESP32: a JTAG adapter pulls MTDI (GPIO12) high, so after a reset the ROM powers the
 //! flash at 1.8 V and can't boot.
 
-// Off until the serial test runner works on the CI runners. Then the filter is:
+// Only on ESP32-C6 until it passes on the CI runners. Then the filter is:
 // sleep_deep_sleep && sleep_has_wakeup_source_timer && !esp32
-//% CHIP_FILTER: false
+//% CHIP_FILTER: esp32c6
 //% SERIAL-TEST: true
 //% FEATURES: unstable
 
@@ -17,6 +17,7 @@
 
 use esp_hal::{
     debugger::debugger_connected,
+    delay::Delay,
     main,
     rtc_cntl::{
         Rtc,
@@ -31,6 +32,9 @@ use esp_hal::{
 };
 
 const SLEEP_LENGTH: Duration = Duration::from_secs(1);
+/// The time awake before the sleep. probe-rs can reach the chip over USB only while it's awake,
+/// so it can still reflash a chip that sleeps at each boot.
+const AWAKE_BEFORE_SLEEP: Duration = Duration::from_secs(5);
 
 #[main]
 fn main() -> ! {
@@ -43,6 +47,7 @@ fn main() -> ! {
     defmt::info!("Debugger connected: {}", debugger_connected());
 
     if reset_reason(Cpu::ProCpu) != Some(SocResetReason::CoreDeepSleep) {
+        Delay::new().delay(AWAKE_BEFORE_SLEEP);
         lpwr.set_wakeup_deadline(Instant::now() + SLEEP_LENGTH);
         lpwr.sleep_deep(RtcSleepConfig::deep());
     }
