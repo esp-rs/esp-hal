@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bredr` feature: Bluetooth Classic (BR/EDR) on the ESP32 and ESP32-S31. `ble::Config::with_bredr_max_connections` starts the Bluetooth controller in dual mode. (#6974, #6995)
 - The `wifi` and `ieee802154` features can be enabled together. Only one of the two radios can run at a time. (#6990)
 - Individual Target Wake Time (iTWT) support for Wi-Fi 6 chips in the unstable `wifi::twt` module, with `WifiController` methods to set up, tear down, suspend and probe agreements and to wait for TWT wakeups. TWT-related Wi-Fi events carry event data, and TWT failures return the unstable `WifiError::Twt`. (#6982)
-- `WifiError::InUse`, returned by `WifiController::new` while Wi-Fi is already in use. (#6887)
+- Unstable `WifiError::InUse`, returned by `WifiController::new` while Wi-Fi is already in use. Without the `unstable` feature, `WifiController::new` panics instead, which can only happen when a previous controller was leaked. (#6887, #7088)
 - `wifi::install_retention_memory`, `wifi::RetentionStorage` and `wifi::RetentionMemory`. On the ESP32-C3, ESP32-C5, ESP32-C6, ESP32-C61, ESP32-S3 and ESP32-S31, light sleep then powers the Wi-Fi MAC and baseband down while the station is in power save. (#6708, #6796)
 - `ble::install_retention_memory`, `ble::RetentionStorage` and `ble::RetentionMemory`. On the ESP32-C3, ESP32-C5, ESP32-C6, ESP32-C61, ESP32-H2, ESP32-H4, ESP32-S3 and ESP32-S31, light sleep then powers the BLE MAC and baseband down while the controller sleeps. (#6708, #6796)
 - `ControllerConfig` warns when `tx_queue_size` exceeds the number of TX buffers. (#6737)

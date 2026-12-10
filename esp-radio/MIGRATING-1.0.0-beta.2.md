@@ -6,6 +6,8 @@
 
 Creating a `WifiController` while an ESP-NOW or sniffer instance from a dropped controller is still alive now returns `WifiError::InUse`. Before, the controller was created and the init-only `ControllerConfig` settings were ignored. Drop the ESP-NOW and sniffer instances before creating a new controller.
 
+`WifiError::InUse` requires the `unstable` feature, which ESP-NOW and the sniffer already need. Without it, `WifiController::new` panics if a previous controller was leaked, for example with `core::mem::forget`.
+
 ### Sniffer `data` and `len` exclude FCS and are empty for miscellaneous or receive-error callbacks
 
 Remove caller-side FCS subtraction.
