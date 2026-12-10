@@ -18,7 +18,14 @@ use esp_hal::ram;
 unsafe extern "C" fn __esp_phy_enter_critical() -> u32 {
     trace!("phy_enter_critical");
 
-    unsafe { crate::ESP_PHY_LOCK.acquire().inner() }
+    let token = unsafe { crate::ESP_PHY_LOCK.acquire() };
+    // The ESP32 PHY library wraps its analog I2C accesses in this critical section instead of
+    // calling `phy_i2c_enter_critical`.
+    #[cfg(esp32)]
+    unsafe {
+        regi2c_enter_critical()
+    };
+    token.inner()
 }
 
 /// **************************************************************************
@@ -39,10 +46,59 @@ unsafe extern "C" fn __esp_phy_enter_critical() -> u32 {
 unsafe extern "C" fn __esp_phy_exit_critical(level: u32) {
     trace!("phy_exit_critical {}", level);
 
+    #[cfg(esp32)]
+    unsafe {
+        regi2c_exit_critical()
+    };
     unsafe {
         let token = esp_sync::RestoreState::new(level);
         crate::ESP_PHY_LOCK.release(token);
     }
+}
+
+unsafe extern "C" {
+    /// Locks the analog I2C master, defined by esp-hal. Calls nest.
+    fn regi2c_enter_critical();
+    /// Unlocks the analog I2C master locked by `regi2c_enter_critical`.
+    fn regi2c_exit_critical();
+}
+
+/// Runs `f` with the analog I2C master locked.
+///
+/// On the ESP32, this enters the PHY critical section, so [crate::ESP_PHY_LOCK] is taken before the
+/// analog I2C lock, in the same order as the PHY library takes them.
+#[cfg(any(esp32, esp32s2))]
+pub(crate) fn with_regi2c_lock<R>(f: impl FnOnce() -> R) -> R {
+    cfg_select! {
+        esp32 => {
+            let level = unsafe { __esp_phy_enter_critical() };
+            let result = f();
+            unsafe { __esp_phy_exit_critical(level) };
+            result
+        }
+        _ => {
+            unsafe { regi2c_enter_critical() };
+            let result = f();
+            unsafe { regi2c_exit_critical() };
+            result
+        }
+    }
+}
+
+/// Locks the analog I2C master. Replaces the weak default of the PHY library, which does not lock.
+///
+/// See <https://github.com/espressif/esp-idf/blob/4dbfecac7e3/components/esp_phy/src/phy_override.c#L50-L59>.
+#[ram]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn phy_i2c_enter_critical() {
+    unsafe { regi2c_enter_critical() };
+}
+
+/// Unlocks the analog I2C master locked by `phy_i2c_enter_critical`.
+#[ram]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn phy_i2c_exit_critical() {
+    unsafe { regi2c_exit_critical() };
 }
 
 /// **************************************************************************
