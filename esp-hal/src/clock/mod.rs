@@ -251,7 +251,11 @@ impl Calibration {
 impl Drop for Calibration {
     fn drop(&mut self) {
         if let Some(measurement) = self.measurement.take() {
-            ClockTree::with(|clocks| measurement.stop(clocks));
+            // Stopping a calibration before it ends can make a later one time out early, on the
+            // ESP32-C5 at least.
+            ClockTree::with(|clocks| {
+                measurement.finish(clocks);
+            });
         }
     }
 }
