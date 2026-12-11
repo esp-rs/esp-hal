@@ -138,6 +138,7 @@ esp32c5 = { version = "0.5",  features = ["critical-section"], optional = true, 
 esp32c6 = { version = "0.26", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "13ec0a865466c6cc768a8c45216512125719be63" }
 esp32c61 = { version = "0.6", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "13ec0a865466c6cc768a8c45216512125719be63" }
 esp32h2 = { version = "0.22", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "13ec0a865466c6cc768a8c45216512125719be63" }
+esp32h21 = { version = "0.1", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "13ec0a865466c6cc768a8c45216512125719be63" }
 esp32h4 = { version = "0.1",  features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "13ec0a865466c6cc768a8c45216512125719be63" }
 esp32s2 = { version = "0.34", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "13ec0a865466c6cc768a8c45216512125719be63" }
 esp32s3 = { version = "0.38", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "13ec0a865466c6cc768a8c45216512125719be63" }
@@ -193,6 +194,7 @@ rt = [
     "esp32c61?/rt",
     "esp32p4?/rt",
     "esp32h2?/rt",
+    "esp32h21?/rt",
     "esp32h4?/rt",
     "esp32s2?/rt",
     "esp32s3?/rt",
@@ -314,6 +316,15 @@ esp32h2 = [
     "dep:ghash",
 ]
 ##
+esp32h21 = [
+    "dep:esp32h21",
+    "esp-riscv-rt?/rtc-ram",
+    "procmacros/rtc-fast",
+    "esp-rom-sys/esp32h21",
+    "esp-sync/esp32h21",
+    "esp-metadata-generated/esp32h21",
+]
+##
 esp32h4 = [
     "dep:esp32h4",
     "__usb_otg",
@@ -385,6 +396,7 @@ defmt = [
     "esp32c6?/defmt",
     "esp32c61?/defmt",
     "esp32h2?/defmt",
+    "esp32h21?/defmt",
     "esp32h4?/defmt",
     "esp32p4?/defmt",
     "esp32s2?/defmt",

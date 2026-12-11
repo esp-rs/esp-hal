@@ -7,12 +7,14 @@
 
 #![no_std]
 
+#[cfg(flash_driver_supported)]
 use core::ops::Range;
 
+#[cfg(flash_driver_supported)]
 use esp_bootloader_esp_idf::partitions;
+#[cfg(flash_driver_supported)]
+use esp_hal::{Blocking, flash::Flash};
 use esp_hal::{
-    Blocking,
-    flash::Flash,
     rtc_cntl::{SocResetReason, reset_reason},
     system::Cpu,
 };
@@ -57,6 +59,7 @@ macro_rules! console_uart {
                 any(feature = "esp32c5", feature = "esp32c61") => $peripherals.GPIO11,
                 feature = "esp32c6" => $peripherals.GPIO16,
                 any(feature = "esp32h2", feature = "esp32h4") => $peripherals.GPIO24,
+                feature = "esp32h21" => $peripherals.GPIO16,
                 feature = "esp32p4" => $peripherals.GPIO37,
                 feature = "esp32s31" => $peripherals.GPIO58,
                 any(feature = "esp32s2", feature = "esp32s3") => $peripherals.GPIO43,
@@ -168,6 +171,7 @@ fn store_word(value: u32) {
 ///
 /// Panics when the partition table cannot be read, and when the image does not leave free space in
 /// its partition.
+#[cfg(flash_driver_supported)]
 pub fn free_flash(flash: &mut Flash<'_, Blocking>) -> Range<u32> {
     const SECTOR: u32 = 4096;
     const BLOCK: u32 = 0x1_0000;
@@ -201,6 +205,7 @@ pub fn free_flash(flash: &mut Flash<'_, Blocking>) -> Range<u32> {
 /// # Panics
 ///
 /// Panics as [`free_flash`] does, and when the free space holds fewer than `count` blocks.
+#[cfg(flash_driver_supported)]
 pub fn scratch_blocks(flash: &mut Flash<'_, Blocking>, count: u32) -> u32 {
     const BLOCK: u32 = 0x1_0000;
 

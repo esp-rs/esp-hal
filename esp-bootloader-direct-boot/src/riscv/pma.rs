@@ -12,6 +12,7 @@ use core::arch::asm;
 
 const EN: u32 = 1 << 0;
 const X: u32 = 1 << 2;
+#[cfg(not(esp32h21))]
 const W: u32 = 1 << 3;
 const R: u32 = 1 << 4;
 const L: u32 = 1 << 29;
@@ -19,10 +20,11 @@ const TOR: u32 = 0x4000_0000;
 const NAPOT: u32 = 0xC000_0000;
 
 const NONE: u32 = L | EN;
-#[cfg(any(esp32c5, esp32h4, esp32s31))]
+#[cfg(any(esp32c5, esp32h21, esp32h4, esp32s31))]
 const RX: u32 = L | EN | R | X;
 #[cfg(esp32s31)]
 const RW: u32 = L | EN | R | W;
+#[cfg(not(esp32h21))]
 const RWX: u32 = L | EN | R | W | X;
 
 const fn tor(addr: u32) -> u32 {
@@ -145,6 +147,51 @@ const ENTRIES: [(u32, u32); 16] = {
         (tor(PERIPHERAL_HIGH), NONE),
         (tor(u32::MAX), TOR | NONE),
         (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+    ]
+};
+
+/// The ROM sets entries 13-15 (LP memory, SRAM and the flash window).
+///
+/// See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/esp_hw_support/port/esp32h21/cpu_region_protect.c#L18-L84>.
+#[cfg(esp32h21)]
+const ENTRIES: [(u32, u32); 16] = {
+    const CPU_SUBSYSTEM_LOW: u32 = 0x2000_0000;
+    const CPU_SUBSYSTEM_HIGH: u32 = 0x3000_0000;
+    const IROM_MASK_LOW: u32 = 0x4000_0000;
+    const DROM_MASK_HIGH: u32 = 0x4002_0000;
+    const IRAM_LOW: u32 = 0x4080_0000;
+    const IRAM_HIGH: u32 = 0x4085_0000;
+    const IROM_LOW: u32 = 0x4200_0000;
+    const DROM_HIGH: u32 = 0x4300_0000;
+    const RTC_IRAM_LOW: u32 = 0x5000_0000;
+    const RTC_IRAM_HIGH: u32 = 0x5000_1000;
+    const PERIPHERAL_LOW: u32 = 0x6000_0000;
+    const PERIPHERAL_HIGH: u32 = 0x6010_0000;
+    [
+        // gap at the bottom of the address space
+        (napot(0, CPU_SUBSYSTEM_LOW), NAPOT | NONE),
+        // gap between CPU subsystem and ROM
+        (tor(CPU_SUBSYSTEM_HIGH), NONE),
+        (tor(IROM_MASK_LOW), TOR | NONE),
+        // gap between ROM and SRAM
+        (tor(DROM_MASK_HIGH), NONE),
+        (tor(IRAM_LOW), TOR | NONE),
+        // gap between SRAM and flash
+        (tor(IRAM_HIGH), NONE),
+        (tor(IROM_LOW), TOR | NONE),
+        // flash: RX, cacheable
+        (tor(DROM_HIGH), TOR | RX),
+        // gap between flash and LP memory
+        (tor(RTC_IRAM_LOW), TOR | NONE),
+        // gap between LP memory and peripherals
+        (tor(RTC_IRAM_HIGH), NONE),
+        (tor(PERIPHERAL_LOW), TOR | NONE),
+        // end of the address space
+        (tor(PERIPHERAL_HIGH), NONE),
+        (tor(u32::MAX), TOR | NONE),
         (0, 0),
         (0, 0),
         (0, 0),

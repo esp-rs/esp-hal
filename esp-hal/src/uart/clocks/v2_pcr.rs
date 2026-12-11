@@ -47,10 +47,10 @@ impl UartInstance {
                 UartFunctionClockSclk::RcFast => 1,
                 UartFunctionClockSclk::PllF48m => 2,
             },
-            any(esp32c6, esp32h2) => match new_config.sclk() {
+            any(esp32c6, esp32h2, esp32h21) => match new_config.sclk() {
                 #[cfg(esp32c6)]
                 UartFunctionClockSclk::PllF80m => 1,
-                #[cfg(esp32h2)]
+                #[cfg(any(esp32h2, esp32h21))]
                 UartFunctionClockSclk::PllF48m => 1,
                 UartFunctionClockSclk::RcFast => 2,
                 UartFunctionClockSclk::Xtal => 3,
