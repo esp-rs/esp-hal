@@ -399,7 +399,8 @@ fifo_size = 16
 
 [device.lp_uart]
 support_status = "not_supported"
-ram_size = 32  # placeholder; LP UART RAM size on P4 needs verification
+ram_size = 16
+
 [device.mcpwm]
 support_status = "not_supported"  # 2 instances (MCPWM0/1)
 [device.pcnt]

@@ -7,9 +7,11 @@ use crate::{
         OutputPin,
         lp_io::{LpFunction, low_level},
     },
-    peripherals::{LP_CLKRST, LP_UART, LPWR},
-    uart::{DataBits, Parity, StopBits},
+    peripherals::{LP_CLKRST, LP_PERI, LP_UART, LPWR},
+    uart::{DataBits, Parity, RxError, StopBits, TxError},
 };
+
+const FIFO_SIZE: u16 = property!("lp_uart.ram_size");
 
 /// Trait representing the LP_UART TX pin.
 pub trait Tx: LpPin + OutputPin {
@@ -127,8 +129,18 @@ impl LpUart {
         tx: impl Tx + 'static,
         rx: impl Rx + 'static,
     ) -> Self {
+        // An unconnected RX pad must read as an idle line, not as a stream of frame errors.
+        low_level::pullup_enable(rx.lp_number(), true);
+        low_level::pulldown_enable(rx.lp_number(), false);
         rx.connect_rx();
         tx.connect_tx();
+
+        LP_PERI::regs()
+            .clk_en()
+            .modify(|_, w| w.lp_uart_ck_en().set_bit());
+        let reset_en = LP_PERI::regs().reset_en();
+        reset_en.modify(|_, w| w.lp_uart_reset_en().set_bit());
+        reset_en.modify(|_, w| w.lp_uart_reset_en().clear_bit());
 
         let mut me = Self { uart };
         let uart = me.uart.register_block();
@@ -173,8 +185,151 @@ impl LpUart {
         // Reset Tx/Rx FIFOs
         me.rxfifo_reset();
         me.txfifo_reset();
+        me.clear_rx_errors();
 
         me
+    }
+
+    /// Returns whether the TX FIFO can accept more data.
+    ///
+    /// If this function returns `true`, [`Self::write`] will not block.
+    pub fn write_ready(&self) -> bool {
+        self.tx_fifo_count() < FIFO_SIZE
+    }
+
+    /// Writes bytes.
+    ///
+    /// Writes data to the TX FIFO, and blocks until the FIFO has room for at least one byte.
+    ///
+    /// Returns the number of bytes written to the FIFO. This may be less than the length of the
+    /// provided data. Returns 0 only if the provided data is empty.
+    pub fn write(&mut self, data: &[u8]) -> Result<usize, TxError> {
+        if data.is_empty() {
+            return Ok(0);
+        }
+
+        while !self.write_ready() {}
+
+        let space = usize::from(FIFO_SIZE - self.tx_fifo_count());
+        let to_write = space.min(data.len());
+        let fifo = self.uart.register_block().fifo();
+        for &byte in &data[..to_write] {
+            fifo.write(|w| unsafe { w.rxfifo_rd_byte().bits(byte) });
+        }
+
+        Ok(to_write)
+    }
+
+    /// Flushes the transmit buffer.
+    ///
+    /// Blocks until all data in the TX FIFO has been transmitted.
+    pub fn flush(&mut self) -> Result<(), TxError> {
+        while self.tx_fifo_count() > 0 {}
+        // The transmitter is idle for a short while after the last byte leaves the FIFO.
+        crate::rom::ets_delay_us(10);
+        while !self.is_tx_idle() {}
+        Ok(())
+    }
+
+    /// Returns whether the RX FIFO has data.
+    ///
+    /// If this function returns `true`, [`Self::read`] will not block.
+    pub fn read_ready(&self) -> bool {
+        self.rx_fifo_count() > 0
+    }
+
+    /// Reads bytes.
+    ///
+    /// Reads the bytes from the RX FIFO into the provided buffer. If the FIFO is empty, blocks
+    /// until data is available.
+    ///
+    /// Returns the number of bytes read into the buffer. This may be less than the length of the
+    /// buffer. Returns 0 only if the provided buffer is empty.
+    ///
+    /// # Errors
+    ///
+    /// [`RxError`] when the hardware has detected an error since the last call. In that case no
+    /// data is read. After [`RxError::FifoOverflowed`], the RX FIFO is empty.
+    pub fn read(&mut self, buf: &mut [u8]) -> Result<usize, RxError> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+
+        loop {
+            // Get the count first, so that a byte received after the error check is not read.
+            let count = usize::from(self.rx_fifo_count());
+            self.check_for_errors()?;
+            if count > 0 {
+                let to_read = count.min(buf.len());
+                let fifo = self.uart.register_block().fifo();
+                for byte in &mut buf[..to_read] {
+                    *byte = fifo.read().rxfifo_rd_byte().bits();
+                }
+                return Ok(to_read);
+            }
+        }
+    }
+
+    fn check_for_errors(&mut self) -> Result<(), RxError> {
+        let events = self.uart.register_block().int_raw().read();
+        let error = if events.rxfifo_ovf().bit_is_set() {
+            RxError::FifoOverflowed
+        } else if events.glitch_det().bit_is_set() {
+            RxError::GlitchOccurred
+        } else if events.frm_err().bit_is_set() {
+            RxError::FrameFormatViolated
+        } else if events.parity_err().bit_is_set() {
+            RxError::ParityMismatch
+        } else {
+            return Ok(());
+        };
+
+        self.clear_rx_errors();
+        if error == RxError::FifoOverflowed {
+            self.rxfifo_reset();
+        }
+        Err(error)
+    }
+
+    fn clear_rx_errors(&mut self) {
+        self.uart.register_block().int_clr().write(|w| {
+            w.rxfifo_ovf().clear_bit_by_one();
+            w.glitch_det().clear_bit_by_one();
+            w.frm_err().clear_bit_by_one();
+            w.parity_err().clear_bit_by_one()
+        });
+    }
+
+    fn tx_fifo_count(&self) -> u16 {
+        u16::from(
+            self.uart
+                .register_block()
+                .status()
+                .read()
+                .txfifo_cnt()
+                .bits(),
+        )
+    }
+
+    fn rx_fifo_count(&self) -> u16 {
+        u16::from(
+            self.uart
+                .register_block()
+                .status()
+                .read()
+                .rxfifo_cnt()
+                .bits(),
+        )
+    }
+
+    fn is_tx_idle(&self) -> bool {
+        self.uart
+            .register_block()
+            .fsm_status()
+            .read()
+            .st_utx_out()
+            .bits()
+            == 0
     }
 
     fn rxfifo_reset(&mut self) {
