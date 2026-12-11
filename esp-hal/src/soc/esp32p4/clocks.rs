@@ -792,8 +792,6 @@ fn enable_osc_slow_clk_impl(_clocks: &mut ClockTree, _en: bool) {}
 fn enable_rc_slow_clk_impl(_clocks: &mut ClockTree, _en: bool) {}
 fn enable_rc32k_clk_impl(_clocks: &mut ClockTree, _en: bool) {}
 fn enable_xtal_d2_clk_impl(_clocks: &mut ClockTree, _en: bool) {}
-fn enable_spll_d3_clock_impl(_clocks: &mut ClockTree, _en: bool) {}
-
 // CRYPTO_CLK
 
 fn enable_crypto_clk_impl(_clocks: &mut ClockTree, en: bool) {
