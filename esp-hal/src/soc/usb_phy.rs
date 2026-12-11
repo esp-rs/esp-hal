@@ -1,6 +1,9 @@
 #[cfg(any(esp32s3, esp32h4, esp32p4))]
 use crate::efuse;
-use crate::peripherals::{self, USB_DEVICE};
+use crate::{
+    peripherals::{self, USB_DEVICE},
+    system::{Peripheral, PeripheralClockControl},
+};
 
 /// A pad group of an internal USB PHY.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,6 +101,21 @@ pub(crate) fn disconnect_usj() {
         w.dp_pullup().clear_bit();
         w.dp_pulldown().clear_bit()
     });
+}
+
+/// Gives the USB pads back to the USB Serial/JTAG controller, in the state that the ROM download
+/// mode expects.
+pub(crate) fn prepare_usj_for_rom_download() {
+    // The PHY selection is in the RTC domain and keeps its value through a software reset.
+    // See <https://github.com/espressif/arduino-esp32/blob/c8f45c85dcda0e837d9ffdbf0ed3c16a4620c7a4/cores/esp32/esp32-hal-tinyusb.c#L632-L636>.
+    #[cfg(esp32s3)]
+    peripherals::LPWR::regs().usb_conf().modify(|_, w| {
+        w.sw_hw_usb_phy_sel().clear_bit();
+        w.sw_usb_phy_sel().clear_bit()
+    });
+
+    PeripheralClockControl::enable(Peripheral::UsbDevice);
+    USB_DEVICE::regs().conf0().reset();
 }
 
 /// Disconnects the USB controller that drives the pad of `gpio`, so the pad works as a GPIO.
