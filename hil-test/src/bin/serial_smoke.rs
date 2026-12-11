@@ -1,0 +1,22 @@
+//! Checks the serial test runner: logs a line and passes.
+//!
+//! Not on ESP32: a JTAG adapter pulls MTDI (GPIO12) high, so after a reset the ROM powers the
+//! flash at 1.8 V and can't boot.
+
+//% CHIP_FILTER: !esp32
+//% SERIAL-TEST: true
+//% FEATURES: unstable
+
+#![no_std]
+#![no_main]
+
+use esp_hal::main;
+
+#[main]
+fn main() -> ! {
+    let peripherals = esp_hal::init(esp_hal::Config::default());
+    hil_test::init_logger!(peripherals);
+
+    defmt::info!("Hello from the serial test runner");
+    hil_test::pass()
+}

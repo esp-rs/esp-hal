@@ -28,6 +28,8 @@ pub use esp_log;
 /// Installs the logger on the serial port that probe-rs reads: USB-Serial-JTAG where the chip has
 /// it, otherwise UART0 on its default TX pin. Moves the fields it uses out of `$peripherals`.
 ///
+/// A serial test logs on UART0, where the serial test runner reads.
+///
 /// This does nothing unless the test enables `unstable`. It also does nothing with `log-rtt`.
 #[macro_export]
 macro_rules! init_logger {
@@ -41,13 +43,28 @@ macro_rules! init_logger {
         cfg_select! {
             // `esp_log::init_usb!` uses the pins of the default PHY, but the eFuse of some boards
             // selects the other one.
-            soc_has_usb_device => {
+            all(soc_has_usb_device, not(feature = "serial-test")) => {
                 static WRITER: static_cell::StaticCell<
                     esp_hal::usb::usb_serial_jtag::UsbSerialJtagTx<'static, esp_hal::Blocking>,
                 > = static_cell::StaticCell::new();
                 let (_, tx) = $crate::usb_serial_jtag!($peripherals, Default::default())
                     .unwrap()
                     .split();
+                $crate::esp_log::init(WRITER.init(tx));
+            }
+            // espflash reads an ESP32-C2 at the baud rate of its ROM, which assumes a 40 MHz crystal:
+            // 74880 with a 26 MHz one.
+            all(esp32c2, feature = "serial-test") => {
+                static WRITER: static_cell::StaticCell<
+                    esp_hal::uart::UartTx<'static, esp_hal::Blocking>,
+                > = static_cell::StaticCell::new();
+                let baudrate = 115_200 * esp_hal::clock::xtal_clock().as_mhz() / 40;
+                let tx = esp_hal::uart::UartTx::new(
+                    $peripherals.UART0,
+                    esp_hal::uart::Config::default().with_baudrate(baudrate),
+                )
+                .unwrap()
+                .with_tx($peripherals.GPIO20);
                 $crate::esp_log::init(WRITER.init(tx));
             }
             _ => {
@@ -57,6 +74,30 @@ macro_rules! init_logger {
     }};
 }
 
+/// Reports a pass and stops the serial test. A panic reports a failure.
+///
+/// Both report through the logger, so call [`init_logger!`] first.
+#[cfg(feature = "serial-test")]
+pub fn pass() -> ! {
+    defmt::println!("HIL-TEST-RESULT: PASS");
+    loop {}
+}
+
+#[cfg(feature = "serial-test")]
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    defmt::error!("{}", info);
+    fail()
+}
+
+#[cfg(feature = "serial-test")]
+#[defmt::panic_handler]
+fn fail() -> ! {
+    defmt::println!("HIL-TEST-RESULT: FAIL");
+    loop {}
+}
+
+#[cfg(not(feature = "serial-test"))]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // Without a debugger, a semihosting call raises a debug exception that panics again. On
@@ -377,6 +418,7 @@ pub use executor::Executor;
 /// Disabling the watchdogs prevents the firmware reset loop if no debugger is attached. The
 /// function must not depend on esp-hal drivers, because a driver that is broken or half-initialized
 /// must not stop the tests from running.
+#[cfg(not(feature = "serial-test"))]
 #[embedded_test::setup]
 fn init_rtt_and_disable_watchdogs() {
     disable_crypto_like_secure_boot();

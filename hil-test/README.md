@@ -216,6 +216,36 @@ If the test is supported by all the targets, you can omit the header. See [`xtas
 
 6. Write some documentation at the top of the `tests/$PERIPHERAL.rs` file with the pins being used and the required connections, if applicable.
 
+## Serial tests
+
+probe-rs cannot run a test that stops the JTAG link or resets the chip, for example a sleep test.
+Such a test is a plain `#[main]` program with `//% SERIAL-TEST: true`, and reports its result on
+UART0:
+
+```rust
+//% SERIAL-TEST: true
+//% FEATURES: unstable
+
+#[esp_hal::main]
+fn main() -> ! {
+    let peripherals = esp_hal::init(esp_hal::Config::default());
+    hil_test::init_logger!(peripherals);
+    // ...
+    hil_test::assert!(ok, "what went wrong");
+    hil_test::pass()
+}
+```
+
+`hil_test::pass()` reports a pass, and a panic reports a failure. The test reports nothing before
+`hil_test::init_logger!`.
+
+xtask runs the serial tests after the probe-rs tests, with espflash 4.5 or newer on `PATH` (4.7 for
+the ESP32-C61, ESP32-H4 and ESP32-S31). It uses the UART bridge in `ESPFLASH_PORT`, else the one
+that has the chip, and skips the test if there is none. After each test, xtask erases the app, so
+that the chip is awake for the next probe-rs test.
+
+Ctrl+C does not stop espflash. Outside Linux, stop an espflash that outlives xtask yourself.
+
 ## Logging in tests
 
 The tests print [defmt] logs. The default `log-serial` feature prints them through `esp-log`,
