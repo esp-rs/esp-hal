@@ -471,6 +471,23 @@ mod tests {
     }
 
     #[test]
+    fn an_executor_thread_runs_tasks_from_its_spawner() {
+        static RAN: AtomicBool = AtomicBool::new(false);
+
+        #[embassy_executor::task]
+        async fn task() {
+            RAN.store(true, Ordering::SeqCst);
+        }
+
+        let spawner = ThreadSpawner::new(4096).spawn_executor();
+        spawner.spawn(task().unwrap());
+
+        while !RAN.load(Ordering::SeqCst) {
+            CurrentThreadHandle::get().delay(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
     #[cfg(multi_core)]
     fn a_thread_can_be_pinned_to_the_second_core(ctx: Context) {
         esp_rtos::start_second_core(
