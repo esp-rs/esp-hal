@@ -1,3 +1,4 @@
+//! ETM Tests
 //! Interrupt Tests
 //!     "Disabled" for now - see https://github.com/esp-rs/esp-hal/pull/1635#issuecomment-2137405251
 //! LEDC Tests
@@ -1033,6 +1034,64 @@ mod systimer {
             SystemTimer::set_unit_value(Unit::Unit1, 1 << 32);
             assert!(SystemTimer::unit_value(Unit::Unit1) >= 1 << 32);
         }
+    }
+}
+
+#[cfg(etm_driver_supported)]
+#[embedded_test::tests(default_timeout = 3)]
+mod etm {
+    use esp_hal::{
+        delay::Delay,
+        etm::Channel,
+        gpio::{
+            Input,
+            InputConfig,
+            etm::{Channels, OutputConfig},
+        },
+        peripherals::Peripherals,
+        timer::{OneShotTimer, systimer::SystemTimer},
+    };
+    use hil_test::assert;
+
+    // IDs from the ETM event and task tables in the TRM.
+    const SYSTIMER_EVT_CNT_CMP0: u8 = 50;
+    const GPIO_TASK_CH0_SET: u8 = 1;
+
+    #[init]
+    fn init() -> Peripherals {
+        esp_hal::init(esp_hal::Config::default())
+    }
+
+    // ETM_CH49 is in the second group of channel enable registers.
+    #[test]
+    fn channel_connects_event_to_task_by_id(p: Peripherals) {
+        hil_test::init_logger!(p);
+        let (output_pin, input_pin) = hil_test::common_test_pins!(p);
+        let input = Input::new(input_pin, InputConfig::default());
+        let gpio_etm = Channels::new(p.GPIO_SD);
+        let _task = gpio_etm
+            .channel0_task
+            .set(output_pin, OutputConfig::default());
+        let systimer = SystemTimer::new(p.SYSTIMER);
+        let mut alarm = OneShotTimer::new(systimer.alarm0);
+
+        let mut channel = Channel::new(p.ETM_CH49);
+        channel.set_event(SYSTIMER_EVT_CNT_CMP0);
+        // SAFETY: The task drives a pin that only this test uses.
+        unsafe { channel.set_task(GPIO_TASK_CH0_SET) };
+
+        alarm.delay_micros(100);
+        Delay::new().delay_micros(10);
+        assert!(input.is_low(), "a disabled channel triggered its task");
+
+        channel.enable();
+        assert!(channel.is_enabled());
+        alarm.delay_micros(100);
+        Delay::new().delay_micros(10);
+        assert!(input.is_high(), "the channel did not trigger its task");
+
+        channel.disable();
+        assert!(!channel.is_enabled());
     }
 }
 

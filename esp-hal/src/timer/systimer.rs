@@ -807,14 +807,13 @@ pub mod etm {
     //! # {before_snippet}
     //! # use esp_hal::timer::systimer::{etm::Event, SystemTimer};
     //! # use esp_hal::timer::PeriodicTimer;
-    //! # use esp_hal::etm::Etm;
+    //! # use esp_hal::etm::Channel;
     //! # use esp_hal::gpio::{
     //! #     etm::{Channels, OutputConfig},
     //! #     Level,
     //! #     Pull,
     //! # };
     //! let syst = SystemTimer::new(peripherals.SYSTIMER);
-    //! let etm = Etm::new(peripherals.ETM);
     //! let gpio_ext = Channels::new(peripherals.GPIO_SD);
     //! let alarm0 = syst.alarm0;
     //! let mut led = peripherals.GPIO1;
@@ -829,7 +828,7 @@ pub mod etm {
     //!     },
     //! );
     //!
-    //! let _configured_etm_channel = etm.channel0.setup(&timer_event, &led_task);
+    //! let _configured_etm_channel = Channel::new(peripherals.ETM_CH0).setup(&timer_event, &led_task);
     //!
     //! let timer = PeriodicTimer::new(alarm0);
     //! // configure the timer as usual
