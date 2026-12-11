@@ -74,6 +74,7 @@ peripherals = [
     { name = "LP_GPIO" },
     { name = "LP_IO_MUX" },
     { name = "LP_PERI" },
+    { name = "LP_UART" },
     { name = "RTC_TIMER", pac = "LP_TIMER" },
     { name = "LP_WDT" },
     { name = "LPWR", pac = "LP_SYS" },
@@ -398,7 +399,7 @@ version = "lp_i2c"
 fifo_size = 16
 
 [device.lp_uart]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6745 }
 ram_size = 16
 
 [device.mcpwm]

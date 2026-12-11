@@ -87,6 +87,7 @@ peripherals = [
     { name = "LP_PERI", pac = "LP_PERICLKRST" },
     { name = "LP_SYS" },
     { name = "LP_TEE" },
+    { name = "LP_UART" },
     { name = "LP_WDT" },
     { name = "LPWR", pac = "PMU" },
     { name = "MEM_MONITOR", pac = "MEM_MONITOR0" },
@@ -624,7 +625,7 @@ version = 2 # FIXME: placeholder
 channel_count = 8
 
 [device.lp_uart]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6745 }
 ram_size = 16
 
 [device.psram]
