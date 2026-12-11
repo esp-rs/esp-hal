@@ -439,7 +439,7 @@ jobs:
       - name: Run Radio Tests
         if: steps.guard.outputs.skip != 'true'
         id: run-tests
-        timeout-minutes: 3
+        timeout-minutes: 5
         env:
           SOC: ${{ matrix.target.soc }}
           TESTS: ${{ inputs.tests }}

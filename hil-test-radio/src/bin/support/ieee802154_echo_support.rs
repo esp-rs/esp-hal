@@ -29,7 +29,6 @@ use ieee802154::mac::{
     PanId,
     ShortAddress,
 };
-use semihosting as _;
 
 extern crate alloc;
 

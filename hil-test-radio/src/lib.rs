@@ -88,6 +88,29 @@ pub fn signal_harness_ready() {
     semihosting::println!("[HARNESS-READY]");
 }
 
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    // Without a debugger, a semihosting call raises an exception that panics again, and the
+    // nested panics run the stack over the RAM. The debugger check needs the unstable API, which
+    // every radio test enables.
+    #[cfg(feature = "unstable")]
+    if !esp_hal::debugger::debugger_connected() {
+        // A test panics in its first semihosting call, before `esp_hal::init` stops the RTC
+        // watchdog that the bootloader starts. The watchdog would then reset the chip every few
+        // seconds, and every reset disconnects it from USB.
+        // SAFETY: The panicking code does not run again, so nothing else uses the RTC timer.
+        let rtc_timer = unsafe { esp_hal::peripherals::RTC_TIMER::steal() };
+        esp_hal::rtc_cntl::Rtc::new(rtc_timer).rwdt.disable();
+
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+
+    semihosting::eprintln!("{info}");
+    semihosting::process::exit(101)
+}
+
 /// Shared parameters for the IEEE 802.15.4 radio HIL tests.
 ///
 /// The device-under-test and the `ieee802154_echo_support` firmware must agree
@@ -108,11 +131,27 @@ pub mod ieee802154 {
     pub const PAYLOAD_ACKED: &[u8] = b"esp-radio 802.15.4 HIL, acked";
 }
 
-/// Shared parameters for the BLE L2CAP HIL test.
+/// Shared parameters for the Wi-Fi HIL tests.
+pub mod wifi {
+    /// SSID of the access point that the `wifi_ap_support` firmware opens. It contains the chip
+    /// name, so that the rigs of different chips within radio range do not connect to each other.
+    pub const SSID: &str = concat!("HIL-", esp_hal::chip!());
+}
+
+/// Shared parameters for the BLE HIL tests.
 ///
-/// The `ble_peripheral_support` firmware sends the data and the device-under-test
-/// checks it.
+/// For the L2CAP test, the `ble_peripheral_support` firmware sends the data and the
+/// device-under-test checks it.
 pub mod ble {
+    /// The last two characters of the chip name, for example `c6`. The addresses contain them, so
+    /// that the rigs of different chips within radio range do not connect to each other.
+    const CHIP: &[u8; 2] = esp_hal::chip!().as_bytes().last_chunk().unwrap();
+
+    /// Random static address of the `ble_peripheral_support` firmware.
+    pub const PERIPHERAL_ADDRESS: [u8; 6] = [CHIP[0], CHIP[1], 0x49, 0x4c, 0x42, 0xff];
+    /// Random static address of the device-under-test.
+    pub const CENTRAL_ADDRESS: [u8; 6] = [CHIP[0], CHIP[1], 0x49, 0x4c, 0x43, 0xff];
+
     /// PSM of the L2CAP channel.
     pub const L2CAP_PSM: u16 = 0x0081;
     /// LE data length the support firmware sends with. The ESP32-C6 controller
