@@ -486,6 +486,8 @@ static MODEM_DOMAIN_REFCOUNT: Refcount = Refcount::new();
 /// Take a reference to the modem power domain, powering it up if this is the first one.
 pub(crate) fn acquire_modem_domain() {
     MODEM_DOMAIN_REFCOUNT.increment(|| {
+        set_phy_calibration_lock();
+
         // Ungate the modem clocks first: `enable_wifi_power_domain` pulses the
         // modem reset, which is ineffective while the clocks are gated — and
         // esp-phy's clock guard has gated them again by the time we re-init.
@@ -494,6 +496,48 @@ pub(crate) fn acquire_modem_domain() {
 
         crate::common_adapter::enable_wifi_power_domain();
     });
+}
+
+/// Sets the mutex that serializes the PHY calibration.
+///
+/// Builds with Wi-Fi or BLE use an OS mutex, so that a waiting thread sleeps while a
+/// lower-priority thread calibrates. Builds without Wi-Fi and BLE have no scheduler driver, and a
+/// spin lock serializes the calibration.
+///
+/// # Panics
+///
+/// Panics when the build has Wi-Fi or BLE and the scheduler is not initialized.
+fn set_phy_calibration_lock() {
+    let mutex: &'static dyn esp_phy::PhyMutex = cfg_select! {
+        any(feature = "wifi", feature = "ble") => {{
+            use embassy_sync::lazy_lock::LazyLock;
+            use preempt::semaphore::{SemaphoreHandle, SemaphoreKind};
+
+            struct OsPhyMutex(SemaphoreHandle);
+
+            impl esp_phy::PhyMutex for OsPhyMutex {
+                fn with_lock(&self, f: &mut dyn FnMut()) {
+                    self.0.take(None);
+                    f();
+                    self.0.give();
+                }
+            }
+
+            static OS_MUTEX: LazyLock<OsPhyMutex> =
+                LazyLock::new(|| OsPhyMutex(SemaphoreHandle::new(SemaphoreKind::Mutex)));
+
+            assert!(
+                preempt::initialized(),
+                "The scheduler must be initialized before initializing the radio."
+            );
+            OS_MUTEX.get()
+        }}
+        _ => {{
+            static SPIN_MUTEX: esp_phy::SpinMutex = esp_phy::SpinMutex::new();
+            &SPIN_MUTEX
+        }}
+    };
+    esp_phy::set_calibration_lock(mutex);
 }
 
 /// Release a reference to the modem power domain, powering it down if this was the last one.

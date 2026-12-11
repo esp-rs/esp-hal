@@ -142,6 +142,13 @@ impl<'a> Ieee802154<'a> {
     ///
     /// NOTE: Coexistence with Wi-Fi is currently not supported.
     #[cfg_attr(
+        any(feature = "wifi", feature = "ble"),
+        doc = "
+# Panics
+
+Panics when the scheduler is not initialized."
+    )]
+    #[cfg_attr(
         feature = "wifi",
         doc = "\n# Errors\n\n[`Ieee802154Error::InUse`] when Wi-Fi is running."
     )]
