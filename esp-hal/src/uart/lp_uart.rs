@@ -129,6 +129,9 @@ impl LpUart {
         tx: impl Tx + 'static,
         rx: impl Rx + 'static,
     ) -> Self {
+        // An unconnected RX pad must read as an idle line, not as a stream of frame errors.
+        low_level::pullup_enable(rx.lp_number(), true);
+        low_level::pulldown_enable(rx.lp_number(), false);
         rx.connect_rx();
         tx.connect_tx();
 
