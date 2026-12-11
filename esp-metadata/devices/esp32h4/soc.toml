@@ -160,6 +160,7 @@ support_status = { status = "partial", issue = 6758 }
 
 [device.uart]
 support_status = { status = "partial", issue = 6782 }
+has_wakeup_interrupt = true
 instances = [
     { name = "uart0", sys_instance = "Uart0", tx = "U0TXD", rx = "U0RXD", cts = "U0CTS", rts = "U0RTS" },
     { name = "uart1", sys_instance = "Uart1", tx = "U1TXD", rx = "U1RXD", cts = "U1CTS", rts = "U1RTS" },

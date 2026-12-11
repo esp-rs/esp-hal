@@ -25,6 +25,13 @@ pub(super) fn enable_cpu_interrupt_raw(cpu_interrupt: u32) {
         .write(|w| w.int_ie().set_bit());
 }
 
+pub(super) fn enabled_interrupt_pending() -> bool {
+    let clic = unsafe { CLIC::steal() };
+    clic.int_ip_iter()
+        .zip(clic.int_ie_iter())
+        .any(|(ip, ie)| ip.read().int_ip().bit_is_set() && ie.read().int_ie().bit_is_set())
+}
+
 pub(super) fn set_kind_raw(cpu_interrupt: u32, kind: InterruptKind) {
     // Lower 16 interrupts are reserved for CLINT, which is currently not implemented.
     let clic = unsafe { CLIC::steal() };

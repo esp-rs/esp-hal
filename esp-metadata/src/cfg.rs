@@ -443,6 +443,9 @@ driver_configs![
                 // Whether the MCU has a CLK_CONF register _in_ the UART peripheral.
                 #[serde(default)]
                 has_sclk_divider: bool,
+                // Whether a UART wake from light sleep sets an interrupt (`INT_RAW.WAKEUP`).
+                #[serde(default)]
+                has_wakeup_interrupt: bool,
                 // Whether the UART's CLK_CONF register has an SCLK enable bit.
                 #[serde(default)]
                 has_sclk_enable: bool,

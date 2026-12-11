@@ -411,6 +411,12 @@ pub(crate) fn enable_cpu_interrupt(cpu_interrupt: CpuInterrupt, level: Priority)
     cpu_int::enable_cpu_interrupt_raw(cpu_interrupt as u32);
 }
 
+/// Returns whether an enabled interrupt of the current CPU is pending, also a masked one.
+#[crate::ram]
+pub(crate) fn enabled_interrupt_pending() -> bool {
+    cpu_int::enabled_interrupt_pending()
+}
+
 // helper: returns correctly encoded RISC-V `jal` instruction
 #[cfg(not(interrupt_controller = "clic"))]
 fn encode_jal_x0(target: usize, pc: usize) -> u32 {

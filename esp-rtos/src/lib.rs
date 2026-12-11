@@ -155,12 +155,15 @@ mod fmt;
 mod esp_radio;
 mod run_queue;
 mod scheduler;
+pub mod signal;
 #[cfg(sleep_light_sleep)]
 pub mod sleep;
 mod syscall;
 mod task;
 pub mod thread;
 mod timer;
+#[cfg(all(sleep_driver_supported, uart_has_wakeup_interrupt))]
+pub mod uart;
 mod wait_queue;
 
 #[cfg(feature = "embassy")]

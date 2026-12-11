@@ -10,6 +10,11 @@ pub(super) fn enable_cpu_interrupt_raw(cpu_interrupt: u32) {
         .modify(|r, w| unsafe { w.bits((1 << cpu_interrupt) | r.bits()) });
 }
 
+pub(super) fn enabled_interrupt_pending() -> bool {
+    let regs = INTERRUPT_CORE0::regs();
+    regs.cpu_int_eip_status().read().bits() & regs.cpu_int_enable().read().bits() != 0
+}
+
 pub(super) fn set_kind_raw(cpu_interrupt_number: u32, kind: InterruptKind) {
     let interrupt_type = match kind {
         InterruptKind::Level => 0,

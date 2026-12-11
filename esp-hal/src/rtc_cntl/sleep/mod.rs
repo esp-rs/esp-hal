@@ -536,11 +536,25 @@ impl<'d> LowPower<'d> {
 
         let reject_mask = if allow_reject { reject_mask() } else { 0 };
 
+        let suspended_uarts = sleep_uart_prepare();
+
+        // After the transmitters are idle, which can take a full TX FIFO. A pending interrupt does
+        // not end the sleep, so its handler, and the task it wakes, would wait for the next
+        // wakeup. For example, the UART counts wakeup edges only during the sleep, and data that
+        // arrives before it would wait in the FIFO.
+        if kind == SleepKind::Light && crate::interrupt::enabled_interrupt_pending() {
+            sleep_uart_resume(suspended_uarts);
+            #[cfg(sleep_has_wakeup_source_timer)]
+            if let Some(clamp) = entry.clamp {
+                timer::restore_after_limit(clamp);
+            }
+            run_exit_hooks();
+            return true;
+        }
+
         // Each core saves itself, and a parked core saves nothing on its own.
         #[cfg(all(cpu_retention = "software", multi_core))]
         let app_cpu_saved = retention_buffer.is_some_and(cpu_retention::rendezvous::save_app_cpu);
-
-        let suspended_uarts = sleep_uart_prepare();
 
         // Latch the systimer value *before* sleeping. The systimer keeps running during
         // the sleep enter/exit sequences, so we must not advance from the post-wake
