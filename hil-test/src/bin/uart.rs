@@ -1564,4 +1564,21 @@ mod lp_uart {
         assert_eq!(uart.read(&mut received).unwrap(), written);
         assert_eq!(&received[..written], &MESSAGE[..written]);
     }
+
+    #[test]
+    fn baud_rate_sets_frame_time(p: Peripherals) {
+        let config = Config::default().with_baudrate(9600);
+        let mut uart = LpUart::new(p.LP_UART, config, p.GPIO5, p.GPIO4);
+
+        // 16 frames of 10 bits at 9600 baud take 16.7 ms.
+        let start = Instant::now();
+        assert_eq!(uart.write(&[0x55; 16]).unwrap(), 16);
+        uart.flush().unwrap();
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed > Duration::from_millis(16) && elapsed < Duration::from_millis(18),
+            "16 bytes took {:?}",
+            elapsed
+        );
+    }
 }
