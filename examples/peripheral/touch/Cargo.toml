@@ -5,7 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-critical-section = "1"
 esp-backtrace = { path = "../../../esp-backtrace", features = [
     "panic-handler",
     "log-04",
@@ -17,6 +16,8 @@ log = "0.4"
 
 [features]
 esp32 = ["esp-backtrace/esp32", "esp-bootloader-esp-idf/esp32", "esp-hal/esp32", "esp-log/esp32"]
+esp32s2 = ["esp-backtrace/esp32s2", "esp-bootloader-esp-idf/esp32s2", "esp-hal/esp32s2", "esp-log/esp32s2"]
+esp32s3 = ["esp-backtrace/esp32s3", "esp-bootloader-esp-idf/esp32s3", "esp-hal/esp32s3", "esp-log/esp32s3"]
 
 [profile.release]
 debug            = true

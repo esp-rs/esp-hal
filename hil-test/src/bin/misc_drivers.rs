@@ -9,6 +9,7 @@
 //! TWAI Tests
 //! Debug Assist Tests
 //! Temperature Sensor Tests
+//! Touch Sensor Tests
 //% CHIP_FILTER: gpio_driver_supported
 //% FEATURES: unstable embassy
 
@@ -16,6 +17,70 @@
 #![no_main]
 
 use hil_test as _;
+
+#[cfg(touch_version = "2")]
+#[embedded_test::tests(default_timeout = 3)]
+mod touch {
+    use esp_hal::{
+        delay::Delay,
+        peripherals::Peripherals,
+        touch::{Config, Touch},
+    };
+    use hil_test::assert;
+
+    #[init]
+    fn init() -> Peripherals {
+        esp_hal::init(esp_hal::Config::default())
+    }
+
+    #[test]
+    fn reading_is_proportional_to_charge_cycles(mut p: Peripherals) {
+        let (mut pin, _) = hil_test::common_test_pins!(p);
+
+        let mut read = |charge_cycles| {
+            let config = Config::default().with_charge_cycles(charge_cycles);
+            let touch = Touch::new(p.TOUCH.reborrow(), config).unwrap();
+            touch.pad(pin.reborrow()).read()
+        };
+
+        let short = read(500);
+        let long = read(1000);
+
+        assert!(short > 0);
+        assert!((long * 10 / short).abs_diff(20) <= 2);
+    }
+
+    #[test]
+    fn first_reading_is_from_the_new_configuration(mut p: Peripherals) {
+        let (mut pin, _) = hil_test::common_test_pins!(p);
+        let mut touch = Touch::new(p.TOUCH, Config::default()).unwrap();
+
+        // A reading from the previous configuration differs by a factor of 2.
+        for (charge_cycles, low_pad_first) in
+            [(500, true), (1000, true), (500, false), (1000, false)]
+        {
+            let config = Config::default().with_charge_cycles(charge_cycles);
+            touch.apply_config(&config).unwrap();
+            // On the ESP32-S2, the scan-done flag also rises before pad 14, the last pad.
+            // A restarted scan continues at the pad where it stopped, which skips a new lower pad.
+            let (mut low_pad, mut high_pad) = if low_pad_first {
+                let low_pad = touch.pad(pin.reborrow());
+                (low_pad, touch.pad(p.GPIO14.reborrow()))
+            } else {
+                let high_pad = touch.pad(p.GPIO14.reborrow());
+                (touch.pad(pin.reborrow()), high_pad)
+            };
+
+            let first = [low_pad.read(), high_pad.read()];
+            Delay::new().delay_millis(20);
+            let settled = [low_pad.read(), high_pad.read()];
+
+            for (first, settled) in first.into_iter().zip(settled) {
+                assert!(first.abs_diff(settled) * 10 < settled);
+            }
+        }
+    }
+}
 
 #[cfg(temp_sensor_driver_supported)]
 #[embedded_test::tests(default_timeout = 3)]

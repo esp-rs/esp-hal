@@ -412,6 +412,12 @@ macro_rules! property {
     ("temp_sensor.minus40_to_20c_offset", str) => {
         stringify!(200)
     };
+    ("touch.version") => {
+        2
+    };
+    ("touch.version", str) => {
+        stringify!(2)
+    };
     ("ledc.version") => {
         2
     };
@@ -5295,8 +5301,9 @@ macro_rules! for_each_peripheral {
         "GPIO_DEDICATED peripheral singleton"] GPIO_DEDICATED <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "PSRAM peripheral singleton"]
         PSRAM <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
-        "TSENS peripheral singleton"] TSENS <= virtual() (unstable)));
-        _for_each_inner_peripheral!((@ peri_type #[doc =
+        "TOUCH peripheral singleton"] TOUCH <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "TSENS peripheral singleton"]
+        TSENS <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
         "ULP_RISCV_CORE peripheral singleton"] ULP_RISCV_CORE <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc =
         "FROM_CPU_INTR0 peripheral singleton"] FROM_CPU_INTR0 <= virtual() (unstable)));
@@ -5398,6 +5405,7 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((FLASH(unstable)));
         _for_each_inner_peripheral!((GPIO_DEDICATED(unstable)));
         _for_each_inner_peripheral!((PSRAM(unstable)));
+        _for_each_inner_peripheral!((TOUCH(unstable)));
         _for_each_inner_peripheral!((TSENS(unstable)));
         _for_each_inner_peripheral!((ULP_RISCV_CORE(unstable)));
         _for_each_inner_peripheral!((FROM_CPU_INTR0(unstable)));
@@ -5673,8 +5681,9 @@ macro_rules! for_each_peripheral {
         "FLASH peripheral singleton"] FLASH <= virtual() (unstable)), (@ peri_type #[doc
         = "GPIO_DEDICATED peripheral singleton"] GPIO_DEDICATED <= virtual() (unstable)),
         (@ peri_type #[doc = "PSRAM peripheral singleton"] PSRAM <= virtual()
-        (unstable)), (@ peri_type #[doc = "TSENS peripheral singleton"] TSENS <=
-        virtual() (unstable)), (@ peri_type #[doc =
+        (unstable)), (@ peri_type #[doc = "TOUCH peripheral singleton"] TOUCH <=
+        virtual() (unstable)), (@ peri_type #[doc = "TSENS peripheral singleton"] TSENS
+        <= virtual() (unstable)), (@ peri_type #[doc =
         "ULP_RISCV_CORE peripheral singleton"] ULP_RISCV_CORE <= virtual() (unstable)),
         (@ peri_type #[doc = "FROM_CPU_INTR0 peripheral singleton"] FROM_CPU_INTR0 <=
         virtual() (unstable)), (@ peri_type #[doc =
@@ -5708,12 +5717,12 @@ macro_rules! for_each_peripheral {
         (TWAI0(unstable)), (UART0), (UART1), (UHCI0(unstable)), (USB_FS(unstable)),
         (XTS_AES(unstable)), (WIFI), (ADC1(unstable)), (ADC2(unstable)),
         (FLASH(unstable)), (GPIO_DEDICATED(unstable)), (PSRAM(unstable)),
-        (TSENS(unstable)), (ULP_RISCV_CORE(unstable)), (FROM_CPU_INTR0(unstable)),
-        (FROM_CPU_INTR1(unstable)), (FROM_CPU_INTR2(unstable)),
-        (FROM_CPU_INTR3(unstable)))); _for_each_inner_peripheral!((dma_eligible(SPI2,
-        Spi2, 0, SpiDmaChannel), (I2S0, I2s0, 0, I2sDmaChannel), (AES, Aes, 0,
-        CryptoDmaChannel), (SPI3, Spi3, 1, SpiDmaChannel), (SHA, Sha, 1,
-        CryptoDmaChannel)));
+        (TOUCH(unstable)), (TSENS(unstable)), (ULP_RISCV_CORE(unstable)),
+        (FROM_CPU_INTR0(unstable)), (FROM_CPU_INTR1(unstable)),
+        (FROM_CPU_INTR2(unstable)), (FROM_CPU_INTR3(unstable))));
+        _for_each_inner_peripheral!((dma_eligible(SPI2, Spi2, 0, SpiDmaChannel), (I2S0,
+        I2s0, 0, I2sDmaChannel), (AES, Aes, 0, CryptoDmaChannel), (SPI3, Spi3, 1,
+        SpiDmaChannel), (SHA, Sha, 1, CryptoDmaChannel)));
     };
 }
 /// This macro can be used to generate code for each `GPIOn` instance.

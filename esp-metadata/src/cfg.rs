@@ -951,7 +951,14 @@ driver_configs![
         TouchProperties {
             driver: touch,
             name: "Touch",
-            properties: {}
+            properties: {
+                /// Generation of the touch sensor hardware.
+                ///
+                /// `1` counts charge cycles in a fixed time; `2` times a fixed number of charge
+                /// cycles.
+                #[serde(default)]
+                version: u32,
+            }
         },
     ]
 
