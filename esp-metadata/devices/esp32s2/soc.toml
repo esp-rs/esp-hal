@@ -83,6 +83,7 @@ peripherals = [
     { name = "FLASH", virtual = true },
     { name = "GPIO_DEDICATED", virtual = true },
     { name = "PSRAM", virtual = true },
+    { name = "TOUCH", virtual = true },
     { name = "TSENS", virtual = true, clock_group = "TSENS" },
     { name = "ULP_RISCV_CORE", virtual = true },
     { name = "FROM_CPU_INTR0", virtual = true },
@@ -318,7 +319,8 @@ support_status = { status = "not_supported", issue = 5374 }
 support_status = "not_supported"
 
 [device.touch]
-support_status = { status = "not_supported", issue = 1905 }
+support_status = { status = "partial", issue = 1905 }
+version = 2
 
 [device.ds]
 support_status = { status = "not_supported", issue = 884 }

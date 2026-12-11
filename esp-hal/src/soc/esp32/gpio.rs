@@ -28,20 +28,15 @@
 //! registers for both the `PRO CPU` and `APP CPU`. The implementation uses the
 //! `gpio` peripheral to access the appropriate registers.
 
-// Each SAR_TOUCH_OUTn / SAR_TOUCH_THRESn register holds two touch pads, and the arrays start at
-// SAR_TOUCH_OUT1 / SAR_TOUCH_THRES1.
-macro_rules! touch_out_reg {
-    ($regs:expr, $touch_num:tt) => {
-        $regs.sar_touch_out($touch_num / 2)
-    };
-}
-
+// Each SAR_TOUCH_THRESn register holds two touch pads, and the array starts at SAR_TOUCH_THRES1.
+#[cfg(feature = "unstable")]
 macro_rules! touch_thres_reg {
     ($regs:expr, $touch_num:tt) => {
         $regs.sar_touch_thres($touch_num / 2)
     };
 }
 
+#[cfg(feature = "unstable")]
 #[rustfmt::skip]
 macro_rules! touch_pad_reg {
     ($regs:expr, 0) => { $regs.touch_pad0() };
@@ -56,6 +51,7 @@ macro_rules! touch_pad_reg {
     ($regs:expr, 9) => { $regs.touch_pad9() };
 }
 
+#[cfg(feature = "unstable")]
 #[rustfmt::skip]
 macro_rules! touch_out_th_field {
     ($accessor:expr, 0) => { $accessor.touch_out_th0() };
@@ -70,116 +66,56 @@ macro_rules! touch_out_th_field {
     ($accessor:expr, 9) => { $accessor.touch_out_th1() };
 }
 
-#[rustfmt::skip]
-macro_rules! touch_meas_out_field {
-    ($accessor:expr, 0) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 1) => { $accessor.touch_meas_out1() };
-    ($accessor:expr, 2) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 3) => { $accessor.touch_meas_out1() };
-    ($accessor:expr, 4) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 5) => { $accessor.touch_meas_out1() };
-    ($accessor:expr, 6) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 7) => { $accessor.touch_meas_out1() };
-    ($accessor:expr, 8) => { $accessor.touch_meas_out0() };
-    ($accessor:expr, 9) => { $accessor.touch_meas_out1() };
-}
-
 /// Common functionality for all touch pads
 macro_rules! touch {
     (
         $(
-            ($touch_num:tt, $pin_peri:ident $(, $pad_register_has_all_fields:literal)?)
+            ($touch_num:tt, $pin_peri:ident)
         )+
     ) => {
         $(
+        #[instability::unstable]
         impl $crate::gpio::TouchPin for $crate::peripherals::$pin_peri<'_> {
             fn set_touch(&self, _: $crate::private::Internal) {
-                use $crate::peripherals::{GPIO, RTC_IO, SENS};
-                use $crate::gpio::{LpPin, Pin};
+                use $crate::peripherals::{RTC_IO, SENS};
 
-                let gpio = GPIO::regs();
-                let rtcio = RTC_IO::regs();
                 let sens = SENS::regs();
 
-                // Set the pad to normal mode, and not to open-drain. This register belongs to the
-                // digital GPIO peripheral, which uses its own pad numbers.
-                gpio.pin(self.number() as usize).write(|w| w.pad_driver().clear_bit());
+                // Connect the pad to the RTC module, without output and pull resistors.
+                self.set_analog_impl();
 
-                // clear output
-                rtcio
-                    .enable_w1tc()
-                    .write(|w| unsafe { w.enable_w1tc().bits(1 << self.lp_number()) });
-
-                touch_thres_reg!(sens, $touch_num).write(|w| unsafe {
+                touch_thres_reg!(sens, $touch_num).modify(|_, w| unsafe {
                     touch_out_th_field!(w, $touch_num).bits(
                         0b0 // Default: 0 for esp32 gets overridden later anyway.
                     )
                 });
 
-                touch_pad_reg!(RTC_IO::regs(), $touch_num).write(
-                    #[allow(unused_unsafe)]
-                    |w| unsafe {
-                        w.xpd().set_bit();
-                        w.tie_opt().clear_bit();
-
-                        // touch_pad8 and 9 are missing a few fields
-                        $(
-                            crate::ignore!($pad_register_has_all_fields);
-
-                            // clear input_enable
-                            w.fun_ie().clear_bit();
-                            // Connect pin to analog / RTC module instead of standard GPIO
-                            w.mux_sel().set_bit();
-                            // Disable pull-up and pull-down resistors on the pin
-                            w.rue().clear_bit();
-                            w.rde().clear_bit();
-                            // Select function "RTC function 1" (GPIO) for analog use
-                            w.fun_sel().bits(0b00);
-                        )?
-
-                        w
-                    }
-                );
-
-                // enable the pin
-                sens.sar_touch_enable().modify(|r, w| unsafe {
-                    w.touch_pad_worken().bits(
-                        r.touch_pad_worken().bits() | ( 1 << $touch_num )
-                    )
+                touch_pad_reg!(RTC_IO::regs(), $touch_num).modify(|_, w| {
+                    w.xpd().set_bit();
+                    w.tie_opt().clear_bit()
                 });
-            }
-
-            fn touch_measurement(&self, _: $crate::private::Internal) -> u16 {
-                let regs = $crate::peripherals::SENS::regs();
-                let reg = touch_out_reg!(regs, $touch_num).read();
-                touch_meas_out_field!(reg, $touch_num).bits()
             }
 
             fn touch_nr(&self, _: $crate::private::Internal) -> u8 {
                 $touch_num
-            }
-
-            fn set_threshold(&self, threshold: u16, _: $crate::private::Internal) {
-                let sens = $crate::peripherals::SENS::regs();
-                touch_thres_reg!(sens, $touch_num).write(|w| unsafe {
-                    touch_out_th_field!(w, $touch_num).bits(threshold)
-                });
             }
         })+
     };
 }
 
 touch! {
-    // touch_nr, pin_nr, normal_pin
-    (0, GPIO4,  true)
-    (1, GPIO0,  true)
-    (2, GPIO2,  true)
-    (3, GPIO15, true)
-    (4, GPIO13, true)
-    (5, GPIO12, true)
-    (6, GPIO14, true)
-    (7, GPIO27, true)
-    // --- touch_pad8 and 9 are missing a few fields
-    (8, GPIO33)
-    (9, GPIO32)
+    // touch_nr, pin_nr
+    (0, GPIO4)
+    (1, GPIO0)
+    (2, GPIO2)
+    (3, GPIO15)
+    (4, GPIO13)
+    (5, GPIO12)
+    (6, GPIO14)
+    (7, GPIO27)
+    // Touch channel 8 is GPIO33 and channel 9 is GPIO32, but the hardware swaps the register
+    // fields of the two channels.
+    // See https://github.com/espressif/esp-idf/blob/63cfb033de58a1436ca6311704ac0d6b4269fe99/components/esp_hal_touch_sens/esp32/include/hal/touch_sensor_ll.h#L35-L38.
+    (8, GPIO32)
+    (9, GPIO33)
 }
