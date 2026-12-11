@@ -44,6 +44,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo::rustc-cfg=flash_apis");
     }
 
+    // Host tests run the bootloader update logic on a mock.
+    println!("cargo::rustc-check-cfg=cfg(recovery_bootloader)");
+    let recovery_bootloader = match chip {
+        None => true,
+        Some(chip) => flash_apis && chip.contains("rom_has_recovery_bootloader"),
+    };
+    if recovery_bootloader {
+        println!("cargo::rustc-cfg=recovery_bootloader");
+    }
+
     // emit config
     println!("cargo:rerun-if-changed=./esp_config.yml");
     let cfg_yaml = std::fs::read_to_string("./esp_config.yml")
