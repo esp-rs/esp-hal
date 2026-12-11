@@ -18,6 +18,8 @@
 //! - `MAC_BB_POWERDOWN` lets light sleep power the Wi-Fi MAC and baseband down, and retains their
 //!   state in RAM. Only the ESP32-C3, -C5, -C6, -C61, -S3 and -S31 support this. On other chips the
 //!   constant has no effect.
+//! - `ENHANCED_LIGHT_SLEEP` lets the modem receive beacons while the CPU stays in light sleep. Only
+//!   the ESP32-C5, -C6, -C61 and -S31 support this.
 //!
 //! The USB Serial/JTAG console stops while the chip is in light sleep. Use the UART port to see
 //! the output.
@@ -101,6 +103,15 @@ const CPU_POWERDOWN: bool = true;
 /// Whether light sleep powers the Wi-Fi MAC and baseband down. Requires [`LIGHT_SLEEP`] to be
 /// enabled.
 const MAC_BB_POWERDOWN: bool = true;
+/// Whether the modem receives beacons while the CPU stays in light sleep. Requires
+/// [`MAC_BB_POWERDOWN`] to be enabled.
+#[cfg(any(
+    feature = "esp32c5",
+    feature = "esp32c6",
+    feature = "esp32c61",
+    feature = "esp32s31"
+))]
+const ENHANCED_LIGHT_SLEEP: bool = false;
 
 // An example reads no chip capability, so this condition lists the chips that support CPU
 // power-down.
@@ -218,11 +229,16 @@ async fn main(spawner: Spawner) -> ! {
 
     log::info!("Starting wifi");
     let wifi_interface = esp_radio::wifi::Interface::station();
-    let mut controller = esp_radio::wifi::WifiController::new(
-        peripherals.WIFI,
-        ControllerConfig::default().with_initial_config(station_config),
-    )
-    .unwrap();
+    let controller_config = ControllerConfig::default().with_initial_config(station_config);
+    #[cfg(any(
+        feature = "esp32c5",
+        feature = "esp32c6",
+        feature = "esp32c61",
+        feature = "esp32s31"
+    ))]
+    let controller_config = controller_config.with_enhanced_light_sleep(ENHANCED_LIGHT_SLEEP);
+    let mut controller =
+        esp_radio::wifi::WifiController::new(peripherals.WIFI, controller_config).unwrap();
     controller.set_power_saving(POWER_SAVE).unwrap();
     log::info!("Wifi configured and started!");
 
