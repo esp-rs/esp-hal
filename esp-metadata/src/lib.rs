@@ -996,6 +996,20 @@ This pin may be available with certain limitations. Check your hardware to make 
             }
         }
 
+        if let Some(etm) = self.device.peri_config.etm.as_ref()
+            && etm.support_status.is_supported()
+        {
+            for channel in 0..etm.channel_count.count {
+                let name = format_ident!("ETM_CH{channel}");
+                let singleton_doc = format!("{name} peripheral singleton");
+                let tokens = quote! {
+                    #[doc = #singleton_doc] #name <= virtual ()
+                };
+                all_peripherals.push(quote! { @peri_type #tokens (unstable) });
+                singleton_peripherals.push(unstable_singleton(&quote! {}, &name));
+            }
+        }
+
         for peri in self.peripherals().iter() {
             let hal = format_ident!("{}", peri.name);
             let pac = if peri.is_virtual {

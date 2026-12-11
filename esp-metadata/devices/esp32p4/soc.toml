@@ -325,6 +325,7 @@ support_status = { status = "partial", issue = 6769 }
 
 [device.etm]
 support_status = "not_supported"
+channel_count = 50
 [device.hmac]
 support_status = { status = "partial", issue = 6759 }
 [device.i2c_slave]

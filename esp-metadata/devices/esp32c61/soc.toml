@@ -219,6 +219,7 @@ support_status = { status = "not_supported", issue = 5418 }
 
 [device.etm]
 support_status = { status = "not_supported", issue = 5419 }
+channel_count = 50
 
 [device.lp_timer]
 

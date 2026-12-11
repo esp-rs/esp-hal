@@ -500,6 +500,7 @@ engines = [
 
 [device.etm]
 support_status = "not_supported"
+channel_count = 50
 
 [device.interrupts]
 support_status = "partial"

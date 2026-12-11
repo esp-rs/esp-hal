@@ -3,6 +3,7 @@ pub(crate) mod canfd;
 pub(crate) mod dac;
 pub(crate) mod dma;
 pub(crate) mod ecc;
+pub(crate) mod etm;
 pub(crate) mod gpio;
 pub(crate) mod i2c_master;
 pub(crate) mod i2s;
@@ -28,6 +29,7 @@ pub(crate) use canfd::*;
 pub(crate) use dac::*;
 pub(crate) use dma::*;
 pub(crate) use ecc::*;
+pub(crate) use etm::*;
 pub(crate) use gpio::*;
 pub(crate) use i2c_master::*;
 pub(crate) use i2s::*;
@@ -1192,7 +1194,13 @@ driver_configs![
         EtmProperties {
             driver: etm,
             name: "ETM",
-            properties: {}
+            properties: {
+                /// Number of ETM channels.
+                channel_count: EtmChannels,
+
+                #[serde(flatten)]
+                signals: EtmSignals,
+            }
         },
         InterruptProperties {
             driver: interrupts,

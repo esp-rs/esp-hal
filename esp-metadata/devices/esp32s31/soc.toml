@@ -454,6 +454,7 @@ rx_checksum_offload = true
 tx_checksum_offload = false # TX FIFO is too small for store-and-forward insertion
 [device.etm]
 support_status = "not_supported"
+channel_count = 50
 [device.i2c_slave]
 support_status = { status = "partial", issue = 6761 }
 instances = [
