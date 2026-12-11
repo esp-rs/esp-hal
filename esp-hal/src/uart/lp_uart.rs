@@ -4,9 +4,13 @@
 use crate::gpio::lp_io::LpFunction;
 use crate::{
     gpio::{InputPin, LpPin, OutputPin, lp_io::low_level},
-    peripherals::{LP_PERI, LP_UART},
+    peripherals::LP_UART,
     uart::{DataBits, Parity, RxError, StopBits, TxError},
 };
+
+#[cfg_attr(esp32p4, path = "lp_uart/ll_esp32p4.rs")]
+#[cfg_attr(esp32s31, path = "lp_uart/ll_esp32s31.rs")]
+mod ll;
 
 const FIFO_SIZE: u16 = property!("lp_uart.ram_size");
 
@@ -135,30 +139,7 @@ impl LpUart {
         rx.connect_rx();
         tx.connect_tx();
 
-        cfg_select! {
-            esp32p4 => {
-                LP_PERI::regs()
-                    .clk_en()
-                    .modify(|_, w| w.ck_en_lp_uart().set_bit());
-                let reset_en = LP_PERI::regs().reset_en();
-                reset_en.modify(|_, w| w.rst_en_lp_uart().set_bit());
-                reset_en.modify(|_, w| w.rst_en_lp_uart().clear_bit());
-            }
-            esp32s31 => {
-                let uart_ctrl = LP_PERI::regs().uart_ctrl();
-                uart_ctrl.modify(|_, w| w.lp_uart_clk_en().set_bit());
-                uart_ctrl.modify(|_, w| w.lp_uart_rst_en().set_bit());
-                uart_ctrl.modify(|_, w| w.lp_uart_rst_en().clear_bit());
-            }
-            _ => {
-                LP_PERI::regs()
-                    .clk_en()
-                    .modify(|_, w| w.lp_uart_ck_en().set_bit());
-                let reset_en = LP_PERI::regs().reset_en();
-                reset_en.modify(|_, w| w.lp_uart_reset_en().set_bit());
-                reset_en.modify(|_, w| w.lp_uart_reset_en().clear_bit());
-            }
-        }
+        ll::enable_and_reset();
 
         let mut me = Self { uart };
         let uart = me.uart.register_block();
@@ -381,38 +362,7 @@ impl LpUart {
     }
 
     fn change_baud_internal(&mut self, config: &Config) {
-        let clk = match config.clock_source {
-            ClockSource::RcFast => crate::soc::clocks::rc_fast_clk_frequency(),
-            ClockSource::Xtal => cfg_select! {
-                esp32s31 => crate::soc::clocks::xtal_clk_frequency(),
-                _ => crate::soc::clocks::xtal_d2_clk_frequency(),
-            },
-        };
-        let xtal = config.clock_source == ClockSource::Xtal;
-
-        let clk = cfg_select! {
-            esp32p4 => {{
-                LP_PERI::regs()
-                    .core_clk_sel()
-                    .modify(|_, w| unsafe { w.lp_uart_clk_sel().bits(u8::from(xtal)) });
-                clk
-            }}
-            esp32s31 => {{
-                // The 12-bit baud rate divider alone cannot reach low baud rates from XTAL.
-                let pre_divider = clk.div_ceil(config.baudrate).div_ceil(0xFFF).clamp(1, 256);
-                LP_PERI::regs().uart_ctrl().modify(|_, w| unsafe {
-                    w.lp_uart_clk_sel().bits(u8::from(xtal));
-                    w.lp_uart_clk_div_num().bits((pre_divider - 1) as u8)
-                });
-                clk / pre_divider
-            }}
-            _ => {{
-                crate::peripherals::LP_CLKRST::regs()
-                    .lpperi()
-                    .modify(|_, w| w.lp_uart_clk_sel().bit(xtal));
-                clk
-            }}
-        };
+        let clk = ll::configure_clock(config.clock_source, config.baudrate);
         self.uart.register_block().clk_conf().modify(|_, w| {
             w.rx_sclk_en().set_bit();
             w.tx_sclk_en().set_bit()
