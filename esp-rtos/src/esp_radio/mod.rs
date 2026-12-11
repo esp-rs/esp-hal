@@ -23,7 +23,7 @@ use crate::{
     SCHEDULER,
     run_queue::{MaxPriority, Priority},
     scheduler::Scheduler,
-    task::{self, Task, TaskExt as _},
+    task::{self, Task},
     thread::ThreadSpawner,
     wait_queue::WaitQueue,
 };
@@ -114,13 +114,32 @@ impl esp_radio_rtos_driver::SchedulerImplementation for Scheduler {
         })
     }
 
+    // `task_priority` leaves out the `sync::Mutex` boost, and `set_task_priority` sets a boost on
+    // top of the base priority. A radio mutex saves the priority when it locks and restores it
+    // when it unlocks, so the restore must not keep or remove a `sync::Mutex` boost. The radio
+    // boost stays in `task_priority`: a radio mutex raises its owner only if the waiter's priority
+    // is above it, so a second, lower waiter does not lower the owner.
+
     unsafe fn task_priority(&self, task: ThreadPtr) -> u32 {
-        self.with(|scheduler| task.cast::<Task>().priority(&mut scheduler.run_queue).get() as u32)
+        self.with(|_scheduler| {
+            let task = unsafe { task.cast::<Task>().as_ref() };
+            task.base_priority.max(task.radio_boost).get() as u32
+        })
     }
 
     unsafe fn set_task_priority(&self, task: ThreadPtr, priority: u32) {
+        let mut task = task.cast::<Task>();
+        let priority = Priority::new(priority as usize);
         self.with(|scheduler| {
-            scheduler.set_priority(task.cast::<Task>(), Priority::new(priority as usize))
+            let task_ref = unsafe { task.as_mut() };
+            task_ref.radio_boost = if priority > task_ref.base_priority {
+                priority
+            } else {
+                Priority::ZERO
+            };
+            // The radio mutex lowers the owner before it wakes the next owner. A task switch now
+            // would run a third task before that one. The wake selects the next task.
+            _ = scheduler.update_priority(task);
         })
     }
 
