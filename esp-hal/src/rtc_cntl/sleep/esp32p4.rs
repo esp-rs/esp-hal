@@ -3,7 +3,7 @@
 use core::ops::Not;
 
 use crate::{
-    peripherals::{HP_SYS_CLKRST, LP_AON_CLKRST, LP_SYS, MEMSPI2, PMU, USB_DEVICE},
+    peripherals::{HP_SYS_CLKRST, LP_AON_CLKRST, LP_SYS, PMU, USB_DEVICE},
     psram,
     rtc_cntl::{
         Rtc,
@@ -1191,9 +1191,7 @@ pub(crate) fn pmu_sleep_start(saved: &SavedState) -> bool {
         // A transfer that the sleep cuts leaves the PSRAM controller out of step, and later writes
         // land at the wrong address.
         writeback_data_cache();
-        // Bits 26–31 are the six FIFO-empty bits.
-        const ALL_TRANSACTION_DONE: u32 = 0xfc00_0000;
-        while MEMSPI2::regs().smem_axi_addr_ctrl().read().bits() != ALL_TRANSACTION_DONE {}
+        crate::psram::wait_for_idle();
         hold_psram_pins(true);
         // No REGDMA backup restores the PSRAM controller clocks, so the sleep must gate the clocks.
         set_psram_clock(0, false);
@@ -1218,9 +1216,9 @@ pub(crate) fn pmu_sleep_finish(saved: &SavedState) {
 
     if let Some(mpll_mhz) = saved.mpll_mhz {
         clocks::set_mpll_power(true);
-        regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field(3);
+        regi2c::I2C_MPLL_IR_CAL_EXT_CAP.write_field_unlocked(3);
         crate::rom::ets_delay_us(10);
-        clocks::set_mpll_frequency(mpll_mhz);
+        clocks::set_mpll_frequency_unlocked(mpll_mhz);
     }
     if let Some(source) = saved.psram_clk_src {
         set_psram_clock(source, true);

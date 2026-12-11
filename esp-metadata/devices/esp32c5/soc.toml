@@ -109,7 +109,7 @@ peripherals = [
     { name = "SHA", interrupts = { peri = "SHA" } },
     { name = "SLC" },
     # { name = "SLCHOST" }, TODO: add PAC manually later
-    { name = "SPI0" },
+    { name = "SPI0", clock_group = "MSPI" },
     { name = "SPI1" },
     { name = "SPI2", interrupts = { peri = "SPI2" }, stable = true, clock_group = "SPI" },
     { name = "SYSTEM", pac = "PCR" },
@@ -369,8 +369,8 @@ support_status = "partial"
 channel_count = 4
 
 [device.lp_uart]
-support_status = { status = "not_supported", issue = 5155 }
-ram_size = 32
+support_status = { status = "partial", issue = 6745 }
+ram_size = 16
 
 [device.lp_i2c_master]
 support_status = { status = "partial", issue = 6766 }
@@ -475,7 +475,7 @@ supports_top_power_down = true
 support_status = { status = "not_supported", issue = 5167 }
 
 [device.hmac]
-support_status = { status = "not_supported", issue = 5166 }
+support_status = { status = "partial", issue = 6759 }
 
 [device.ecdsa]
 support_status = { status = "not_supported", issue = 5444 }
@@ -508,6 +508,7 @@ support_status = { status = "partial", issue = 6758 }
 
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "quad"
 extmem_origin = 0x42000000
 has_timing_tuning = true
 

@@ -361,7 +361,8 @@ impl Info {
 
 impl PartialEq for Info {
     fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(self.register_block, other.register_block)
+        // SAFETY: `register_block` points at an immutable register block.
+        unsafe { *self.register_block == *other.register_block }
     }
 }
 
@@ -686,7 +687,7 @@ impl Driver<'_> {
     ///   address.
     /// - `stop` indicates whether the operation will end with a STOP condition.
     /// - `cmd_iterator` is an iterator over the command registers.
-    fn setup_write<'a, I>(
+    fn setup_write<I>(
         &self,
         addr: I2cAddress,
         bytes: &[u8],
@@ -695,7 +696,7 @@ impl Driver<'_> {
         cmd_iterator: &mut I,
     ) -> Result<(), Error>
     where
-        I: Iterator<Item = &'a COMD>,
+        I: Iterator<Item = COMD>,
     {
         // If start is true we need to send the address, too, which takes up a data
         // byte.
@@ -777,7 +778,7 @@ impl Driver<'_> {
     /// - `will_continue` indicates whether there is another read operation following this one and
     ///   the last byte must not be nacked.
     /// - `cmd_iterator` is an iterator over the command registers.
-    fn setup_read<'a, I>(
+    fn setup_read<I>(
         &self,
         addr: I2cAddress,
         buffer: &mut [u8],
@@ -787,7 +788,7 @@ impl Driver<'_> {
         cmd_iterator: &mut I,
     ) -> Result<(), Error>
     where
-        I: Iterator<Item = &'a COMD>,
+        I: Iterator<Item = COMD>,
     {
         if buffer.is_empty() {
             return Err(Error::ZeroLengthInvalid);
@@ -1882,9 +1883,9 @@ pub trait Instance: crate::private::Sealed {
 ///
 /// The first command after a FSM reset must be a START, otherwise
 /// the hardware will hang with no timeouts.
-fn add_cmd<'a, I>(cmd_iterator: &mut I, command: Command) -> Result<(), Error>
+fn add_cmd<I>(cmd_iterator: &mut I, command: Command) -> Result<(), Error>
 where
-    I: Iterator<Item = &'a COMD>,
+    I: Iterator<Item = COMD>,
 {
     let cmd = cmd_iterator.next().ok_or(Error::CommandNumberExceeded)?;
 
@@ -1959,7 +1960,7 @@ for_each_i2c_master!(
                 static PERIPHERAL: Info = Info {
                     #[cfg(soc_has_i2c1)]
                     id: $id,
-                    register_block: crate::peripherals::$inst::ptr(),
+                    register_block: crate::peripherals::$inst::regs(),
                     peripheral: crate::system::Peripheral::$peri,
                     interrupt: crate::peripherals::Interrupt::$interrupt,
                     async_handler: paste::paste! { [<i2c $id _irq_handler>] },

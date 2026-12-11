@@ -237,13 +237,18 @@ impl PhyState {
             sys::include::esp_phy_calibration_mode_t_PHY_RF_CAL_FULL
         };
         let init_data = &phy_init_data::PHY_INIT_DATA_DEFAULT;
-        unsafe {
-            self.calibration_result = sys::include::register_chipv7_phy(
-                init_data,
-                self.calibration_data() as *mut PhyCalibrationData as *mut _,
-                calibration_mode,
-            );
-        }
+        let calibration_data = self.calibration_data() as *mut PhyCalibrationData as *mut _;
+
+        // The ESP32 and ESP32-S2 PHY libraries do not call `phy_i2c_enter_critical`, so the whole
+        // calibration holds the lock.
+        self.calibration_result = cfg_select! {
+            any(esp32, esp32s2) => common_adapter::with_regi2c_lock(|| unsafe {
+                sys::include::register_chipv7_phy(init_data, calibration_data, calibration_mode)
+            }),
+            _ => unsafe {
+                sys::include::register_chipv7_phy(init_data, calibration_data, calibration_mode)
+            },
+        };
         self.calibrated = true;
     }
 

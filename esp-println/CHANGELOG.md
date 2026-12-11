@@ -19,6 +19,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v0.19.0] - 2026-12-07
+
+### Added
+
+- Initial H4 support (#6297)
+
+### Changed
+
+- The crate is deprecated. Use `esp-log` instead. (#6876)
+- MSRV is now 1.100.0. (#6864)
+- An explicit output interface feature, `uart`, `jtag-serial` or `no-op`, takes precedence over `auto`. (#6704)
+
+### Fixed
+
+- `auto` detection on ESP32-S3. (#6273)
+- ESP32-S2 UART output no longer waits for the transmit FIFO to drain after every 64 bytes. (#6248)
+
 ## [v0.18.0] - 2026-08-25
 
 ### Added
@@ -147,4 +164,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.16.1]: https://github.com/esp-rs/esp-hal/compare/esp-println-v0.16.0...esp-println-v0.16.1
 [v0.17.0]: https://github.com/esp-rs/esp-hal/compare/esp-println-v0.16.1...esp-println-v0.17.0
 [v0.18.0]: https://github.com/esp-rs/esp-hal/compare/esp-println-v0.17.0...esp-println-v0.18.0
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-println-v0.18.0...HEAD
+[v0.19.0]: https://github.com/esp-rs/esp-hal/compare/esp-println-v0.18.0...esp-println-v0.19.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-println-v0.19.0...HEAD

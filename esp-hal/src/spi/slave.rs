@@ -165,8 +165,6 @@ pub mod dma {
     use enumset::enum_set;
 
     use super::*;
-    #[cfg(not(spi_slave_dma_engine = "SPI_DMA"))]
-    use crate::RegisterToggle;
     use crate::{
         DriverMode,
         dma::{Channel, DmaConfigError, DmaRxBuffer, DmaRxInterrupt, DmaTxBuffer, EmptyBuf},
@@ -513,7 +511,12 @@ pub mod dma {
 
             if write_buffer_len > 0 {
                 self.reset_dma_tx_fifo();
-                channel.tx.start_transfer()?;
+                if let Err(error) = channel.tx.start_transfer() {
+                    if read_buffer_len > 0 {
+                        channel.rx.stop_transfer();
+                    }
+                    return Err(error.into());
+                }
             }
 
             // The SPI master owns SCLK and CS. Arm the peripheral only after
@@ -540,7 +543,6 @@ pub mod dma {
         fn enable_dma(&self) {
             cfg_select! {
                 spi_slave_dma_engine = "SPI_DMA" => {
-                    use crate::RegisterToggle;
                     self.regs().dma_conf().toggle(|w, bit| {
                         w.in_rst().bit(bit);
                         w.out_rst().bit(bit);
@@ -837,7 +839,8 @@ impl Info {
 
 impl PartialEq for Info {
     fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(self.register_block, other.register_block)
+        // SAFETY: `register_block` points at an immutable register block.
+        unsafe { *self.register_block == *other.register_block }
     }
 }
 
@@ -849,7 +852,7 @@ for_each_spi_slave! {
             #[inline(always)]
             fn info(&self) -> &'static Info {
                 static INFO: Info = Info {
-                    register_block: crate::peripherals::$peri::ptr(),
+                    register_block: crate::peripherals::$peri::regs(),
                     peripheral: crate::system::Peripheral::$sys,
                     sclk: InputSignal::$sclk,
                     mosi: InputSignal::$mosi,

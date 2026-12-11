@@ -358,11 +358,23 @@ macro_rules! property {
     ("usb_otg.fifo_depth_words", str) => {
         stringify!(200)
     };
+    ("usb_otg.tx_fifo_count") => {
+        5
+    };
+    ("usb_otg.tx_fifo_count", str) => {
+        stringify!(5)
+    };
     ("usb_otg_hs.fifo_depth_words") => {
         896
     };
     ("usb_otg_hs.fifo_depth_words", str) => {
         stringify!(896)
+    };
+    ("usb_otg_hs.tx_fifo_count") => {
+        8
+    };
+    ("usb_otg_hs.tx_fifo_count", str) => {
+        stringify!(8)
     };
     ("ethernet.mii_via_gpio_matrix") => {
         true
@@ -429,6 +441,12 @@ macro_rules! property {
     };
     ("temp_sensor.min_stabilization_time_us", str) => {
         stringify!(0)
+    };
+    ("temp_sensor.minus40_to_20c_offset") => {
+        200
+    };
+    ("temp_sensor.minus40_to_20c_offset", str) => {
+        stringify!(200)
     };
     ("dma2d.tx_channel_count") => {
         4
@@ -1415,9 +1433,17 @@ macro_rules! for_each_dma_engine {
         _for_each_inner_dma_engine!(("AXI_GDMA")); _for_each_inner_dma_engine!(("VDMA"));
         _for_each_inner_dma_engine!(("AHB_GDMA", 0, 1, 2, 3, 4, 5));
         _for_each_inner_dma_engine!(("AXI_GDMA", 0, 1, 2, 3, 4, 5));
-        _for_each_inner_dma_engine!((all("AHB_GDMA"), ("AXI_GDMA"), ("VDMA")));
-        _for_each_inner_dma_engine!((priority("AHB_GDMA", 0, 1, 2, 3, 4, 5), ("AXI_GDMA",
-        0, 1, 2, 3, 4, 5)));
+        _for_each_inner_dma_engine!(("AHB_GDMA", internal = [Size4, Size16, Size32,
+        Size64], external = [Size4, Size16, Size32, Size64], external_default = Size32));
+        _for_each_inner_dma_engine!(("AXI_GDMA", internal = [Size8, Size16, Size32,
+        Size64, Size128], external = [Size8, Size16, Size32, Size64, Size128],
+        external_default = Size32)); _for_each_inner_dma_engine!((all("AHB_GDMA"),
+        ("AXI_GDMA"), ("VDMA"))); _for_each_inner_dma_engine!((priority("AHB_GDMA", 0, 1,
+        2, 3, 4, 5), ("AXI_GDMA", 0, 1, 2, 3, 4, 5)));
+        _for_each_inner_dma_engine!((burst("AHB_GDMA", internal = [Size4, Size16, Size32,
+        Size64], external = [Size4, Size16, Size32, Size64], external_default = Size32),
+        ("AXI_GDMA", internal = [Size8, Size16, Size32, Size64, Size128], external =
+        [Size8, Size16, Size32, Size64, Size128], external_default = Size32)));
     };
 }
 #[macro_export]
@@ -6797,8 +6823,8 @@ macro_rules! implement_peripheral_clocks {
             match peripheral {
                 Peripheral::Aes => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_aes_clk_en().bit(enable));
                 }
                 Peripheral::AhbGdma => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -6825,18 +6851,18 @@ macro_rules! implement_peripheral_clocks {
                 }
                 Peripheral::Ds => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_ds_clk_en().bit(enable));
                 }
                 Peripheral::Ecc => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_ecc_clk_en().bit(enable));
                 }
                 Peripheral::Ecdsa => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_ecdsa_clk_en().bit(enable));
                 }
                 Peripheral::Emac => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -6850,8 +6876,8 @@ macro_rules! implement_peripheral_clocks {
                 }
                 Peripheral::Hmac => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_hmac_clk_en().bit(enable));
                 }
                 Peripheral::I2c0 => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -6942,8 +6968,8 @@ macro_rules! implement_peripheral_clocks {
                 }
                 Peripheral::Rsa => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_rsa_clk_en().bit(enable));
                 }
                 Peripheral::SdioHost => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -6952,8 +6978,8 @@ macro_rules! implement_peripheral_clocks {
                 }
                 Peripheral::Sha => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
-                        .soc_clk_ctrl1()
-                        .modify(|_, w| w.crypto_sys_clk_en().bit(enable));
+                        .peri_clk_ctrl25()
+                        .modify(|_, w| w.crypto_sha_clk_en().bit(enable));
                 }
                 Peripheral::Spi2 => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -7099,7 +7125,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Aes => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_aes().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit().rst_en_ds().clear_bit();
+                            }
+                            w.rst_en_aes().bit(reset)
+                        });
                 }
                 Peripheral::AhbGdma => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -7124,17 +7155,32 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Ds => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_ds().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit();
+                            }
+                            w.rst_en_ds().bit(reset)
+                        });
                 }
                 Peripheral::Ecc => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_ecc().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit().rst_en_ecdsa().clear_bit();
+                            }
+                            w.rst_en_ecc().bit(reset)
+                        });
                 }
                 Peripheral::Ecdsa => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_ecdsa().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit();
+                            }
+                            w.rst_en_ecdsa().bit(reset)
+                        });
                 }
                 Peripheral::Emac => {
                     let _ = reset;
@@ -7145,7 +7191,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Hmac => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_hmac().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto().clear_bit();
+                            }
+                            w.rst_en_hmac().bit(reset)
+                        });
                 }
                 Peripheral::I2c0 => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -7247,7 +7298,17 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Rsa => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_rsa().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto()
+                                    .clear_bit()
+                                    .rst_en_ds()
+                                    .clear_bit()
+                                    .rst_en_ecdsa()
+                                    .clear_bit();
+                            }
+                            w.rst_en_rsa().bit(reset)
+                        });
                 }
                 Peripheral::SdioHost => {
                     crate::peripherals::LP_AON_CLKRST::regs()
@@ -7257,7 +7318,19 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Sha => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
                         .hp_rst_en2()
-                        .modify(|_, w| w.rst_en_sha().bit(reset));
+                        .modify(|_, w| {
+                            if !reset {
+                                w.rst_en_crypto()
+                                    .clear_bit()
+                                    .rst_en_ds()
+                                    .clear_bit()
+                                    .rst_en_hmac()
+                                    .clear_bit()
+                                    .rst_en_ecdsa()
+                                    .clear_bit();
+                            }
+                            w.rst_en_sha().bit(reset)
+                        });
                 }
                 Peripheral::Spi2 => {
                     crate::peripherals::HP_SYS_CLKRST::regs()
@@ -7388,10 +7461,10 @@ macro_rules! implement_peripheral_clocks {
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! memory_range {
     ("DRAM") => {
-        0x4FF40000..0x4FFC0000
+        0x4FF00000..0x4FFC0000
     };
     (size as str, "DRAM") => {
-        "524288"
+        "786432"
     };
     ("IROM") => {
         0x40000000..0x44000000
@@ -7868,6 +7941,9 @@ macro_rules! for_each_peripheral {
         "PCNT0_UNIT2 peripheral singleton"] PCNT0_UNIT2 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc =
         "PCNT0_UNIT3 peripheral singleton"] PCNT0_UNIT3 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "SDMMC slot 0."] SDMMC_SLOT0 <=
+        virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
+        "SDMMC slot 1."] SDMMC_SLOT1 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "RMT channel 0. Transmit only."]
         RMT_CH0 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
         = "RMT channel 1. Transmit only."] RMT_CH1 <= virtual() (unstable)));
@@ -8052,13 +8128,14 @@ macro_rules! for_each_peripheral {
         }) (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
         "ECC peripheral singleton"] ECC <= ECC(ECC : { bind_peri_interrupt,
         enable_peri_interrupt, disable_peri_interrupt }) (unstable)));
-        _for_each_inner_peripheral!((@ peri_type #[doc = "USB_FS peripheral singleton"]
-        USB_FS <= USB_FS(USB_FS : { bind_peri_interrupt, enable_peri_interrupt,
+        _for_each_inner_peripheral!((@ peri_type #[doc = "HMAC peripheral singleton"]
+        HMAC <= HMAC() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
+        "USB_FS peripheral singleton"] USB_FS <= USB_FS(USB_FS : { bind_peri_interrupt,
+        enable_peri_interrupt, disable_peri_interrupt }) (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "USB_HS peripheral singleton"]
+        USB_HS <= USB_HS(USB_HS : { bind_peri_interrupt, enable_peri_interrupt,
         disable_peri_interrupt }) (unstable))); _for_each_inner_peripheral!((@ peri_type
-        #[doc = "USB_HS peripheral singleton"] USB_HS <= USB_HS(USB_HS : {
-        bind_peri_interrupt, enable_peri_interrupt, disable_peri_interrupt })
-        (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
-        "USB_WRAP peripheral singleton"] USB_WRAP <= USB_WRAP() (unstable)));
+        #[doc = "USB_WRAP peripheral singleton"] USB_WRAP <= USB_WRAP() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "ADC1 peripheral singleton"]
         ADC1 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
         "ADC2 peripheral singleton"] ADC2 <= virtual() (unstable)));
@@ -8127,6 +8204,8 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((PCNT0_UNIT1(unstable)));
         _for_each_inner_peripheral!((PCNT0_UNIT2(unstable)));
         _for_each_inner_peripheral!((PCNT0_UNIT3(unstable)));
+        _for_each_inner_peripheral!((SDMMC_SLOT0(unstable)));
+        _for_each_inner_peripheral!((SDMMC_SLOT1(unstable)));
         _for_each_inner_peripheral!((RMT_CH0(unstable)));
         _for_each_inner_peripheral!((RMT_CH1(unstable)));
         _for_each_inner_peripheral!((RMT_CH2(unstable)));
@@ -8206,6 +8285,7 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((SHA(unstable)));
         _for_each_inner_peripheral!((RSA(unstable)));
         _for_each_inner_peripheral!((ECC(unstable)));
+        _for_each_inner_peripheral!((HMAC(unstable)));
         _for_each_inner_peripheral!((USB_FS(unstable)));
         _for_each_inner_peripheral!((USB_HS(unstable)));
         _for_each_inner_peripheral!((ADC1(unstable)));
@@ -8393,6 +8473,8 @@ macro_rules! for_each_peripheral {
         (unstable)), (@ peri_type #[doc = "PCNT0_UNIT2 peripheral singleton"] PCNT0_UNIT2
         <= virtual() (unstable)), (@ peri_type #[doc =
         "PCNT0_UNIT3 peripheral singleton"] PCNT0_UNIT3 <= virtual() (unstable)), (@
+        peri_type #[doc = "SDMMC slot 0."] SDMMC_SLOT0 <= virtual() (unstable)), (@
+        peri_type #[doc = "SDMMC slot 1."] SDMMC_SLOT1 <= virtual() (unstable)), (@
         peri_type #[doc = "RMT channel 0. Transmit only."] RMT_CH0 <= virtual()
         (unstable)), (@ peri_type #[doc = "RMT channel 1. Transmit only."] RMT_CH1 <=
         virtual() (unstable)), (@ peri_type #[doc = "RMT channel 2. Transmit only."]
@@ -8533,6 +8615,7 @@ macro_rules! for_each_peripheral {
         bind_peri_interrupt, enable_peri_interrupt, disable_peri_interrupt })
         (unstable)), (@ peri_type #[doc = "ECC peripheral singleton"] ECC <= ECC(ECC : {
         bind_peri_interrupt, enable_peri_interrupt, disable_peri_interrupt })
+        (unstable)), (@ peri_type #[doc = "HMAC peripheral singleton"] HMAC <= HMAC()
         (unstable)), (@ peri_type #[doc = "USB_FS peripheral singleton"] USB_FS <=
         USB_FS(USB_FS : { bind_peri_interrupt, enable_peri_interrupt,
         disable_peri_interrupt }) (unstable)), (@ peri_type #[doc =
@@ -8566,14 +8649,15 @@ macro_rules! for_each_peripheral {
         (DMA2D_TX_CH1(unstable)), (DMA2D_TX_CH2(unstable)), (DMA2D_TX_CH3(unstable)),
         (DMA2D_RX_CH0(unstable)), (DMA2D_RX_CH1(unstable)), (DMA2D_RX_CH2(unstable)),
         (PCNT0_UNIT0(unstable)), (PCNT0_UNIT1(unstable)), (PCNT0_UNIT2(unstable)),
-        (PCNT0_UNIT3(unstable)), (RMT_CH0(unstable)), (RMT_CH1(unstable)),
-        (RMT_CH2(unstable)), (RMT_CH3(unstable)), (RMT_CH4(unstable)),
-        (RMT_CH5(unstable)), (RMT_CH6(unstable)), (RMT_CH7(unstable)),
-        (SDM_CH0(unstable)), (SDM_CH1(unstable)), (SDM_CH2(unstable)),
-        (SDM_CH3(unstable)), (SDM_CH4(unstable)), (SDM_CH5(unstable)),
-        (SDM_CH6(unstable)), (SDM_CH7(unstable)), (GPIO(unstable)), (GPIO_SD(unstable)),
-        (SYSTEM(unstable)), (HP_SYS(unstable)), (HP_SYS_CLKRST(unstable)),
-        (RNG(unstable)), (INTERRUPT_CORE0(unstable)), (INTERRUPT_CORE1(unstable)),
+        (PCNT0_UNIT3(unstable)), (SDMMC_SLOT0(unstable)), (SDMMC_SLOT1(unstable)),
+        (RMT_CH0(unstable)), (RMT_CH1(unstable)), (RMT_CH2(unstable)),
+        (RMT_CH3(unstable)), (RMT_CH4(unstable)), (RMT_CH5(unstable)),
+        (RMT_CH6(unstable)), (RMT_CH7(unstable)), (SDM_CH0(unstable)),
+        (SDM_CH1(unstable)), (SDM_CH2(unstable)), (SDM_CH3(unstable)),
+        (SDM_CH4(unstable)), (SDM_CH5(unstable)), (SDM_CH6(unstable)),
+        (SDM_CH7(unstable)), (GPIO(unstable)), (GPIO_SD(unstable)), (SYSTEM(unstable)),
+        (HP_SYS(unstable)), (HP_SYS_CLKRST(unstable)), (RNG(unstable)),
+        (INTERRUPT_CORE0(unstable)), (INTERRUPT_CORE1(unstable)),
         (LP_I2C_ANA_MST(unstable)), (CLIC(unstable)), (CLINT(unstable)),
         (CLINT_OTHER_CORE(unstable)), (IO_MUX(unstable)), (LP_I2C0(unstable)),
         (LP_AON(unstable)), (LP_AON_CLKRST(unstable)), (LP_SYS(unstable)),
@@ -8589,16 +8673,16 @@ macro_rules! for_each_peripheral {
         (LEDC(unstable)), (MCPWM0(unstable)), (MCPWM1(unstable)), (PARL_IO(unstable)),
         (PCNT(unstable)), (APB_SARADC(unstable)), (LP_ADC(unstable)), (RMT(unstable)),
         (AES(unstable)), (SHA(unstable)), (RSA(unstable)), (ECC(unstable)),
-        (USB_FS(unstable)), (USB_HS(unstable)), (ADC1(unstable)), (ADC2(unstable)),
-        (FLASH(unstable)), (PSRAM(unstable)), (GPIO_DEDICATED(unstable)),
-        (CPU_CTRL(unstable)), (IPC(unstable)), (FROM_CPU_INTR0(unstable)),
-        (FROM_CPU_INTR1(unstable)), (FROM_CPU_INTR2(unstable)),
-        (FROM_CPU_INTR3(unstable)))); _for_each_inner_peripheral!((dma_eligible(LCD_CAM,
-        LcdCam, 0, AxiGdmaChannel), (SPI2, Spi2, 1, AxiGdmaChannel), (UHCI0, Uhci0, 2,
-        AhbGdmaChannel), (SPI3, Spi3, 2, AxiGdmaChannel), (I2S0, I2s0, 3,
-        AhbGdmaChannel), (PARL_IO, ParlIo, 3, AxiGdmaChannel), (I2S1, I2s1, 4,
-        AhbGdmaChannel), (AES, Aes, 4, AxiGdmaChannel), (I2S2, I2s2, 5, AhbGdmaChannel),
-        (SHA, Sha, 5, AxiGdmaChannel)));
+        (HMAC(unstable)), (USB_FS(unstable)), (USB_HS(unstable)), (ADC1(unstable)),
+        (ADC2(unstable)), (FLASH(unstable)), (PSRAM(unstable)),
+        (GPIO_DEDICATED(unstable)), (CPU_CTRL(unstable)), (IPC(unstable)),
+        (FROM_CPU_INTR0(unstable)), (FROM_CPU_INTR1(unstable)),
+        (FROM_CPU_INTR2(unstable)), (FROM_CPU_INTR3(unstable))));
+        _for_each_inner_peripheral!((dma_eligible(LCD_CAM, LcdCam, 0, AxiGdmaChannel),
+        (SPI2, Spi2, 1, AxiGdmaChannel), (UHCI0, Uhci0, 2, AhbGdmaChannel), (SPI3, Spi3,
+        2, AxiGdmaChannel), (I2S0, I2s0, 3, AhbGdmaChannel), (PARL_IO, ParlIo, 3,
+        AxiGdmaChannel), (I2S1, I2s1, 4, AhbGdmaChannel), (AES, Aes, 4, AxiGdmaChannel),
+        (I2S2, I2s2, 5, AhbGdmaChannel), (SHA, Sha, 5, AxiGdmaChannel)));
     };
 }
 /// This macro can be used to generate code for each `GPIOn` instance.
@@ -10120,7 +10204,7 @@ macro_rules! define_lp_functions {
 /// The generated function has the following signature:
 ///
 /// ```rust,ignore
-/// pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO0 {
+/// pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO0 {
 ///     // ...
 /// # unimplemented!()
 /// }
@@ -10132,7 +10216,7 @@ macro_rules! define_lp_functions {
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! define_io_mux_reg {
     () => {
-        pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO {
+        pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO {
             crate::peripherals::IO_MUX::regs().gpio(gpio_num as usize)
         }
     };

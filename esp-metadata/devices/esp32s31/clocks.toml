@@ -246,6 +246,8 @@ peripheral_clocks = { templates = [
     { name = "default_rst_template",  value = "{{base}}.{{ctrl_reg}}.modify(|_, w| w {{rst_en}});" },
     { name = "rst_en",                value = ".rst_en().bit(reset)" },
     { name = "crypto_rst",            value = ".crypto_{{peripheral}}_rst_en().bit(reset)" },
+    { name = "crypto_rst_template",   value = "{{base}}.crypto_ctrl0().modify(|_, w| { if !reset { w.crypto_rst_en().clear_bit(){{crypto_parent_rst}}; } w {{crypto_rst}} });" },
+    { name = "crypto_parent_rst",     value = "" },
 
     { name = "no_rst",                value = "let _ = reset;" },
     { name = "uart_rst",              value = ".core_rst_en().bit(reset).apb_rst_en().bit(reset)" },
@@ -292,11 +294,13 @@ peripheral_clocks = { templates = [
         clk_en_template = "{{default_clk_template}} crate::peripherals::CNNT_SYS::regs().sys_hp_usb_device_ctrl().modify(|_, w| w.sys_usb_device_48m_clk_en().bit(enable));",
         rst_template = "crate::peripherals::CNNT_SYS::regs().sys_hp_usb_device_ctrl().modify(|_, w| w.sys_usb_device_rst_en().bit(reset));"
     }, keep_enabled = "keep_usb_serial_jtag_enabled" },
-    # Crypto - crypto_sys_clk_en and crypto_sec_clk_en gate the whole domain, CRYPTO_CLK drives those
-    { name = "Aes", template_params = { ctrl_reg = "crypto_ctrl0()", clk_en = "{{crypto_clk}}", rst_en = "{{crypto_rst}}" } },
-    { name = "Ecc", template_params = { ctrl_reg = "crypto_ctrl0()", clk_en = "{{crypto_clk}}", rst_en = "{{crypto_rst}}" } },
-    { name = "Sha", template_params = { ctrl_reg = "crypto_ctrl0()", clk_en = "{{crypto_clk}}", rst_en = "{{crypto_rst}}" } },
-    { name = "Rsa", template_params = { ctrl_reg = "crypto_ctrl0()", clk_en = "{{crypto_clk}}", rst_en = "{{crypto_rst}}" } },
+    # Crypto - crypto_sys_clk_en and crypto_sec_clk_en gate the whole domain, CRYPTO_CLK drives those.
+    # Parent and sibling resets hold the peripheral.
+    { name = "Aes", template_params = { ctrl_reg = "crypto_ctrl0()", clk_en = "{{crypto_clk}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".crypto_ds_rst_en().clear_bit()" } },
+    { name = "Ecc", template_params = { ctrl_reg = "crypto_ctrl0()", clk_en = "{{crypto_clk}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".crypto_ecdsa_rst_en().clear_bit()" } },
+    { name = "Sha", template_params = { ctrl_reg = "crypto_ctrl0()", clk_en = "{{crypto_clk}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".crypto_ds_rst_en().clear_bit().crypto_hmac_rst_en().clear_bit().crypto_ecdsa_rst_en().clear_bit()" } },
+    { name = "Rsa", template_params = { ctrl_reg = "crypto_ctrl0()", clk_en = "{{crypto_clk}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".crypto_ds_rst_en().clear_bit().crypto_ecdsa_rst_en().clear_bit()" } },
+    { name = "Hmac", template_params = { ctrl_reg = "crypto_ctrl0()", clk_en = "{{crypto_clk}}", rst_template = "{{crypto_rst_template}}" } },
     { name = "Cordic", template_params = {
         rst_en = ".apb_rst_en().bit(reset).sys_rst_en().bit(reset).core_rst_en().bit(reset)",
     } },

@@ -1,14 +1,12 @@
 //! PSRAM driver for ESP32-P4.
 
-use super::PsramSize;
+pub(crate) use oct_hex::{low_speed, wait_for_idle};
+
 use crate::{
     clock::ll::{ClockTree, PsramFunctionClockConfig, PsramInstance},
     peripherals::{EFUSE, HP_SYS, HP_SYS_CLKRST, MEMSPI2, PMU},
+    psram::{PsramSize, oct_hex},
 };
-
-mod oct_hex;
-
-pub(crate) use oct_hex::low_speed;
 
 /// PSRAM interface mode (line count of the data bus).
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -184,7 +182,7 @@ pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
 
 #[cfg(not(code_in_psram))]
 pub(crate) fn map_psram(config: PsramConfig) -> core::ops::Range<usize> {
-    let start = super::EXTMEM_ORIGIN;
+    let start = crate::psram::EXTMEM_ORIGIN;
     start..start + config.size.get()
 }
 
@@ -341,8 +339,8 @@ fn p4_rev3_psram_workaround() {
 #[cfg(code_in_psram)]
 pub(crate) use start::*;
 
-/// The chip's parts of the start-up in [`super::code_in_psram`]. Every function here must be
-/// inlined into `code_in_psram::start`, because `.text` and `.rodata` are not in PSRAM yet.
+/// The chip's parts of the start-up in [`crate::psram::code_in_psram`]. Every function here must
+/// be inlined into `code_in_psram::start`, because `.text` and `.rodata` are not in PSRAM yet.
 #[cfg(code_in_psram)]
 mod start {
     use super::*;

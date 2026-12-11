@@ -492,6 +492,7 @@ support_status = { status = "partial", issue = 6781 }
 [device.usb_otg]
 support_status = { status = "partial", issue = 6785 }
 fifo_depth_words = 256
+tx_fifo_count = 5
 
 [device.usb_serial_jtag]
 support_status = { status = "partial", issue = 6787 }
@@ -502,6 +503,7 @@ phy_pads = ["USB_FS"]
 support_status = { status = "partial", issue = 6758 }
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "xtensa"
 extmem_origin = 0x3C000000
 octal_spi = true
 has_timing_tuning = true

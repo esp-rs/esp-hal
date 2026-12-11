@@ -1114,8 +1114,13 @@ impl RejectExpression {
 
         let reject_expr = self.0.to_rust(variables, instance, tree);
 
+        let message = format!(
+            "Invalid `{}` configuration: `{}`",
+            instance.name_str(),
+            self.0.source.trim()
+        );
         let assert_reject = quote! {
-            assert!(!(#reject_expr));
+            assert!(!(#reject_expr), #message);
         };
 
         if patterns.is_empty() {

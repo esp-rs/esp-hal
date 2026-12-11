@@ -1,14 +1,12 @@
 //! PSRAM driver for ESP32-S31.
 
-use super::PsramSize;
+pub(crate) use oct_hex::{low_speed, wait_for_idle};
+
 use crate::{
     clock::ll::{ClockTree, MpllClkConfig, PsramFunctionClockConfig, PsramInstance},
     peripherals::{HP_SYS_CLKRST, MEMSPI2},
+    psram::{PsramSize, oct_hex},
 };
-
-mod oct_hex;
-
-pub(crate) use oct_hex::low_speed;
 
 /// PSRAM configuration.
 ///
@@ -170,7 +168,7 @@ fn start_chip(timing: &PsramTimingParams) {
 
 #[cfg(not(code_in_psram))]
 pub(crate) fn map_psram(config: PsramConfig) -> core::ops::Range<usize> {
-    let start = super::EXTMEM_ORIGIN;
+    let start = crate::psram::EXTMEM_ORIGIN;
     start..start + config.size.get()
 }
 
@@ -217,7 +215,7 @@ pub(crate) fn follow_mpll_rate(mpll: MpllClkConfig) {
         !crate::system::Cpu::other().any(crate::system::multi_core::is_running),
         "The other core runs. Park it, then call `configure_mpll_clk_parked`"
     );
-    retime(timing_for_mpll(mpll), mpll);
+    crate::rom::regi2c::REGI2C_LOCK.lock(|| retime(timing_for_mpll(mpll), mpll));
 }
 
 /// Moves PSRAM to `new`, and the MPLL to `mpll`, with the caches suspended.
@@ -243,7 +241,7 @@ fn retime(new: PsramTimingParams, mpll: MpllClkConfig) {
         w.core_clk_en().clear_bit();
         w.pll_clk_en().clear_bit()
     });
-    crate::soc::clocks::set_mpll_rate(mpll);
+    crate::soc::clocks::set_mpll_rate_unlocked(mpll);
     // The presets divide their MPLL rates, see `timing_for_mpll`.
     let _ = oct_hex::set_bus_clock_from(mpll.value() / 1_000_000, new.clock);
     HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| unsafe {
@@ -264,14 +262,6 @@ fn rd_dummy_bits() -> u8 {
         .read()
         .sram_rdummy_cyclelen()
         .bits()
-}
-
-/// Waits until the PSRAM controller ends every transaction.
-#[inline(always)]
-pub(crate) fn wait_for_idle() {
-    // Bits 26–31 are the six FIFO-empty bits.
-    const ALL_TRANSACTION_DONE: u32 = 0xfc00_0000;
-    while MEMSPI2::regs().smem_axi_addr_ctrl().read().bits() != ALL_TRANSACTION_DONE {}
 }
 
 /// Moves the chip and the controller to `new`'s latencies. `old_rd_dummy_bits` is the read dummy
@@ -305,8 +295,8 @@ fn retime_mr_registers(old_rd_dummy_bits: u8, new: &PsramTimingParams) {
 #[cfg(code_in_psram)]
 pub(crate) use start::*;
 
-/// The chip's parts of the start-up in [`super::code_in_psram`]. Every function here must be
-/// inlined into `code_in_psram::start`, because `.text` and `.rodata` are not in PSRAM yet.
+/// The chip's parts of the start-up in [`crate::psram::code_in_psram`]. Every function here must
+/// be inlined into `code_in_psram::start`, because `.text` and `.rodata` are not in PSRAM yet.
 #[cfg(code_in_psram)]
 mod start {
     use super::*;

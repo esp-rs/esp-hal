@@ -101,7 +101,6 @@ use core::{
 };
 
 use docsplay::Display;
-use embassy_sync::{blocking_mutex::raw::NoopRawMutex, waitqueue::GenericAtomicWaker};
 use enumset::{EnumSet, EnumSetType};
 use esp_config::esp_config_int;
 use esp_hal::system::Cpu;
@@ -1085,15 +1084,14 @@ static TX_QUEUE_SIZE: AtomicUsize = AtomicUsize::new(0);
 struct PacketQueue {
     queue: VecDeque<PacketBuffer>,
 
-    // NoopRawMutex is safe here because we only access the waker in the queue's critical section.
-    waker: GenericAtomicWaker<NoopRawMutex>,
+    waker: AtomicWaker,
 }
 
 impl PacketQueue {
     const fn new() -> Self {
         Self {
             queue: VecDeque::new(),
-            waker: GenericAtomicWaker::new(NoopRawMutex::new()),
+            waker: AtomicWaker::new(),
         }
     }
 
@@ -1176,6 +1174,7 @@ pub enum WifiError {
         feature = "ieee802154",
         doc = "Wi-Fi is already in use, for example by an ESP-NOW or sniffer instance, or the radio is in use by IEEE 802.15.4."
     )]
+    #[cfg(feature = "unstable")]
     InUse,
 
     /// A Target Wake Time (TWT) operation failed.
@@ -1817,6 +1816,7 @@ pub(super) fn release(bit: u8) {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Interface {
     mode: InterfaceType,
+    xarxa_rx_buf: xarxa::RxBuf,
 }
 
 impl Interface {
@@ -1837,6 +1837,7 @@ impl Interface {
         if try_acquire(STA_BIT) {
             Some(Self {
                 mode: InterfaceType::Station,
+                xarxa_rx_buf: xarxa::RxBuf::EMPTY,
             })
         } else {
             None
@@ -1862,6 +1863,7 @@ impl Interface {
         if try_acquire(AP_BIT) {
             Some(Self {
                 mode: InterfaceType::AccessPoint,
+                xarxa_rx_buf: xarxa::RxBuf::EMPTY,
             })
         } else {
             None
@@ -2460,31 +2462,48 @@ pub(crate) mod embassy_02 {
 }
 
 pub(crate) mod xarxa {
+    use core::hash::{Hash, Hasher};
+
     use xarxa_driver::{
         Capabilities,
         Driver,
+        DriverBuf,
         HardwareAddress,
         LinkState,
         NotSupported,
-        PacketBuf,
-        config::PACKET_BUF_SIZE,
+        RxWanted,
     };
 
     use super::*;
 
-    /// The largest frame this driver can pass on to the stack.
+    /// The buffer from the `xarxa` stack that the next received frame is copied into.
     ///
-    /// The packet pool has a fixed buffer size, so a larger configured MTU cannot be used.
-    const XARXA_MTU: usize = if MTU < PACKET_BUF_SIZE {
-        MTU
-    } else {
-        PACKET_BUF_SIZE
-    };
+    /// It is not part of the identity of the [`Interface`], so it compares equal and hashes to
+    /// nothing.
+    #[derive(Debug)]
+    #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+    pub(crate) struct RxBuf(Option<DriverBuf>);
+
+    impl RxBuf {
+        pub(crate) const EMPTY: Self = Self(None);
+    }
+
+    impl PartialEq for RxBuf {
+        fn eq(&self, _other: &Self) -> bool {
+            true
+        }
+    }
+
+    impl Eq for RxBuf {}
+
+    impl Hash for RxBuf {
+        fn hash<H: Hasher>(&self, _state: &mut H) {}
+    }
 
     impl Driver for Interface {
         fn capabilities(&self) -> Capabilities {
             let mut caps = Capabilities::default();
-            caps.max_transmission_unit = XARXA_MTU;
+            caps.max_transmission_unit = MTU;
             caps
         }
 
@@ -2507,7 +2526,24 @@ pub(crate) mod xarxa {
             Ok(())
         }
 
-        fn receive(&mut self) -> Option<PacketBuf> {
+        fn rx_wanted(&mut self) -> RxWanted {
+            // Frames wait in the receive queue, so one buffer to copy the next frame into is
+            // enough.
+            let starved = self.xarxa_rx_buf.0.is_none();
+            RxWanted {
+                count: starved as usize,
+                starved,
+            }
+        }
+
+        fn rx_give(&mut self, buf: DriverBuf) {
+            self.xarxa_rx_buf.0 = Some(buf);
+        }
+
+        fn receive(&mut self) -> Option<DriverBuf> {
+            // Without a buffer, the frame stays in the queue until the stack gives one.
+            let buffer = self.xarxa_rx_buf.0.as_mut()?;
+
             // We handle the received data outside of the lock because PacketBuffer::drop must
             // not be called in a critical section. Dropping a PacketBuffer calls
             // `esp_wifi_internal_free_rx_buffer` which will try to lock an internal mutex. If
@@ -2518,29 +2554,26 @@ pub(crate) mod xarxa {
             let data = packet.as_slice_mut();
             dump_packet_info(data);
 
-            if data.len() > PACKET_BUF_SIZE {
+            if data.len() > buffer.capacity() {
                 warn!(
                     "Dropping a {} byte frame, the packet buffer holds {} bytes",
                     data.len(),
-                    PACKET_BUF_SIZE
+                    buffer.capacity()
                 );
                 return None;
             }
 
-            // The pool is shared with the rest of the stack and can be empty. Dropping the
-            // packet is the only option, the hardware does not hold it for us.
-            let mut buffer = PacketBuf::try_new()?;
             buffer.set_len(data.len());
             buffer.copy_from_slice(data);
 
-            Some(buffer)
+            self.xarxa_rx_buf.0.take()
         }
 
         fn can_transmit(&mut self) -> bool {
             self.mode.can_send() && self.mode.link_state() == super::LinkState::Up
         }
 
-        fn transmit(&mut self, mut buffer: PacketBuf) -> Result<(), PacketBuf> {
+        fn transmit(&mut self, mut buffer: DriverBuf) -> Result<(), DriverBuf> {
             if !self.can_transmit() {
                 return Err(buffer);
             }
@@ -2967,8 +3000,16 @@ impl<'d> WifiController<'d> {
             cfg(all(feature = "sniffer", feature = "unstable")) => "A sniffer instance is available through the controller's [`WifiController::sniffer()`] method.",
             _ => "",
         },
+        "in_use" => {
+            cfg(feature = "unstable") => "[`WifiError::InUse`] when Wi-Fi is already in use, for example by an ESP-NOW or sniffer instance from a dropped controller.",
+            _ => "",
+        },
         "ieee802154_in_use" => {
             cfg(feature = "ieee802154") => "[`WifiError::InUse`] also while IEEE 802.15.4 is running, as their coexistence is not supported.",
+            _ => "",
+        },
+        "panics" => {
+            cfg(not(feature = "unstable")) => "# Panics\n\nPanics if Wi-Fi is still in use by a previously created controller that was leaked, for example with [`core::mem::forget`].",
             _ => "",
         },
     )]
@@ -2996,13 +3037,14 @@ impl<'d> WifiController<'d> {
     ///
     /// # Errors
     ///
-    /// [`WifiError::InUse`] when Wi-Fi is already in use, for example by an ESP-NOW or sniffer
-    /// instance from a dropped controller.
+    /// # {in_use}
     ///
     /// # {ieee802154_in_use}
     ///
     /// Other [`WifiError`]s when the driver fails to initialize, or when applying the country
     /// information or the initial configuration fails (see [`Self::set_config`]).
+    ///
+    /// # {panics}
     pub fn new(
         device: crate::hal::peripherals::WIFI<'d>,
         config: ControllerConfig,
@@ -3085,7 +3127,10 @@ impl<'d> WifiController<'d> {
         })?;
 
         if !first {
+            #[cfg(feature = "unstable")]
             return Err(WifiError::InUse);
+            #[cfg(not(feature = "unstable"))]
+            panic!("Wi-Fi is still in use by a leaked `WifiController`");
         }
 
         event::enable_wifi_events(

@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v0.16.0] - 2026-12-07
+
+### Added
+
+- The `float-save-restore` feature saves the FPU registers in interrupts on targets with the F extension. (#6665)
+- `uncached-ram` feature that zeroes `.uncached.bss` at startup. (#6538)
+- Zero-initialize `.dram2_uninit.bss` (#6293)
+
+### Changed
+
+- MSRV is now 1.100.0. (#6864)
+
 ## [v0.15.0] - 2026-08-24
 
 ### Changed
@@ -131,4 +143,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.13.0]: https://github.com/esp-rs/esp-hal/compare/esp-riscv-rt-v0.12.0...esp-riscv-rt-v0.13.0
 [v0.14.0]: https://github.com/esp-rs/esp-hal/compare/esp-riscv-rt-v0.13.0...esp-riscv-rt-v0.14.0
 [v0.15.0]: https://github.com/esp-rs/esp-hal/compare/esp-riscv-rt-v0.14.0...esp-riscv-rt-v0.15.0
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-riscv-rt-v0.15.0...HEAD
+[v0.16.0]: https://github.com/esp-rs/esp-hal/compare/esp-riscv-rt-v0.15.0...esp-riscv-rt-v0.16.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-riscv-rt-v0.16.0...HEAD

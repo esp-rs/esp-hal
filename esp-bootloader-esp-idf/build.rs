@@ -33,10 +33,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         None
     };
 
-    // Partition and OTA access is built on `esp_hal::flash`. Host tests replace it with a mock.
-    println!("cargo::rustc-check-cfg=cfg(flash_driver_supported)");
-    if chip.is_none_or(|chip| chip.contains("flash_driver_supported")) {
-        println!("cargo::rustc-cfg=flash_driver_supported");
+    // Partition and OTA access is built on `esp_hal::flash`, which is unstable, so it needs
+    // `unstable-hal`. Host tests replace it with a mock.
+    println!("cargo::rustc-check-cfg=cfg(flash_apis)");
+    let flash_apis = match chip {
+        None => true,
+        Some(chip) => cfg!(feature = "unstable-hal") && chip.contains("flash_driver_supported"),
+    };
+    if flash_apis {
+        println!("cargo::rustc-cfg=flash_apis");
     }
 
     // emit config

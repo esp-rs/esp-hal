@@ -1,10 +1,7 @@
 use super::Info;
 #[cfg(not(esp32))]
 use crate::i2s::master::Endianness;
-use crate::{
-    RegisterToggle,
-    i2s::master::{Channels, Config, ConfigError, DataFormat, UnitConfig, WsWidth},
-};
+use crate::i2s::master::{Channels, Config, ConfigError, DataFormat, UnitConfig, WsWidth};
 
 impl Info {
     pub(crate) fn set_bclk(&self, bclk_divider: u32) {

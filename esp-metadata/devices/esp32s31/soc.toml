@@ -63,6 +63,7 @@ peripherals = [
     { name = "EFUSE", hidden = true },
     { name = "GPIO" },
     { name = "GPIO_SD", pac = "GPIO_EXT", clock_group = "SDM" },
+    { name = "HMAC" },
     { name = "HP_APM" },
     { name = "HP_MEM_APM" },
     { name = "HP_SYS" },
@@ -262,6 +263,7 @@ supports_top_power_down = true
 [device.usb_otg_hs]
 support_status = { status = "partial", issue = 6786 }
 fifo_depth_words = 896
+tx_fifo_count = 8
 
 [device.spi_master]
 version = 3
@@ -410,7 +412,7 @@ algo = {
 }
 
 [device.hmac]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6759 }
 [device.ds]
 support_status = "not_supported"
 [device.ecdsa]
@@ -622,10 +624,11 @@ channel_count = 8
 
 [device.lp_uart]
 support_status = "not_supported"
-ram_size = 20 # FIXME: placeholder
+ram_size = 16
 
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "oct_hex"
 extmem_origin = 0x5000_0000
 idle_low_speed_switch = true
 octal_spi = true

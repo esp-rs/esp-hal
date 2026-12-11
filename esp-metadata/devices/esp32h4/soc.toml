@@ -135,6 +135,7 @@ peripherals = [
     { name = "FROM_CPU_INTR1", virtual = true },
     { name = "FROM_CPU_INTR2", virtual = true },
     { name = "FROM_CPU_INTR3", virtual = true },
+    { name = "TSENS", virtual = true, clock_group = "TSENS" },
 ]
 
 [device.soc.clocks]
@@ -295,6 +296,7 @@ instances = [
 [device.usb_otg]
 support_status = { status = "partial", issue = 6785 }
 fifo_depth_words = 256
+tx_fifo_count = 5
 
 [device.usb_serial_jtag]
 support_status = { status = "partial", issue = 6787 }
@@ -320,7 +322,11 @@ support_status = "not_supported"
 support_status = "not_supported"
 
 [device.temp_sensor]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6778 }
+register_block = "apb_saradc"
+# Measured at room temperature on a v0.1 and a v0.2 chip (1.73 and 1.76 DAC steps). The ESP-IDF
+# range table (2 and 2.5) reads 6 to 20 °C below the -10 °C to 80 °C range.
+minus40_to_20c_offset = 175
 
 [device.touch]
 support_status = "not_supported"
@@ -505,4 +511,5 @@ context_switch_source = "ipc"
 
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "quad"
 extmem_origin = 0x4200_0000

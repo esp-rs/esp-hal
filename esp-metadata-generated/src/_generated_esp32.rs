@@ -1009,9 +1009,14 @@ macro_rules! for_each_dma_engine {
     ($($pattern:tt => $code:tt;)*) => {
         macro_rules! _for_each_inner_dma_engine { $(($pattern) => $code;)* ($other : tt)
         => {} } _for_each_inner_dma_engine!(("SPI_DMA"));
-        _for_each_inner_dma_engine!(("I2S_DMA"));
-        _for_each_inner_dma_engine!((all("SPI_DMA"), ("I2S_DMA")));
-        _for_each_inner_dma_engine!((priority));
+        _for_each_inner_dma_engine!(("I2S_DMA")); _for_each_inner_dma_engine!(("SPI_DMA",
+        internal = [Disabled, Enabled], external = [], external_default = Size32));
+        _for_each_inner_dma_engine!(("I2S_DMA", internal = [Disabled, Enabled], external
+        = [], external_default = Size32)); _for_each_inner_dma_engine!((all("SPI_DMA"),
+        ("I2S_DMA"))); _for_each_inner_dma_engine!((priority));
+        _for_each_inner_dma_engine!((burst("SPI_DMA", internal = [Disabled, Enabled],
+        external = [], external_default = Size32), ("I2S_DMA", internal = [Disabled,
+        Enabled], external = [], external_default = Size32)));
     };
 }
 #[macro_export]
@@ -2557,7 +2562,9 @@ macro_rules! define_clock_tree_types {
             if clocks.cpu_pll_div.is_some() {
                 assert!(
                     !((config.value() == 480000000)
-                        && (unwrap!(clocks.cpu_pll_div).divisor() == 4))
+                        && (unwrap!(clocks.cpu_pll_div).divisor() == 4)),
+                    "Invalid `PLL_CLK` configuration: `VALUE == 480_000_000 && \
+                     divisor(CPU_PLL_DIV) == 4`"
                 );
             }
             let old_config = clocks.pll_clk.replace(config);
@@ -2761,7 +2768,10 @@ macro_rules! define_clock_tree_types {
         }
         pub fn configure_cpu_pll_div(clocks: &mut ClockTree, config: CpuPllDivConfig) {
             if clocks.pll_clk.is_some() {
-                assert!(!((pll_clk_frequency() == 480000000) && (config.divisor() == 4)));
+                assert!(
+                    !((pll_clk_frequency() == 480000000) && (config.divisor() == 4)),
+                    "Invalid `CPU_PLL_DIV` configuration: `PLL_CLK == 480_000_000 && divisor == 4`"
+                );
             }
             let old_config = clocks.cpu_pll_div.replace(config);
             refresh_cpu_pll_div_downstream(clocks);
@@ -4574,7 +4584,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Aes => {
                     crate::peripherals::SYSTEM::regs()
                         .peri_rst_en()
-                        .modify(|_, w| w.crypto_aes_rst().bit(reset));
+                        .modify(|r, w| {
+                            if !reset {
+                                unsafe { w.bits(r.bits() & !0x18) };
+                            }
+                            w.crypto_aes_rst().bit(reset)
+                        });
                 }
                 Peripheral::Emac => {
                     crate::peripherals::SYSTEM::regs()
@@ -4632,7 +4647,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Rsa => {
                     crate::peripherals::SYSTEM::regs()
                         .peri_rst_en()
-                        .modify(|_, w| w.crypto_rsa_rst().bit(reset));
+                        .modify(|r, w| {
+                            if !reset {
+                                unsafe { w.bits(r.bits() & !0x10) };
+                            }
+                            w.crypto_rsa_rst().bit(reset)
+                        });
                 }
                 Peripheral::SdioHost => {
                     crate::peripherals::SYSTEM::regs()
@@ -4642,7 +4662,12 @@ macro_rules! implement_peripheral_clocks {
                 Peripheral::Sha => {
                     crate::peripherals::SYSTEM::regs()
                         .peri_rst_en()
-                        .modify(|_, w| w.crypto_sha_rst().bit(reset));
+                        .modify(|r, w| {
+                            if !reset {
+                                unsafe { w.bits(r.bits() & !0x08) };
+                            }
+                            w.crypto_sha_rst().bit(reset)
+                        });
                 }
                 Peripheral::Spi2 => {
                     crate::peripherals::SYSTEM::regs()
@@ -5200,6 +5225,9 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((@ peri_type #[doc = "DAC1 peripheral singleton"]
         DAC1 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
         "DAC2 peripheral singleton"] DAC2 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "SDMMC slot 0."] SDMMC_SLOT0 <=
+        virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
+        "SDMMC slot 1."] SDMMC_SLOT1 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc =
         "RMT channel 0. Transmit or receive."] RMT_CH0 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc =
@@ -5376,6 +5404,8 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((PCNT0_UNIT7(unstable)));
         _for_each_inner_peripheral!((DAC1(unstable)));
         _for_each_inner_peripheral!((DAC2(unstable)));
+        _for_each_inner_peripheral!((SDMMC_SLOT0(unstable)));
+        _for_each_inner_peripheral!((SDMMC_SLOT1(unstable)));
         _for_each_inner_peripheral!((RMT_CH0(unstable)));
         _for_each_inner_peripheral!((RMT_CH1(unstable)));
         _for_each_inner_peripheral!((RMT_CH2(unstable)));
@@ -5629,7 +5659,9 @@ macro_rules! for_each_peripheral {
         (unstable)), (@ peri_type #[doc = "PCNT0_UNIT7 peripheral singleton"] PCNT0_UNIT7
         <= virtual() (unstable)), (@ peri_type #[doc = "DAC1 peripheral singleton"] DAC1
         <= virtual() (unstable)), (@ peri_type #[doc = "DAC2 peripheral singleton"] DAC2
-        <= virtual() (unstable)), (@ peri_type #[doc =
+        <= virtual() (unstable)), (@ peri_type #[doc = "SDMMC slot 0."] SDMMC_SLOT0 <=
+        virtual() (unstable)), (@ peri_type #[doc = "SDMMC slot 1."] SDMMC_SLOT1 <=
+        virtual() (unstable)), (@ peri_type #[doc =
         "RMT channel 0. Transmit or receive."] RMT_CH0 <= virtual() (unstable)), (@
         peri_type #[doc = "RMT channel 1. Transmit or receive."] RMT_CH1 <= virtual()
         (unstable)), (@ peri_type #[doc = "RMT channel 2. Transmit or receive."] RMT_CH2
@@ -5747,7 +5779,8 @@ macro_rules! for_each_peripheral {
         (PCNT0_UNIT0(unstable)), (PCNT0_UNIT1(unstable)), (PCNT0_UNIT2(unstable)),
         (PCNT0_UNIT3(unstable)), (PCNT0_UNIT4(unstable)), (PCNT0_UNIT5(unstable)),
         (PCNT0_UNIT6(unstable)), (PCNT0_UNIT7(unstable)), (DAC1(unstable)),
-        (DAC2(unstable)), (RMT_CH0(unstable)), (RMT_CH1(unstable)), (RMT_CH2(unstable)),
+        (DAC2(unstable)), (SDMMC_SLOT0(unstable)), (SDMMC_SLOT1(unstable)),
+        (RMT_CH0(unstable)), (RMT_CH1(unstable)), (RMT_CH2(unstable)),
         (RMT_CH3(unstable)), (RMT_CH4(unstable)), (RMT_CH5(unstable)),
         (RMT_CH6(unstable)), (RMT_CH7(unstable)), (SDM_CH0(unstable)),
         (SDM_CH1(unstable)), (SDM_CH2(unstable)), (SDM_CH3(unstable)),
@@ -7190,7 +7223,7 @@ macro_rules! define_lp_functions {
 /// The generated function has the following signature:
 ///
 /// ```rust,ignore
-/// pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO0 {
+/// pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO0 {
 ///     // ...
 /// # unimplemented!()
 /// }
@@ -7202,7 +7235,7 @@ macro_rules! define_lp_functions {
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! define_io_mux_reg {
     () => {
-        pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO0 {
+        pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO0 {
             let iomux = crate::peripherals::IO_MUX::regs();
             match gpio_num {
                 0 => iomux.gpio0(),

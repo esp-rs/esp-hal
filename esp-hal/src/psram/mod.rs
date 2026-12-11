@@ -49,16 +49,24 @@
 
 use core::ops::Range;
 
-#[cfg(any(esp32s2, esp32s3))]
-mod quad_xtensa;
-
-#[cfg_attr(esp32, path = "esp32.rs")]
-#[cfg_attr(esp32s2, path = "esp32s2.rs")]
-#[cfg_attr(esp32s3, path = "esp32s3.rs")]
-#[cfg_attr(any(esp32c5, esp32c61, esp32h4), path = "esp32c5_c61.rs")]
-#[cfg_attr(esp32p4, path = "esp32p4.rs")]
-#[cfg_attr(esp32s31, path = "esp32s31.rs")]
-pub(crate) mod implem;
+cfg_select! {
+    psram_driver = "esp32" => {
+        pub(crate) mod esp32;
+        pub(crate) use self::esp32 as implem;
+    }
+    psram_driver = "oct_hex" => {
+        mod oct_hex;
+        pub(crate) use self::oct_hex::chip as implem;
+    }
+    psram_driver = "quad" => {
+        pub(crate) mod quad;
+        pub(crate) use self::quad as implem;
+    }
+    psram_driver = "xtensa" => {
+        mod xtensa;
+        pub(crate) use self::xtensa::chip as implem;
+    }
+}
 
 #[cfg(code_in_psram)]
 pub(crate) mod code_in_psram;

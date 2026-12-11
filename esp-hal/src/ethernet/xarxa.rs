@@ -10,8 +10,9 @@
 //! stack — the [`Driver`] impl is inherent on the type.
 //!
 //! Unlike the `embassy-net` driver, this one copies each frame between the DMA
-//! ring and a pool buffer, because `xarxa` passes ownership of packet buffers
-//! instead of lending the driver's own memory.
+//! ring and a buffer of the stack, because `xarxa` passes ownership of packet
+//! buffers instead of lending the driver's own memory. The driver holds one
+//! buffer from the stack at a time to copy the next received frame into.
 
 use core::{
     any::TypeId,
@@ -22,25 +23,18 @@ use xarxa_driver::{
     Capabilities,
     ChecksumOffload,
     Driver,
+    DriverBuf,
     HardwareAddress,
     LinkState,
     NotSupported,
-    PacketBuf,
-    config::PACKET_BUF_SIZE,
+    RxWanted,
 };
 
 use super::{Ethernet, RX_WAKER, TX_WAKER, mac::EmacRegs};
 use crate::{Async, DriverMode, ethernet::phy::Phy};
 
 /// Maximum Ethernet frame size (header + payload, no FCS).
-///
-/// The packet pool has a fixed buffer size, which caps the frames this driver
-/// can pass on to the stack.
-const MTU: usize = if 1514 < PACKET_BUF_SIZE {
-    1514
-} else {
-    PACKET_BUF_SIZE
-};
+const MTU: usize = 1514;
 
 impl<'d, Dm: DriverMode + 'static, P: Phy> Driver for Ethernet<'d, Dm, P> {
     fn capabilities(&self) -> Capabilities {
@@ -89,7 +83,20 @@ impl<'d, Dm: DriverMode + 'static, P: Phy> Driver for Ethernet<'d, Dm, P> {
         }
     }
 
-    fn receive(&mut self) -> Option<PacketBuf> {
+    fn rx_wanted(&mut self) -> RxWanted {
+        // Frames wait in the DMA ring, so one buffer to copy the next frame into is enough.
+        let starved = self.xarxa_rx_buf.is_none();
+        RxWanted {
+            count: starved as usize,
+            starved,
+        }
+    }
+
+    fn rx_give(&mut self, buf: DriverBuf) {
+        self.xarxa_rx_buf = Some(buf);
+    }
+
+    fn receive(&mut self) -> Option<DriverBuf> {
         let Some(frame) = self.rx.receive() else {
             // receive() may have recycled error frames back to DMA ownership without a
             // poll-demand write, which would leave the GMAC RX channel suspended.
@@ -97,34 +104,34 @@ impl<'d, Dm: DriverMode + 'static, P: Phy> Driver for Ethernet<'d, Dm, P> {
             return None;
         };
 
-        let buffer = if frame.len() > PACKET_BUF_SIZE {
+        // Without a buffer, the frame stays in the ring until the stack gives one.
+        let mut buffer = self.xarxa_rx_buf.take()?;
+
+        let received = if frame.len() > buffer.capacity() {
             warn!(
                 "Dropping a {} byte frame, the packet buffer holds {} bytes",
                 frame.len(),
-                PACKET_BUF_SIZE
+                buffer.capacity()
             );
+            self.xarxa_rx_buf = Some(buffer);
             None
-        } else if let Some(mut buffer) = PacketBuf::try_new() {
+        } else {
             buffer.set_len(frame.len());
             buffer.copy_from_slice(frame);
             Some(buffer)
-        } else {
-            // The pool is shared with the rest of the stack and can be empty. Dropping the
-            // frame is the only option, the descriptor must go back to the DMA.
-            None
         };
 
         self.rx.pop();
         EmacRegs.demand_rx_poll();
 
-        buffer
+        received
     }
 
     fn can_transmit(&mut self) -> bool {
         self.tx.available_buf().is_some()
     }
 
-    fn transmit(&mut self, buffer: PacketBuf) -> Result<(), PacketBuf> {
+    fn transmit(&mut self, buffer: DriverBuf) -> Result<(), DriverBuf> {
         let Some(slot) = self.tx.available_buf() else {
             return Err(buffer);
         };

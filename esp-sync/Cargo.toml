@@ -1,6 +1,6 @@
 [package]
 name          = "esp-sync"
-version       = "0.3.0"
+version       = "0.4.0"
 edition       = "2024"
 rust-version  = "1.100.0"
 description   = "Synchronization primitives for Espressif devices"
@@ -20,7 +20,7 @@ clippy-configs = [{ features = ["defmt"] }]
 
 [dependencies]
 document-features = "0.2"
-procmacros        = { version = "0.23.0", package = "esp-hal-procmacros", path = "../esp-hal-procmacros", optional = true }
+procmacros        = { version = "0.24.0", package = "esp-hal-procmacros", path = "../esp-hal-procmacros", optional = true }
 embassy-sync-08 = { package = "embassy-sync", version = "0.8" }
 mutex-traits    = "1.0.1"
 
@@ -35,7 +35,7 @@ riscv            = { version = "0.15" }
 xtensa-lx        = { version = "0.13.0", path = "../xtensa-lx", optional = true }
 
 [build-dependencies]
-esp-metadata-generated = { version = "0.6.0", path = "../esp-metadata-generated", features = ["build-script"] }
+esp-metadata-generated = { version = "0.7.0", path = "../esp-metadata-generated", features = ["build-script"] }
 
 [features]
 #! ### Chip Support Feature Flags

@@ -326,7 +326,7 @@ support_status = { status = "partial", issue = 6783 }
 
 [device.lp_uart]
 support_status = { status = "partial", issue = 6745 }
-ram_size = 32
+ram_size = 16
 
 [device.ds]
 support_status = { status = "not_supported", issue = 884 }

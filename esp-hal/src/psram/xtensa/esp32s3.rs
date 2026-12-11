@@ -2,8 +2,10 @@ use core::ops::Range;
 
 use procmacros::ram;
 
-use super::{EXTMEM_ORIGIN, PsramSize};
-use crate::peripherals::{EXTMEM, IO_MUX, MMU_TABLE, SPI0, SPI1};
+use crate::{
+    peripherals::{EXTMEM, IO_MUX, MMU_TABLE, SPI0, SPI1},
+    psram::{EXTMEM_ORIGIN, PsramSize},
+};
 
 /// PSRAM interface mode
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -193,7 +195,7 @@ pub(crate) fn map_psram(config: PsramConfig) -> Range<usize> {
 
 pub(crate) mod quad_spi_impl {
     use super::*;
-    use crate::psram::quad_xtensa;
+    use crate::psram::xtensa;
 
     const PSRAM_CS_IO: u8 = 26;
     const SPI_CS1_GPIO_NUM: u8 = 26;
@@ -209,7 +211,7 @@ pub(crate) mod quad_spi_impl {
         psram_set_cs_timing();
 
         if config.size.is_auto() {
-            let Some(size) = quad_xtensa::detect_quad_size() else {
+            let Some(size) = xtensa::detect_quad_size() else {
                 return false;
             };
             config.size = PsramSize::Size(size);
@@ -223,14 +225,14 @@ pub(crate) mod quad_spi_impl {
             });
         }
 
-        quad_xtensa::psram_reset_mode_spi1();
-        quad_xtensa::psram_enable_qio_mode_spi1();
+        xtensa::psram_reset_mode_spi1();
+        xtensa::psram_enable_qio_mode_spi1();
 
         // Timing tuning is not implemented. Quad 80 MHz does not require it.
         // See IDF `mspi_timing_psram_tuning`.
         mspi_timing_psram_tuning();
 
-        quad_xtensa::config_psram_spi_phases();
+        xtensa::config_psram_spi_phases();
         mspi_timing_enter_high_speed_mode(true, config);
 
         info!("PSRAM initialized successfully in Quad SPI mode");
@@ -305,7 +307,7 @@ pub(crate) mod quad_spi_impl {
         if control_spi1 {
             spi1_timing_config_set_flash_clock(flash_div);
         }
-        quad_xtensa::spi0_timing_config_set_psram_clock(psram_div);
+        xtensa::spi0_timing_config_set_psram_clock(psram_div);
     }
 
     #[ram]
@@ -386,7 +388,7 @@ pub(crate) mod quad_spi_impl {
 
 pub(crate) mod octal_spi_impl {
     use super::*;
-    use crate::psram::quad_xtensa;
+    use crate::psram::xtensa;
 
     const OPI_PSRAM_SYNC_READ: u16 = 0x0000;
     const OPI_PSRAM_SYNC_WRITE: u16 = 0x8080;
@@ -867,7 +869,7 @@ pub(crate) mod octal_spi_impl {
         }
 
         // Set PSRAM module clock
-        quad_xtensa::spi0_timing_config_set_psram_clock(4);
+        xtensa::spi0_timing_config_set_psram_clock(4);
 
         // for now we don't support tuning the timing
         // "clear_timing_tuning_regs(control_spi1);"
@@ -892,7 +894,7 @@ pub(crate) mod octal_spi_impl {
             spi1_timing_config_set_flash_clock(flash_div);
         }
         // Set PSRAM module clock
-        quad_xtensa::spi0_timing_config_set_psram_clock(psram_div);
+        xtensa::spi0_timing_config_set_psram_clock(psram_div);
 
         // for now we don't support tuning the timing
         // "set_timing_tuning_regs_as_required(true);"

@@ -159,6 +159,7 @@ fn enable_cpll_clk_impl(_clocks: &mut ClockTree, _en: bool) {
     // PLLs are always on, for now
 }
 
+#[inline(always)]
 fn configure_cpll_clk_impl(
     _clocks: &mut ClockTree,
     _old_config: Option<CpllClkConfig>,
@@ -180,9 +181,11 @@ fn configure_cpll_clk_impl(
     let lref: u8 = 0x50; // dchgp=5, div_ref=0, oc_enb_fcal=0
     let dcur: u8 = 0x73; // dlref_sel=1, dhref_sel=3, dcur=3
 
-    regi2c::I2C_CPLL_OC_REF_DIV.write_reg(lref);
-    regi2c::I2C_CPLL_OC_DIV_7_0.write_reg(div7_0);
-    regi2c::I2C_CPLL_OC_DCUR.write_reg(dcur);
+    crate::rom::regi2c::REGI2C_LOCK.lock(|| {
+        regi2c::I2C_CPLL_OC_REF_DIV.write_reg_unlocked(lref);
+        regi2c::I2C_CPLL_OC_DIV_7_0.write_reg_unlocked(div7_0);
+        regi2c::I2C_CPLL_OC_DCUR.write_reg_unlocked(dcur);
+    });
 
     // Wait for calibration to complete
     while !HP_SYS_CLKRST::regs()
@@ -274,7 +277,8 @@ fn enable_pll_f240m_impl(_clocks: &mut ClockTree, en: bool) {
 
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
     if en {
-        start_mpll(unwrap!(clocks.mpll_clk));
+        let mpll = unwrap!(clocks.mpll_clk);
+        crate::rom::regi2c::REGI2C_LOCK.lock(|| start_mpll_unlocked(mpll));
     } else {
         set_mpll_power(false);
     }
@@ -288,16 +292,18 @@ fn configure_mpll_clk_early_impl(_clocks: &mut ClockTree, _config: MpllClkConfig
 #[inline(always)]
 fn enable_mpll_clk_early_impl(clocks: &mut ClockTree) {
     if let Some(config) = clocks.mpll_clk {
-        start_mpll(config);
+        start_mpll_unlocked(config);
     }
 }
 
 /// Starts the MPLL at `mpll`. The function is inlined and cannot panic, for the code-in-PSRAM
 /// start-up.
+///
+/// The caller must hold [`REGI2C_LOCK`](crate::rom::regi2c::REGI2C_LOCK), or run before `main`.
 #[inline(always)]
-fn start_mpll(mpll: MpllClkConfig) {
+fn start_mpll_unlocked(mpll: MpllClkConfig) {
     set_mpll_power(true);
-    set_mpll_frequency(mpll.value() / 1_000_000);
+    set_mpll_frequency_unlocked(mpll.value() / 1_000_000);
 }
 
 /// Light sleep calls this function with the caches suspended, so the function must be inlined.
@@ -310,8 +316,10 @@ pub(crate) fn set_mpll_power(on: bool) {
 }
 
 /// Light sleep calls this function with the caches suspended, so the function must be inlined.
+///
+/// The caller must hold [`REGI2C_LOCK`](crate::rom::regi2c::REGI2C_LOCK), or run before `main`.
 #[inline(always)]
-pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
+pub(crate) fn set_mpll_frequency_unlocked(mpll_mhz: u32) {
     // Calibration starts before the analog configuration is written, and stops
     // after the PLL reports that calibration ended.
     // Ref: IDF clk_ll_mpll_set_config_v1 (esp32p4).
@@ -319,18 +327,18 @@ pub(crate) fn set_mpll_frequency(mpll_mhz: u32) {
         .ana_pll_ctrl0()
         .modify(|_, w| w.mspi_cal_stop().clear_bit());
 
-    regi2c::I2C_MPLL_DHREF_DHREF.write_field(3);
+    regi2c::I2C_MPLL_DHREF_DHREF.write_field_unlocked(3);
 
-    let rstb = regi2c::I2C_MPLL_IR_CAL_RSTB.read();
-    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg(rstb & 0xDF);
-    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg(rstb | (1 << 5));
+    let rstb = regi2c::I2C_MPLL_IR_CAL_RSTB.read_unlocked();
+    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg_unlocked(rstb & 0xDF);
+    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg_unlocked(rstb | (1 << 5));
 
     // div = freq_mhz/20 - 1, ref_div = 1 -> MPLL = XTAL(40) * (div+1) / (ref_div+1)
     let ref_div: u8 = 1;
     // The arithmetic wraps, because the overflow panic path is in flash.
     let div = (mpll_mhz / 20).wrapping_sub(1) as u8;
     let div_val: u8 = (div << 3) | ref_div;
-    regi2c::I2C_MPLL_DIV_REG_ADDR.write_reg(div_val);
+    regi2c::I2C_MPLL_DIV_REG_ADDR.write_reg_unlocked(div_val);
 
     while HP_SYS_CLKRST::regs()
         .ana_pll_ctrl0()
@@ -788,8 +796,10 @@ fn enable_spll_d3_clock_impl(_clocks: &mut ClockTree, _en: bool) {}
 
 // CRYPTO_CLK
 
-fn enable_crypto_clk_impl(_clocks: &mut ClockTree, _en: bool) {
-    // Nothing to do here.
+fn enable_crypto_clk_impl(_clocks: &mut ClockTree, en: bool) {
+    HP_SYS_CLKRST::regs()
+        .soc_clk_ctrl1()
+        .modify(|_, w| w.crypto_sys_clk_en().bit(en));
 }
 
 fn configure_crypto_clk_impl(

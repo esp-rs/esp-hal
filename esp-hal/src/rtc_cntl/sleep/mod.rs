@@ -14,6 +14,8 @@
 //!    * `ULP (Ultra-Low Power)` wake
 //!    * `BT (Bluetooth) wake` - light sleep only
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use esp_sync::raw::{RawLock, SingleCoreInterruptLock};
 
 #[cfg(sleep_deep_sleep)]
@@ -563,6 +565,9 @@ impl<'d> LowPower<'d> {
         );
 
         let after = rtc.time_since_boot_raw();
+        // The alarm is the only wakeup source with a known wakeup time.
+        #[cfg(sleep_has_wakeup_source_timer)]
+        let alarm = timer::alarm_between(before, after);
 
         let slept_us = crate::clock::rtc_ticks_to_us(after.wrapping_sub(before));
         let slept_ticks = crate::time::implem::us_to_ticks(slept_us);
@@ -591,8 +596,55 @@ impl<'d> LowPower<'d> {
             timer::restore_after_limit(clamp);
         }
 
+        // Last, so that the times include every step of the wakeup.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58a1436ca6311704ac0d6b4269fe99/components/esp_sleep/sleep_modes.c#L1821-L1824>.
+        if !config.is_deep_sleep() && !rejected {
+            let end = rtc.time_since_boot_raw();
+            let since_us =
+                |start: u64| crate::clock::rtc_ticks_to_us(end.wrapping_sub(start)) as u32;
+            WAKEUP_SOFTWARE_TIME_US.store(since_us(after), Ordering::Relaxed);
+
+            // When another source ends the sleep before the alarm, the wakeup starts before the
+            // alarm time.
+            #[cfg(sleep_has_wakeup_source_timer)]
+            if let Some(alarm) = alarm
+                && crate::rtc_cntl::wakeup_cause().0 == enumset::EnumSet::only(WakeupSource::Timer)
+            {
+                WAKEUP_LATENCY_US.store(since_us(alarm).max(1), Ordering::Relaxed);
+            }
+        }
+
         false
     }
+}
+
+/// The time from the end of the sleep transition to the return of the sleep function, as the last
+/// light sleep measured it, in microseconds.
+///
+/// The sleep transition restores the CPU clock, so the hardware part of the wakeup is not in this
+/// time.
+static WAKEUP_SOFTWARE_TIME_US: AtomicU32 = AtomicU32::new(0);
+
+/// The time from the alarm to the return of the sleep function, as the last light sleep that only
+/// the alarm ended measured it, in microseconds.
+///
+/// Zero means that no light sleep measured it yet.
+#[cfg(sleep_has_wakeup_source_timer)]
+static WAKEUP_LATENCY_US: AtomicU32 = AtomicU32::new(0);
+
+/// Returns the time from the wakeup event of a light sleep to the return of the sleep function, in
+/// microseconds.
+#[cfg(not(soc_has_pmu))]
+fn light_sleep_wakeup_time_us() -> u32 {
+    // The RTC state machine waits for the XTL buffer, for the internal 8 MHz clock, and for the
+    // wakeup delay.
+    // See <https://github.com/espressif/esp-idf/blob/63cfb033de58a1436ca6311704ac0d6b4269fe99/components/esp_sleep/sleep_modes.c#L1640-L1641>.
+    let wait_cycles =
+        sleep_impl::RTC_CNTL_CK8M_WAIT_SLP_CYCLES + sleep_impl::RTC_CNTL_WAKEUP_DELAY_CYCLES;
+    sleep_impl::LIGHT_SLEEP_TIME_OVERHEAD_US
+        + sleep_impl::RTC_CNTL_XTL_BUF_WAIT_SLP_US
+        + crate::clock::rtc_ticks_to_us(u64::from(wait_cycles)) as u32
+        + WAKEUP_SOFTWARE_TIME_US.load(Ordering::Relaxed)
 }
 
 #[cfg(all(sleep_deep_sleep, feature = "rt"))]
@@ -653,14 +705,18 @@ fn sleep_transition(
             crate::soc::cache_writeback_all();
         }
 
-        let rejected = cfg_select! {
-            cpu_retention = "software" => {
-                // The software chips save the CPU inside the request, so the request belongs to
-                // them. ESP-IDF wraps `pmu_sleep_start` the same way (`sleep_modes.c:963-964`).
-                cpu_retention::enter_sleep_with_retention(config, &saved, retention_buffer)
+        // The request uses analog I2C with the caches suspended, where the lock cannot run.
+        let rejected = crate::rom::regi2c::REGI2C_LOCK.lock(|| {
+            cfg_select! {
+                cpu_retention = "software" => {
+                    // The software chips save the CPU inside the request, so the request belongs
+                    // to them. ESP-IDF wraps `pmu_sleep_start` the same way
+                    // (`sleep_modes.c:963-964`).
+                    cpu_retention::enter_sleep_with_retention(config, &saved, retention_buffer)
+                }
+                _ => config.enter_sleep(),
             }
-            _ => config.enter_sleep(),
-        };
+        });
 
         if config.is_deep_sleep() && !rejected {
             // The chip is entering deep sleep, and the wake resets it. Because RTC is in a

@@ -319,6 +319,12 @@ macro_rules! property {
     ("usb_otg.fifo_depth_words", str) => {
         stringify!(256)
     };
+    ("usb_otg.tx_fifo_count") => {
+        5
+    };
+    ("usb_otg.tx_fifo_count", str) => {
+        stringify!(5)
+    };
     ("wifi.has_wifi6") => {
         false
     };
@@ -399,6 +405,12 @@ macro_rules! property {
     };
     ("temp_sensor.min_stabilization_time_us", str) => {
         stringify!(0)
+    };
+    ("temp_sensor.minus40_to_20c_offset") => {
+        200
+    };
+    ("temp_sensor.minus40_to_20c_offset", str) => {
+        stringify!(200)
     };
     ("ledc.version") => {
         2
@@ -500,7 +512,7 @@ macro_rules! property {
         false
     };
     ("dma.psram_max_burst") => {
-        32
+        16
     };
     ("interrupts.status_registers") => {
         3
@@ -1093,8 +1105,18 @@ macro_rules! for_each_dma_engine {
         _for_each_inner_dma_engine!(("I2S_DMA"));
         _for_each_inner_dma_engine!(("CRYPTO_DMA"));
         _for_each_inner_dma_engine!(("COPY_DMA"));
+        _for_each_inner_dma_engine!(("SPI_DMA", internal = [Disabled, Enabled], external
+        = [Size16], external_default = Size16)); _for_each_inner_dma_engine!(("I2S_DMA",
+        internal = [Disabled, Enabled], external = [Size16], external_default = Size16));
+        _for_each_inner_dma_engine!(("CRYPTO_DMA", internal = [Disabled, Enabled],
+        external = [Size16], external_default = Size16));
         _for_each_inner_dma_engine!((all("SPI_DMA"), ("I2S_DMA"), ("CRYPTO_DMA"),
         ("COPY_DMA"))); _for_each_inner_dma_engine!((priority));
+        _for_each_inner_dma_engine!((burst("SPI_DMA", internal = [Disabled, Enabled],
+        external = [Size16], external_default = Size16), ("I2S_DMA", internal =
+        [Disabled, Enabled], external = [Size16], external_default = Size16),
+        ("CRYPTO_DMA", internal = [Disabled, Enabled], external = [Size16],
+        external_default = Size16)));
     };
 }
 #[macro_export]
@@ -6792,7 +6814,7 @@ macro_rules! define_lp_functions {
 /// The generated function has the following signature:
 ///
 /// ```rust,ignore
-/// pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO0 {
+/// pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO0 {
 ///     // ...
 /// # unimplemented!()
 /// }
@@ -6804,7 +6826,7 @@ macro_rules! define_lp_functions {
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! define_io_mux_reg {
     () => {
-        pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO {
+        pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO {
             crate::peripherals::IO_MUX::regs().gpio(gpio_num as usize)
         }
     };

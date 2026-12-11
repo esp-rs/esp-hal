@@ -19,6 +19,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v0.5.0] - 2026-12-07
+
+### Added
+
+- Debuggers can now unwind through the RISC-V context switch. (#6979)
+- `ESP_RTOS_CONFIG_SWITCH_STACK_SIZE`, the size of the stack that the scheduler of each CPU runs on. (#6878)
+- A clear panic message when an async function runs before `esp_rtos::start`. (#6308)
+- Initial H4 support (#6297)
+- `Sleep::enable_cpu_powerdown` and `Sleep::keep_cache_tags` (on ESP32-S3). (#6288)
+- A safe threading API in the `thread` module. `ThreadSpawner` runs a function or a closure on a heap-allocated or a statically allocated `Stack`, and returns a `JoinHandle` that reads the thread's return value and hands the memory back. (#6258)
+- `CurrentThreadHandle::name`. (#6258)
+
+### Changed
+
+- MSRV is now 1.100.0. (#6864)
+- Automatic light sleep no longer asks the other core whether it agrees to the sleep. It checks the wake locks, the ready tasks and the idle state of every core after esp-hal parked the other cores. (#6647)
+- The radio timer thread runs on the first core. (#6646)
+- When a wakeup source refuses an automatic light sleep, the idle hook waits for an interrupt. (#6394)
+- The `alloc` feature no longer enables `esp-radio-rtos-driver`. (#6258)
+- `start`, `start_with_idle_hook`, `start_second_core`, `start_second_core_with_stack_guard_offset`, and `start_on_second_core_only` no longer take software-interrupt peripherals. (#6221)
+
+### Fixed
+
+- With both cores running, a refused automatic light sleep no longer makes the two cores wake each other. (#6971)
+- The `rtos-trace` feature now compiles without the `embassy` feature. (#6939)
+- `rtos-trace` now reports tasks that another task deletes. (#6938)
+- On dual-core chips, time slicing no longer runs when the CPU can't run another task of the same priority. (#6903)
+- A crash on dual-core chips when a CPU takes an unpinned task that the other CPU switches away from. (#6878)
+- Starvation of unpinned tasks in SMP mode. (#6702)
+- Task switches save the FPU registers on ESP32-H4, ESP32-P4 and ESP32-S31 when `esp-hal/float-save-restore` is enabled. (#6665)
+- On dual-core chips, a task that the other CPU wakes while the task blocks no longer runs on both CPUs. (#6599)
+- The "scheduler has not been started" panic message names `esp_rtos::start` instead of `esp_rtos::init`. (#6308)
+- Panic messages point to the caller's location. (#6308)
+- The timer tick no longer re-arms the alarm for a time slice that has run out. The tick interrupt kept itself pending, which could starve the context switch that it asked for. (#6221)
+
 ## [v0.4.0] - 2026-08-25
 
 ### Added
@@ -117,4 +152,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.2.0]: https://github.com/esp-rs/esp-hal/compare/esp-rtos-v0.1.1...esp-rtos-v0.2.0
 [v0.3.0]: https://github.com/esp-rs/esp-hal/compare/esp-rtos-v0.2.0...esp-rtos-v0.3.0
 [v0.4.0]: https://github.com/esp-rs/esp-hal/compare/esp-rtos-v0.3.0...esp-rtos-v0.4.0
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-rtos-v0.4.0...HEAD
+[v0.5.0]: https://github.com/esp-rs/esp-hal/compare/esp-rtos-v0.4.0...esp-rtos-v0.5.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-rtos-v0.5.0...HEAD

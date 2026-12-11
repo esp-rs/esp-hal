@@ -33,6 +33,8 @@ pub const RTC_CNTL_PLL_BUF_WAIT_SLP_CYCLES: u8 = 1;
 pub const RTC_CNTL_CK8M_WAIT_SLP_CYCLES: u8 = 4;
 /// Delay in cycles for wakeup signal to be applied.
 pub const RTC_CNTL_WAKEUP_DELAY_CYCLES: u8 = 7;
+/// Time that the code runs on a light sleep wakeup before the clocks are stable, in microseconds.
+pub(super) const LIGHT_SLEEP_TIME_OVERHEAD_US: u32 = 60;
 /// Power-up cycles for other blocks.
 pub const RTC_CNTL_OTHER_BLOCKS_POWERUP_CYCLES: u8 = 1;
 /// Waits cycles for other blocks.

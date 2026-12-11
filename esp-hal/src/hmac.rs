@@ -36,18 +36,31 @@ use core::convert::Infallible;
 
 use crate::{
     pac,
-    peripherals::HMAC,
+    peripherals::{HMAC, SHA},
     reg_access::{AlignmentHelper, SocDependentEndianess},
-    system::{CryptoClockGuard, GenericPeripheralGuard, Peripheral as PeripheralEnable},
+    system::{
+        CryptoClockGuard,
+        GenericPeripheralGuard,
+        Peripheral as PeripheralEnable,
+        PeripheralClockControl,
+    },
 };
+
+const BLOCK_SIZE: usize = 64;
+// The last block ends with the message length.
+const LENGTH_OFFSET: usize = BLOCK_SIZE - size_of::<u64>();
 
 /// Provides an interface for interacting with the HMAC hardware peripheral.
 /// Computes HMACs for cryptographic purposes and ensures data integrity and authenticity.
 pub struct Hmac<'d> {
     hmac: HMAC<'d>,
+    _sha: SHA<'d>,
     alignment_helper: AlignmentHelper<SocDependentEndianess>,
+    block: [u8; BLOCK_SIZE],
+    block_len: usize,
+    block_written: bool,
     byte_written: usize,
-    next_command: NextCommand,
+    _sha_guard: GenericPeripheralGuard<{ PeripheralEnable::Sha as u8 }>,
     _guard: GenericPeripheralGuard<{ PeripheralEnable::Hmac as u8 }>,
     _clock_guard: CryptoClockGuard,
 }
@@ -95,23 +108,48 @@ pub enum KeyId {
     Key5 = 5,
 }
 
-enum NextCommand {
-    None,
-    MessageIng,
-    MessagePad,
-}
-
 impl<'d> Hmac<'d> {
+    #[procmacros::doc_replace]
     /// Creates a new instance of the HMAC peripheral.
-    pub fn new(hmac: HMAC<'d>) -> Self {
+    ///
+    /// The HMAC peripheral uses the SHA accelerator, so the driver owns the `SHA` peripheral and
+    /// turns on its clock. A program that creates a `Sha` or a `ShaBackend` while the driver is in
+    /// use does not compile.
+    ///
+    /// An unfinished HMAC corrupts the next SHA digest. To prevent this, the drop resets the HMAC
+    /// peripheral.
+    ///
+    /// # Examples
+    ///
+    /// Pass `SHA` with `reborrow` so that another driver can use it after the drop.
+    ///
+    /// ```rust, no_run
+    /// # {before_snippet}
+    /// use esp_hal::{hmac::Hmac, sha::Sha};
+    ///
+    /// let hmac = Hmac::new(peripherals.HMAC, peripherals.SHA.reborrow());
+    /// // Calculate the HMACs.
+    /// drop(hmac);
+    ///
+    /// let sha = Sha::new(peripherals.SHA);
+    /// # {after_snippet}
+    /// ```
+    pub fn new(hmac: HMAC<'d>, sha: SHA<'d>) -> Self {
         let clock_guard = CryptoClockGuard::new();
         let guard = GenericPeripheralGuard::new();
+        // The HMAC peripheral uses the SHA accelerator, so the SHA clock must be on.
+        // See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_security/src/esp_hmac.c#L73-L76>.
+        let sha_guard = GenericPeripheralGuard::new();
 
         Self {
             hmac,
+            _sha: sha,
             alignment_helper: AlignmentHelper::default(),
-            byte_written: 64,
-            next_command: NextCommand::None,
+            block: [0; BLOCK_SIZE],
+            block_len: 0,
+            block_written: false,
+            byte_written: BLOCK_SIZE,
+            _sha_guard: sha_guard,
             _guard: guard,
             _clock_guard: clock_guard,
         }
@@ -122,15 +160,9 @@ impl<'d> Hmac<'d> {
     }
 
     /// Enables the HMAC module.
-    ///
-    /// Before these steps, the peripheral clock bits for
-    /// HMAC and SHA must be set and the corresponding peripheral
-    /// reset bits must be cleared.
     pub fn init(&mut self) {
         self.regs().set_start().write(|w| w.set_start().set_bit());
-        self.alignment_helper.reset();
-        self.byte_written = 64;
-        self.next_command = NextCommand::None;
+        self.reset_message();
     }
 
     /// Configures HMAC keys and key purposes.
@@ -161,9 +193,15 @@ impl<'d> Hmac<'d> {
             return Err(nb::Error::WouldBlock);
         }
 
-        self.next_command();
+        let len = msg.len().min(BLOCK_SIZE - self.block_len);
+        let (data, remaining) = msg.split_at(len);
+        self.block[self.block_len..][..len].copy_from_slice(data);
+        self.block_len += len;
+        self.byte_written = self.byte_written.wrapping_add(len);
 
-        let remaining = self.write_data(msg).unwrap();
+        if self.block_len == BLOCK_SIZE {
+            self.write_block(false);
+        }
 
         Ok(remaining)
     }
@@ -174,19 +212,21 @@ impl<'d> Hmac<'d> {
             return Err(nb::Error::WouldBlock);
         }
 
-        self.next_command();
+        let bit_len = self.byte_written as u64 * 8;
 
-        let msg_len = self.byte_written as u64;
+        self.block[self.block_len] = 0x80;
+        self.block[self.block_len + 1..].fill(0);
+        if self.block_len >= LENGTH_OFFSET {
+            self.write_block(false);
+            self.block.fill(0);
+        }
+        self.block[LENGTH_OFFSET..].copy_from_slice(&bit_len.to_be_bytes());
 
-        nb::block!(self.write_data(&[0x80])).unwrap();
-        nb::block!(self.flush_data()).unwrap();
-        self.next_command();
-        debug_assert!(self.byte_written.is_multiple_of(4));
+        let one_block = !self.block_written;
+        self.write_block(true);
+        while self.is_busy() {}
 
-        self.padding(msg_len);
-
-        // Checking if the message is one block including padding
-        if msg_len < 64 + 56 {
+        if one_block {
             self.regs()
                 .one_block()
                 .write(|w| w.set_one_block().set_bit());
@@ -206,8 +246,7 @@ impl<'d> Hmac<'d> {
         self.regs()
             .set_result_finish()
             .write(|w| w.set_result_end().set_bit());
-        self.byte_written = 64;
-        self.next_command = NextCommand::None;
+        self.reset_message();
         Ok(())
     }
 
@@ -215,136 +254,49 @@ impl<'d> Hmac<'d> {
         self.regs().query_busy().read().busy_state().bit_is_set()
     }
 
-    fn next_command(&mut self) {
-        match self.next_command {
-            NextCommand::MessageIng => {
+    fn reset_message(&mut self) {
+        self.block_len = 0;
+        self.block_written = false;
+        self.byte_written = BLOCK_SIZE;
+    }
+
+    // The hardware must know whether a block is the last before the block is written.
+    fn write_block(&mut self, last: bool) {
+        while self.is_busy() {}
+
+        if self.block_written {
+            if last {
+                self.regs()
+                    .set_message_pad()
+                    .write(|w| w.set_text_pad().set_bit());
+            } else {
                 self.regs()
                     .set_message_ing()
                     .write(|w| w.set_text_ing().set_bit());
             }
-            NextCommand::MessagePad => {
-                self.regs()
-                    .set_message_pad()
-                    .write(|w| w.set_text_pad().set_bit());
-            }
-            NextCommand::None => {}
-        }
-        self.next_command = NextCommand::None;
-    }
-
-    fn write_data<'a>(&mut self, incoming: &'a [u8]) -> nb::Result<&'a [u8], Infallible> {
-        let (remaining, bound_reached) = self.alignment_helper.aligned_volatile_copy(
-            #[cfg(esp32s2)]
-            self.regs().wr_message_(0).as_ptr(),
-            #[cfg(not(esp32s2))]
-            self.regs().wr_message_mem(0).as_ptr(),
-            incoming,
-            64,
-            self.byte_written % 64,
-        );
-
-        self.byte_written = self
-            .byte_written
-            .wrapping_add(incoming.len() - remaining.len());
-
-        if bound_reached {
-            self.regs()
-                .set_message_one()
-                .write(|w| w.set_text_one().set_bit());
-
-            if remaining.len() >= 56 {
-                self.next_command = NextCommand::MessageIng;
-            } else {
-                self.next_command = NextCommand::MessagePad;
-            }
-        }
-
-        Ok(remaining)
-    }
-
-    fn flush_data(&mut self) -> nb::Result<(), Infallible> {
-        if self.is_busy() {
-            return Err(nb::Error::WouldBlock);
-        }
-
-        let flushed = self.alignment_helper.flush_to(
-            #[cfg(esp32s2)]
-            self.regs().wr_message_(0).as_ptr(),
-            #[cfg(not(esp32s2))]
-            self.regs().wr_message_mem(0).as_ptr(),
-            self.byte_written % 64,
-        );
-
-        self.byte_written = self.byte_written.wrapping_add(flushed);
-        if flushed > 0 && self.byte_written.is_multiple_of(64) {
-            self.regs()
-                .set_message_one()
-                .write(|w| w.set_text_one().set_bit());
             while self.is_busy() {}
-            self.next_command = NextCommand::MessagePad;
         }
 
-        Ok(())
-    }
-
-    fn padding(&mut self, msg_len: u64) {
-        let mod_cursor = self.byte_written % 64;
-
-        // The padding will be spanned over 2 blocks
-        if mod_cursor > 56 {
-            let pad_len = 64 - mod_cursor;
-            self.alignment_helper.volatile_write(
-                #[cfg(esp32s2)]
-                self.regs().wr_message_(0).as_ptr(),
-                #[cfg(not(esp32s2))]
-                self.regs().wr_message_mem(0).as_ptr(),
-                0_u8,
-                pad_len,
-                mod_cursor,
-            );
-            self.regs()
-                .set_message_one()
-                .write(|w| w.set_text_one().set_bit());
-            self.byte_written = self.byte_written.wrapping_add(pad_len);
-            debug_assert!(self.byte_written.is_multiple_of(64));
-            while self.is_busy() {}
-            self.next_command = NextCommand::MessagePad;
-            self.next_command();
-        }
-
-        let mod_cursor = self.byte_written % 64;
-        let pad_len = 64 - mod_cursor - core::mem::size_of::<u64>();
-
-        self.alignment_helper.volatile_write(
+        self.alignment_helper.volatile_write_regset(
             #[cfg(esp32s2)]
             self.regs().wr_message_(0).as_ptr(),
             #[cfg(not(esp32s2))]
             self.regs().wr_message_mem(0).as_ptr(),
-            0_u8,
-            pad_len,
-            mod_cursor,
-        );
-
-        self.byte_written = self.byte_written.wrapping_add(pad_len);
-
-        assert_eq!(self.byte_written % 64, 64 - core::mem::size_of::<u64>());
-
-        // Add padded key
-        let len_mem = (msg_len * 8).to_be_bytes();
-
-        self.alignment_helper.aligned_volatile_copy(
-            #[cfg(esp32s2)]
-            self.regs().wr_message_(0).as_ptr(),
-            #[cfg(not(esp32s2))]
-            self.regs().wr_message_mem(0).as_ptr(),
-            &len_mem,
-            64,
-            64 - core::mem::size_of::<u64>(),
+            &self.block,
+            BLOCK_SIZE,
         );
         self.regs()
             .set_message_one()
             .write(|w| w.set_text_one().set_bit());
 
-        while self.is_busy() {}
+        self.block_len = 0;
+        self.block_written = true;
+    }
+}
+
+impl Drop for Hmac<'_> {
+    fn drop(&mut self) {
+        // An unfinished HMAC corrupts the next SHA digest. A reset prevents this.
+        PeripheralClockControl::reset(PeripheralEnable::Hmac);
     }
 }

@@ -53,6 +53,12 @@ pub(crate) struct SdmmcSlotConfig {
 #[derive(Debug, Default, Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct SdmmcSlots(Vec<SdmmcSlotConfig>);
 
+impl SdmmcSlots {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 /// Generates `for_each_sdmmc!` which materializes the driver's per-slot routing
 /// table. The macro generates one branch per [device.sdmmc.slot_config[X]]
 /// slot.

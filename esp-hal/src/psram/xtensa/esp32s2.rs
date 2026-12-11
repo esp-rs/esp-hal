@@ -1,7 +1,9 @@
 use core::ops::Range;
 
-use super::{EXTMEM_ORIGIN, PsramSize};
-use crate::peripherals::EXTMEM;
+use crate::{
+    peripherals::EXTMEM,
+    psram::{EXTMEM_ORIGIN, PsramSize},
+};
 
 /// Frequency of PSRAM memory
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -104,22 +106,22 @@ pub(crate) mod quad_spi_impl {
     use procmacros::ram;
 
     use super::*;
-    use crate::psram::quad_xtensa;
+    use crate::psram::xtensa;
 
     #[ram]
     pub(crate) fn psram_init(config: &mut PsramConfig) -> bool {
         psram_gpio_config();
 
         if config.size.is_auto() {
-            let Some(size) = quad_xtensa::detect_quad_size() else {
+            let Some(size) = xtensa::detect_quad_size() else {
                 return false;
             };
             config.size = PsramSize::Size(size);
         }
 
-        quad_xtensa::psram_reset_mode_spi1();
-        quad_xtensa::psram_enable_qio_mode_spi1();
-        quad_xtensa::config_psram_spi_phases();
+        xtensa::psram_reset_mode_spi1();
+        xtensa::psram_enable_qio_mode_spi1();
+        xtensa::config_psram_spi_phases();
         mspi_timing_enter_high_speed_mode(config);
 
         info!("PSRAM initialized successfully in Quad SPI mode");
@@ -133,7 +135,7 @@ pub(crate) mod quad_spi_impl {
             "PSRAM {} MHz, psram_div = {}",
             config.ram_frequency as u32, psram_div
         );
-        quad_xtensa::spi0_timing_config_set_psram_clock(psram_div);
+        xtensa::spi0_timing_config_set_psram_clock(psram_div);
     }
 
     #[repr(C)]

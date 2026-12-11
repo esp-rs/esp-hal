@@ -1,5 +1,4 @@
 use super::*;
-use crate::RegisterToggle;
 
 // P4 has two DMA controllers: `ahb_dma` (GDMA-AHB, GDMA v2 layout, used here) and
 // `axi_dma` (GDMA-AXI, different register layout). The PAC's `dma` module maps to
@@ -16,20 +15,22 @@ cfg_select! {
 
 // `*_data_burst_mode_sel`: 0 single, 1 INCR4 (16 B), 2 INCR8 (32 B), 3 INCR16 (64 B).
 // The field selects the burst for internal memory and for PSRAM.
-// The C5 and C61 PSRAM controllers accept bursts of at most 32 B.
-// Only the P4 has a `*_data_burst_en` bit.
-const fn data_burst_mode_sel(enabled: bool) -> u8 {
-    if enabled { 2 } else { 0 }
+// Only the P4 has a `*_data_burst_en` bit. ESP-IDF sets it for every burst, and a 4-byte burst
+// is the bit with mode 0, so esp-hal always sets it.
+const fn data_burst_mode(internal: u8, external: u8, psram: bool) -> u8 {
+    let burst = if psram { external } else { internal };
+    // The 8-byte step does not exist: 4 B is mode 0, 16 B is mode 1.
+    burst.saturating_sub(BurstSize::Size8 as u8)
 }
 
 impl AhbGdmaTxChannel<'_> {
     #[inline(always)]
-    pub(super) fn ch(&self) -> &gdma_pac::ch::CH {
+    pub(super) fn ch(&self) -> gdma_pac::ch::CH {
         DMA::regs().ch(self.0.info.channel as usize)
     }
 
     #[inline(always)]
-    pub(super) fn int(&self) -> &gdma_pac::out_int_ch::OUT_INT_CH {
+    pub(super) fn int(&self) -> gdma_pac::out_int_ch::OUT_INT_CH {
         DMA::regs().out_int_ch(self.0.info.channel as usize)
     }
 }
@@ -49,14 +50,13 @@ impl RegisterAccess for AhbGdmaTxChannel<'_> {
         self.ch().out_conf0().toggle(|w, bit| w.out_rst().bit(bit));
     }
 
-    fn set_burst_mode(&self, burst_mode: BurstConfig) {
-        let enabled = burst_mode.is_burst_enabled();
+    fn set_burst(&self, internal: u8, external: u8, psram: bool) {
         self.ch().out_conf0().modify(|_, w| {
             #[cfg(esp32p4)]
-            w.out_data_burst_en().bit(enabled);
+            w.out_data_burst_en().set_bit();
             unsafe {
                 w.out_data_burst_mode_sel()
-                    .bits(data_burst_mode_sel(enabled))
+                    .bits(data_burst_mode(internal, external, psram))
             }
         });
     }
@@ -234,12 +234,12 @@ impl InterruptAccess<DmaTxInterrupt> for AhbGdmaTxChannel<'_> {
 
 impl AhbGdmaRxChannel<'_> {
     #[inline(always)]
-    fn ch(&self) -> &gdma_pac::ch::CH {
+    fn ch(&self) -> gdma_pac::ch::CH {
         DMA::regs().ch(self.0.info.channel as usize)
     }
 
     #[inline(always)]
-    fn int(&self) -> &gdma_pac::in_int_ch::IN_INT_CH {
+    fn int(&self) -> gdma_pac::in_int_ch::IN_INT_CH {
         DMA::regs().in_int_ch(self.0.info.channel as usize)
     }
 }
@@ -259,14 +259,13 @@ impl RegisterAccess for AhbGdmaRxChannel<'_> {
         self.ch().in_conf0().toggle(|w, bit| w.in_rst().bit(bit));
     }
 
-    fn set_burst_mode(&self, burst_mode: BurstConfig) {
-        let enabled = burst_mode.is_burst_enabled();
+    fn set_burst(&self, internal: u8, external: u8, psram: bool) {
         self.ch().in_conf0().modify(|_, w| {
             #[cfg(esp32p4)]
-            w.in_data_burst_en().bit(enabled);
+            w.in_data_burst_en().set_bit();
             unsafe {
                 w.in_data_burst_mode_sel()
-                    .bits(data_burst_mode_sel(enabled))
+                    .bits(data_burst_mode(internal, external, psram))
             }
         });
     }

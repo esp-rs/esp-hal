@@ -42,9 +42,9 @@ internal_memory_cached = true
 has_swd_watchdog = true
 has_bus_clock_update = true
 
-# SOC_DRAM_HIGH = 0x4FFC0000 (from soc.h). The start skips the default 256 KB of L2 cache.
+# SOC_DRAM_LOW = 0x4FF00000, SOC_DRAM_HIGH = 0x4FFC0000 (from soc.h)
 memory_map = { ranges = [
-    { name = "dram", start = 0x4FF4_0000, end = 0x4FFC_0000 },
+    { name = "dram", start = 0x4FF0_0000, end = 0x4FFC_0000 },
     { name = "irom", start = 0x4000_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x4000_0000, end = 0x4400_0000 },
 ] }
@@ -133,6 +133,7 @@ peripherals = [
     { name = "SHA", interrupts = { peri = "SHA" } },
     { name = "RSA", interrupts = { peri = "RSA" } },
     { name = "ECC", interrupts = { peri = "ECC" } },
+    { name = "HMAC" },
     { name = "USB_FS", interrupts = { peri = "USB_FS" } },
     { name = "USB_HS", interrupts = { peri = "USB_HS" } },
     { name = "USB_WRAP", hidden = true },
@@ -324,7 +325,7 @@ support_status = { status = "partial", issue = 6769 }
 [device.etm]
 support_status = "not_supported"
 [device.hmac]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6759 }
 [device.i2c_slave]
 support_status = { status = "partial", issue = 6761 }
 instances = [
@@ -398,7 +399,8 @@ fifo_size = 16
 
 [device.lp_uart]
 support_status = "not_supported"
-ram_size = 32  # placeholder; LP UART RAM size on P4 needs verification
+ram_size = 16
+
 [device.mcpwm]
 support_status = "not_supported"  # 2 instances (MCPWM0/1)
 [device.pcnt]
@@ -580,6 +582,7 @@ algo = {
 
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "oct_hex"
 extmem_origin = 0x4800_0000
 idle_low_speed_switch = true
 hex_spi = true
@@ -597,10 +600,12 @@ memory_size_bytes = 512
 [device.usb_otg]
 support_status = { status = "partial", issue = 6785 }
 fifo_depth_words = 200
+tx_fifo_count = 5
 
 [device.usb_otg_hs]
 support_status = { status = "partial", issue = 6786 }
 fifo_depth_words = 896
+tx_fifo_count = 8
 
 [device.usb_serial_jtag]
 support_status = { status = "partial", issue = 6787 }
