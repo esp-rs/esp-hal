@@ -6,9 +6,7 @@
 //! Not on ESP32: a JTAG adapter pulls MTDI (GPIO12) high, so after a reset the ROM powers the
 //! flash at 1.8 V and can't boot.
 
-// Only on ESP32-C6 until it passes on the CI runners. Then the filter is:
-// sleep_deep_sleep && sleep_has_wakeup_source_timer && !esp32
-//% CHIP_FILTER: esp32c6
+//% CHIP_FILTER: sleep_deep_sleep && sleep_has_wakeup_source_timer && !esp32
 //% SERIAL-TEST: true
 //% FEATURES: unstable
 

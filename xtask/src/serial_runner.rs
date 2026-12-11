@@ -75,6 +75,8 @@ fn run(elf: &Path, chip: Chip, port: &str) -> Result<()> {
             "--log-format",
             "defmt",
         ])
+        // The monitor resets the chip over UART, a reset after flashing would boot the test twice.
+        .args(["--after", "no-reset"])
         .arg(elf)
         .stdin(Stdio::null())
         .stdout(Stdio::piped());
