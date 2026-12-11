@@ -4,6 +4,7 @@ mod tests {
     use core::ffi::c_void;
 
     use defmt::info;
+    use embassy_executor::SendSpawner;
     use esp_hal::{
         clock::CpuClock,
         interrupt::{Priority, software::SoftwareInterrupt},
@@ -21,6 +22,7 @@ mod tests {
     use esp_rtos::{
         CurrentThreadHandle,
         embassy::InterruptExecutor,
+        sync::{Mutex, RawMutex},
         thread::{Stack as ThreadStack, ThreadSpawner},
     };
     use portable_atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
@@ -182,6 +184,290 @@ mod tests {
         while !DROPPED.load(Ordering::SeqCst) {
             CurrentThreadHandle::get().delay(Duration::from_millis(1));
         }
+    }
+
+    /// Starts a thread at `priority` that runs an executor, and returns a spawner for it.
+    fn executor_thread(priority: usize) -> SendSpawner {
+        use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
+        use esp_rtos::embassy::Executor;
+
+        let spawner: &'static Signal<CriticalSectionRawMutex, SendSpawner> =
+            Box::leak(Box::new(Signal::new()));
+        ThreadSpawner::new(4096)
+            .with_priority(priority)
+            .spawn(move || {
+                Box::leak(Box::new(Executor::new())).run(|s| spawner.signal(s.make_send()))
+            })
+            .detach();
+
+        loop {
+            if let Some(spawner) = spawner.try_take() {
+                break spawner;
+            }
+            CurrentThreadHandle::get().delay(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_mutex_goes_to_its_highest_priority_waiter() {
+        // The number of tasks that had the mutex, and the executor priority of each.
+        static MUTEX: Mutex<(usize, [usize; 2])> = Mutex::new((0, [0; 2]));
+
+        #[embassy_executor::task(pool_size = 2)]
+        async fn waiter(priority: usize) {
+            let mut order = MUTEX.lock().await;
+            let (count, priorities) = &mut *order;
+            priorities[*count] = priority;
+            *count += 1;
+        }
+
+        let guard = MUTEX.try_lock().unwrap();
+
+        // Each executor preempts this thread and starts to wait, the lower priority first.
+        for priority in [2, 3] {
+            executor_thread(priority).spawn(waiter(priority).unwrap());
+        }
+
+        drop(guard);
+
+        let order = loop {
+            if let Some(order) = MUTEX.try_lock().map(|order| *order)
+                && order.0 == 2
+            {
+                break order.1;
+            }
+            CurrentThreadHandle::get().delay(Duration::from_millis(1));
+        };
+        hil_test::assert_eq!(order, [3, 2]);
+    }
+
+    /// Locks a mutex on this thread, lets a task of `waiter` wait for it, and checks that a thread
+    /// of `middle_priority` runs only after the waiter got the mutex. Without the boost, the middle
+    /// thread runs as soon as it starts, while this thread still holds the mutex.
+    fn assert_holder_runs_before_middle_thread(
+        waiter: SendSpawner,
+        middle_priority: usize,
+        while_boosted: impl FnOnce(),
+    ) {
+        // Whether the waiter had the mutex.
+        static MUTEX: Mutex<bool> = Mutex::new(false);
+
+        #[embassy_executor::task]
+        async fn take_mutex() {
+            *MUTEX.lock().await = true;
+        }
+
+        let guard = MUTEX.try_lock().unwrap();
+        waiter.spawn(take_mutex().unwrap());
+
+        while_boosted();
+
+        let middle = ThreadSpawner::new(4096)
+            .with_priority(middle_priority)
+            .spawn(|| MUTEX.try_lock().map(|taken| *taken));
+
+        drop(guard);
+
+        let (taken, _spawner) = middle.join();
+        hil_test::assert_eq!(taken, Some(true));
+    }
+
+    #[test]
+    fn a_mutex_holder_runs_at_the_priority_of_its_waiter() {
+        let waiter = executor_thread(3);
+        assert_holder_runs_before_middle_thread(waiter, 2, || {});
+    }
+
+    #[test]
+    fn a_radio_mutex_keeps_the_boost_of_a_mutex() {
+        let waiter = executor_thread(3);
+        assert_holder_runs_before_middle_thread(waiter, 2, || {
+            // The radio mutex restores the priority it saw when it was locked.
+            let radio_mutex = SemaphoreHandle::new(SemaphoreKind::Mutex);
+            radio_mutex.take(None);
+            radio_mutex.give();
+        });
+    }
+
+    #[test]
+    fn a_raw_mutex_hands_itself_to_a_blocked_thread_that_boosts_the_holder() {
+        use mutex_traits::RawMutex as _;
+
+        static RAW_MUTEX: RawMutex = RawMutex::new();
+        static TAKEN: AtomicBool = AtomicBool::new(false);
+
+        RAW_MUTEX.lock();
+
+        // The waiter preempts this thread, and sleeps in `lock`.
+        let waiter = ThreadSpawner::new(4096).with_priority(3).spawn(|| {
+            RAW_MUTEX.lock();
+            TAKEN.store(true, Ordering::SeqCst);
+            unsafe { RAW_MUTEX.unlock() };
+        });
+
+        // Without the boost, the middle thread runs as soon as it starts.
+        let middle = ThreadSpawner::new(4096)
+            .with_priority(2)
+            .spawn(|| TAKEN.load(Ordering::SeqCst));
+
+        unsafe { RAW_MUTEX.unlock() };
+
+        let (taken, _spawner) = middle.join();
+        hil_test::assert!(taken);
+        waiter.join();
+    }
+
+    #[test]
+    fn an_interrupt_executor_waiter_boosts_the_holder_to_the_highest_priority(ctx: Context) {
+        static EXECUTOR: StaticCell<InterruptExecutor<2>> = StaticCell::new();
+        let waiter = EXECUTOR
+            .init(InterruptExecutor::new(ctx.sw_int2))
+            .start(Priority::Priority1);
+        let middle_priority = preempt::max_task_priority() as usize - 1;
+        assert_holder_runs_before_middle_thread(waiter, middle_priority, || {});
+    }
+
+    #[test]
+    fn a_cancelled_lock_stops_boosting_the_holder() {
+        use core::{future::Future, pin::pin, task::Poll};
+
+        static MUTEX: Mutex<()> = Mutex::new(());
+        static CANCELLED: AtomicBool = AtomicBool::new(false);
+        static MIDDLE_RAN: AtomicBool = AtomicBool::new(false);
+
+        #[embassy_executor::task]
+        async fn wait_once_then_cancel() {
+            let mut lock = pin!(MUTEX.lock());
+            core::future::poll_fn(|cx| {
+                hil_test::assert!(lock.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            CANCELLED.store(true, Ordering::SeqCst);
+        }
+
+        let guard = MUTEX.try_lock().unwrap();
+
+        // The waiter boosts this thread to its own priority, so the two threads share the CPU
+        // until the waiter drops the `Lock`.
+        executor_thread(3).spawn(wait_once_then_cancel().unwrap());
+        while !CANCELLED.load(Ordering::SeqCst) {
+            CurrentThreadHandle::get().delay(Duration::from_millis(1));
+        }
+
+        // Back at priority 0, this thread lets the middle thread run as soon as it starts.
+        let middle = ThreadSpawner::new(4096)
+            .with_priority(2)
+            .spawn(|| MIDDLE_RAN.store(true, Ordering::SeqCst));
+        hil_test::assert!(MIDDLE_RAN.load(Ordering::SeqCst));
+
+        drop(guard);
+        middle.join();
+    }
+
+    #[test]
+    fn a_dropped_lock_that_got_the_mutex_hands_it_to_the_next_waiter() {
+        use core::{future::Future, pin::pin, task::Poll};
+
+        use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
+
+        // Whether the second waiter had the mutex.
+        static MUTEX: Mutex<bool> = Mutex::new(false);
+        static DROP_LOCK: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+        #[embassy_executor::task]
+        async fn wait_then_drop() {
+            let mut lock = pin!(MUTEX.lock());
+            core::future::poll_fn(|cx| {
+                hil_test::assert!(lock.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            DROP_LOCK.wait().await;
+        }
+
+        #[embassy_executor::task]
+        async fn take_mutex() {
+            *MUTEX.lock().await = true;
+        }
+
+        let guard = MUTEX.try_lock().unwrap();
+        executor_thread(3).spawn(wait_then_drop().unwrap());
+        executor_thread(2).spawn(take_mutex().unwrap());
+
+        // The mutex goes to the higher-priority `Lock`, which nobody polls any more.
+        drop(guard);
+        hil_test::assert!(MUTEX.try_lock().is_none());
+
+        DROP_LOCK.signal(());
+        loop {
+            if let Some(taken) = MUTEX.try_lock()
+                && *taken
+            {
+                break;
+            }
+            CurrentThreadHandle::get().delay(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_thread_can_exit_after_it_dropped_a_mutex_with_a_leaked_guard() {
+        // The exit panics if the thread still holds the mutex.
+        ThreadSpawner::new(4096)
+            .spawn(|| {
+                let mutex = Mutex::new(());
+                core::mem::forget(mutex.try_lock().unwrap());
+            })
+            .join();
+    }
+
+    #[test]
+    fn a_lower_radio_mutex_waiter_keeps_the_boost_of_a_higher_one() {
+        struct TestContext {
+            mutex: SemaphoreHandle,
+            done: SemaphoreHandle,
+            high_finished: AtomicBool,
+        }
+        let mut test_context = TestContext {
+            mutex: SemaphoreHandle::new(SemaphoreKind::Mutex),
+            done: SemaphoreHandle::new(SemaphoreKind::Counting { initial: 0, max: 2 }),
+            high_finished: AtomicBool::new(false),
+        };
+
+        extern "C" fn high(context: *mut c_void) {
+            let context = unsafe { &*(context as *const TestContext) };
+            context.mutex.take(None);
+            context.high_finished.store(true, Ordering::SeqCst);
+            context.mutex.give();
+        }
+        extern "C" fn low(context: *mut c_void) {
+            let context = unsafe { &*(context as *const TestContext) };
+            context.mutex.take(None);
+            context.mutex.give();
+            context.done.give();
+        }
+        extern "C" fn medium(context: *mut c_void) {
+            let context = unsafe { &*(context as *const TestContext) };
+            assert!(context.high_finished.load(Ordering::SeqCst));
+            context.done.give();
+        }
+
+        test_context.mutex.take(None);
+        let context_ptr = (&raw mut test_context).cast::<c_void>();
+
+        // The high-priority waiter boosts this thread to 4.
+        unsafe { preempt::task_create("high", high, context_ptr, 4, None, 4096) };
+        unsafe { preempt::task_create("low", low, context_ptr, 2, None, 4096) };
+
+        // The low-priority waiter starts to wait while this thread sleeps.
+        CurrentThreadHandle::get().delay(Duration::from_millis(10));
+
+        // Still at priority 4, this thread unlocks before the medium thread runs.
+        unsafe { preempt::task_create("medium", medium, context_ptr, 3, None, 4096) };
+        test_context.mutex.give();
+
+        test_context.done.take(None);
+        test_context.done.take(None);
     }
 
     #[test]
