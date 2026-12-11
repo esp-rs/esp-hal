@@ -28,11 +28,11 @@
 )]
 //! ## Configuration
 //!
-//! [`Channel::set_event`] and [`Channel::set_task`] take the event and task IDs
-//! from the tables of the ETM chapter in the
+//! The variants of [`Event`] and [`Task`] have the names of the events and tasks
+//! in the ETM chapter of the
 #![doc = concat!(crate::trm_markdown_link!("evntaskmatrix"), ".")]
-//! The channel only connects the IDs. Some peripherals must also enable ETM in
-//! their own registers. Their TRM chapters describe how.
+//! The channel only connects the event to the task. Some peripherals must also
+//! enable ETM in their own registers. Their TRM chapters describe how.
 //!
 //! ## Examples
 //!
@@ -72,20 +72,16 @@
 //! # }
 //! ```
 //!
-//! ### Connect an Event to a Task by ID
+//! ### Connect any Event to any Task
 //!
 //! Toggle an LED each time the system timer alarm fires.
 //! ```rust, no_run
 //! # {before_snippet}
 //! use esp_hal::{
-//!     etm::Channel,
+//!     etm::{Channel, Event, Task},
 //!     gpio::etm::{Channels, OutputConfig},
 //!     timer::{PeriodicTimer, systimer::SystemTimer},
 //! };
-//!
-//! // IDs from the ETM event and task tables in the TRM.
-//! const SYSTIMER_EVT_CNT_CMP0: u8 = 50;
-//! const GPIO_TASK_CH0_TOGGLE: u8 = 17;
 //!
 //! // Connect the LED to GPIO task channel 0.
 //! let gpio_ext = Channels::new(peripherals.GPIO_SD);
@@ -94,9 +90,9 @@
 //!     .toggle(peripherals.GPIO1, OutputConfig::default());
 //!
 //! let mut channel = Channel::new(peripherals.ETM_CH0);
-//! channel.set_event(SYSTIMER_EVT_CNT_CMP0);
+//! channel.set_event(Event::SYSTIMER_EVT_CNT_CMP0);
 //! // SAFETY: Toggling GPIO1 does not affect other drivers.
-//! unsafe { channel.set_task(GPIO_TASK_CH0_TOGGLE) };
+//! unsafe { channel.set_task(Task::GPIO_TASK_CH0_TOGGLE) };
 //! channel.enable();
 //!
 //! // `SystemTimer::new` enables the ETM events of the system timer.
@@ -112,6 +108,40 @@ use crate::{
     peripherals::ETM,
     system::{GenericPeripheralGuard, Peripheral},
 };
+
+for_each_etm_event! {
+    (all $(($name:ident, $id:literal)),*) => {
+        /// An event that can trigger an ETM channel.
+        #[allow(
+            missing_docs,
+            non_camel_case_types,
+            clippy::upper_case_acronyms,
+            reason = "The variants have the names of the TRM."
+        )]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+        pub enum Event {
+            $($name = $id,)*
+        }
+    };
+}
+
+for_each_etm_task! {
+    (all $(($name:ident, $id:literal)),*) => {
+        /// A task that an ETM channel can trigger.
+        #[allow(
+            missing_docs,
+            non_camel_case_types,
+            clippy::upper_case_acronyms,
+            reason = "The variants have the names of the TRM."
+        )]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+        pub enum Task {
+            $($name = $id,)*
+        }
+    };
+}
 
 /// A peripheral singleton compatible with the ETM channel driver.
 // Public constructor bound; implementations are sealed.
@@ -169,38 +199,43 @@ impl<'d> Channel<'d> {
             _guard: GenericPeripheralGuard::new(),
         };
         this.disable();
-        this.set_event(0);
+        this.set_event_id(0);
         // SAFETY: Task 0 is no task.
-        unsafe { this.set_task(0) };
+        unsafe { this.set_task_id(0) };
         this
     }
 
     /// Selects the event that triggers the channel.
-    ///
-    /// `event` is an ID from the table of events in the ETM chapter of the
-    /// TRM. `0` selects no event.
-    pub fn set_event(&mut self, event: u8) {
-        ETM::regs()
-            .ch(self.index())
-            .evt_id()
-            .write(|w| unsafe { w.evt_id().bits(event) });
+    pub fn set_event(&mut self, event: Event) {
+        self.set_event_id(event as u8);
     }
 
     /// Selects the task that the channel triggers.
-    ///
-    /// `task` is an ID from the table of tasks in the ETM chapter of the TRM.
-    /// `0` selects no task.
     ///
     /// # Safety
     ///
     /// Triggering the task must not cause undefined behavior. For example, a
     /// GDMA start task can start a transfer into memory that a DMA driver no
     /// longer owns.
-    pub unsafe fn set_task(&mut self, task: u8) {
+    pub unsafe fn set_task(&mut self, task: Task) {
+        unsafe { self.set_task_id(task as u8) };
+    }
+
+    fn set_event_id(&mut self, id: u8) {
+        ETM::regs()
+            .ch(self.index())
+            .evt_id()
+            .write(|w| unsafe { w.evt_id().bits(id) });
+    }
+
+    /// # Safety
+    ///
+    /// Same as [`Self::set_task`].
+    unsafe fn set_task_id(&mut self, id: u8) {
         ETM::regs()
             .ch(self.index())
             .task_id()
-            .write(|w| unsafe { w.task_id().bits(task) });
+            .write(|w| unsafe { w.task_id().bits(id) });
     }
 
     /// Enables the channel.
@@ -251,9 +286,9 @@ impl<'d> Channel<'d> {
         E: EtmEvent,
         T: EtmTask,
     {
-        self.set_event(event.id());
+        self.set_event_id(event.id());
         // SAFETY: `EtmTask` only provides tasks that cannot cause undefined behavior.
-        unsafe { self.set_task(task.id()) };
+        unsafe { self.set_task_id(task.id()) };
         self.enable();
 
         EtmConfiguredChannel {

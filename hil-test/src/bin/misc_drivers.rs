@@ -1042,7 +1042,7 @@ mod systimer {
 mod etm {
     use esp_hal::{
         delay::Delay,
-        etm::Channel,
+        etm::{Channel, Event, Task},
         gpio::{
             Input,
             InputConfig,
@@ -1053,10 +1053,6 @@ mod etm {
     };
     use hil_test::assert;
 
-    // IDs from the ETM event and task tables in the TRM.
-    const SYSTIMER_EVT_CNT_CMP0: u8 = 50;
-    const GPIO_TASK_CH0_SET: u8 = 1;
-
     #[init]
     fn init() -> Peripherals {
         esp_hal::init(esp_hal::Config::default())
@@ -1064,7 +1060,7 @@ mod etm {
 
     // ETM_CH49 is in the second group of channel enable registers.
     #[test]
-    fn channel_connects_event_to_task_by_id(p: Peripherals) {
+    fn channel_connects_event_to_task(p: Peripherals) {
         hil_test::init_logger!(p);
         let (output_pin, input_pin) = hil_test::common_test_pins!(p);
         let input = Input::new(input_pin, InputConfig::default());
@@ -1076,9 +1072,9 @@ mod etm {
         let mut alarm = OneShotTimer::new(systimer.alarm0);
 
         let mut channel = Channel::new(p.ETM_CH49);
-        channel.set_event(SYSTIMER_EVT_CNT_CMP0);
+        channel.set_event(Event::SYSTIMER_EVT_CNT_CMP0);
         // SAFETY: The task drives a pin that only this test uses.
-        unsafe { channel.set_task(GPIO_TASK_CH0_SET) };
+        unsafe { channel.set_task(Task::GPIO_TASK_CH0_SET) };
 
         alarm.delay_micros(100);
         Delay::new().delay_micros(10);

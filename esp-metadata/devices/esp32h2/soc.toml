@@ -425,6 +425,7 @@ phy_pads = ["USJ"]
 [device.etm]
 support_status = { status = "partial", issue = 6756 }
 channel_count = 50
+# {include etm.toml}
 [device.io_mux]
 support_status = { status = "partial", issue = 6758 }
 [device.systimer]

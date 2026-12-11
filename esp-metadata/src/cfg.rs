@@ -1197,6 +1197,9 @@ driver_configs![
             properties: {
                 /// Number of ETM channels.
                 channel_count: EtmChannels,
+
+                #[serde(flatten)]
+                signals: EtmSignals,
             }
         },
         InterruptProperties {

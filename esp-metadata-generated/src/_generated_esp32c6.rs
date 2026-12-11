@@ -1420,6 +1420,384 @@ macro_rules! for_each_etm_channel {
 }
 #[macro_export]
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
+macro_rules! for_each_etm_event {
+    ($($pattern:tt => $code:tt;)*) => {
+        macro_rules! _for_each_inner_etm_event { $(($pattern) => $code;)* ($other : tt)
+        => {} } _for_each_inner_etm_event!((GPIO_EVT_CH0_RISE_EDGE, 1));
+        _for_each_inner_etm_event!((GPIO_EVT_CH1_RISE_EDGE, 2));
+        _for_each_inner_etm_event!((GPIO_EVT_CH2_RISE_EDGE, 3));
+        _for_each_inner_etm_event!((GPIO_EVT_CH3_RISE_EDGE, 4));
+        _for_each_inner_etm_event!((GPIO_EVT_CH4_RISE_EDGE, 5));
+        _for_each_inner_etm_event!((GPIO_EVT_CH5_RISE_EDGE, 6));
+        _for_each_inner_etm_event!((GPIO_EVT_CH6_RISE_EDGE, 7));
+        _for_each_inner_etm_event!((GPIO_EVT_CH7_RISE_EDGE, 8));
+        _for_each_inner_etm_event!((GPIO_EVT_CH0_FALL_EDGE, 9));
+        _for_each_inner_etm_event!((GPIO_EVT_CH1_FALL_EDGE, 10));
+        _for_each_inner_etm_event!((GPIO_EVT_CH2_FALL_EDGE, 11));
+        _for_each_inner_etm_event!((GPIO_EVT_CH3_FALL_EDGE, 12));
+        _for_each_inner_etm_event!((GPIO_EVT_CH4_FALL_EDGE, 13));
+        _for_each_inner_etm_event!((GPIO_EVT_CH5_FALL_EDGE, 14));
+        _for_each_inner_etm_event!((GPIO_EVT_CH6_FALL_EDGE, 15));
+        _for_each_inner_etm_event!((GPIO_EVT_CH7_FALL_EDGE, 16));
+        _for_each_inner_etm_event!((GPIO_EVT_CH0_ANY_EDGE, 17));
+        _for_each_inner_etm_event!((GPIO_EVT_CH1_ANY_EDGE, 18));
+        _for_each_inner_etm_event!((GPIO_EVT_CH2_ANY_EDGE, 19));
+        _for_each_inner_etm_event!((GPIO_EVT_CH3_ANY_EDGE, 20));
+        _for_each_inner_etm_event!((GPIO_EVT_CH4_ANY_EDGE, 21));
+        _for_each_inner_etm_event!((GPIO_EVT_CH5_ANY_EDGE, 22));
+        _for_each_inner_etm_event!((GPIO_EVT_CH6_ANY_EDGE, 23));
+        _for_each_inner_etm_event!((GPIO_EVT_CH7_ANY_EDGE, 24));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH0, 25));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH1, 26));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH2, 27));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH3, 28));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH4, 29));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH5, 30));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH0, 31));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH1, 32));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH2, 33));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH3, 34));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH4, 35));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH5, 36));
+        _for_each_inner_etm_event!((LEDC_EVT_TIME_OVF_TIMER0, 37));
+        _for_each_inner_etm_event!((LEDC_EVT_TIME_OVF_TIMER1, 38));
+        _for_each_inner_etm_event!((LEDC_EVT_TIME_OVF_TIMER2, 39));
+        _for_each_inner_etm_event!((LEDC_EVT_TIME_OVF_TIMER3, 40));
+        _for_each_inner_etm_event!((LEDC_EVT_TIMER0_CMP, 41));
+        _for_each_inner_etm_event!((LEDC_EVT_TIMER1_CMP, 42));
+        _for_each_inner_etm_event!((LEDC_EVT_TIMER2_CMP, 43));
+        _for_each_inner_etm_event!((LEDC_EVT_TIMER3_CMP, 44));
+        _for_each_inner_etm_event!((TIMER0_EVT_CNT_CMP_TIMER0, 48));
+        _for_each_inner_etm_event!((TIMER1_EVT_CNT_CMP_TIMER0, 49));
+        _for_each_inner_etm_event!((SYSTIMER_EVT_CNT_CMP0, 50));
+        _for_each_inner_etm_event!((SYSTIMER_EVT_CNT_CMP1, 51));
+        _for_each_inner_etm_event!((SYSTIMER_EVT_CNT_CMP2, 52));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER0_STOP, 58));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER1_STOP, 59));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER2_STOP, 60));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER0_TEZ, 61));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER1_TEZ, 62));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER2_TEZ, 63));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER0_TEP, 64));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER1_TEP, 65));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER2_TEP, 66));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP0_TEA, 67));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP1_TEA, 68));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP2_TEA, 69));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP0_TEB, 70));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP1_TEB, 71));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP2_TEB, 72));
+        _for_each_inner_etm_event!((MCPWM_EVT_F0, 73));
+        _for_each_inner_etm_event!((MCPWM_EVT_F1, 74));
+        _for_each_inner_etm_event!((MCPWM_EVT_F2, 75));
+        _for_each_inner_etm_event!((MCPWM_EVT_F0_CLR, 76));
+        _for_each_inner_etm_event!((MCPWM_EVT_F1_CLR, 77));
+        _for_each_inner_etm_event!((MCPWM_EVT_F2_CLR, 78));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ0_CBC, 79));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ1_CBC, 80));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ2_CBC, 81));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ0_OST, 82));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ1_OST, 83));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ2_OST, 84));
+        _for_each_inner_etm_event!((MCPWM_EVT_CAP0, 85));
+        _for_each_inner_etm_event!((MCPWM_EVT_CAP1, 86));
+        _for_each_inner_etm_event!((MCPWM_EVT_CAP2, 87));
+        _for_each_inner_etm_event!((ADC_EVT_CONV_CMPLT0, 88));
+        _for_each_inner_etm_event!((ADC_EVT_EQ_ABOVE_THRESH0, 89));
+        _for_each_inner_etm_event!((ADC_EVT_EQ_ABOVE_THRESH1, 90));
+        _for_each_inner_etm_event!((ADC_EVT_EQ_BELOW_THRESH0, 91));
+        _for_each_inner_etm_event!((ADC_EVT_EQ_BELOW_THRESH1, 92));
+        _for_each_inner_etm_event!((ADC_EVT_STOPPED0, 94));
+        _for_each_inner_etm_event!((ADC_EVT_STARTED0, 95));
+        _for_each_inner_etm_event!((TMPSNSR_EVT_OVER_LIMIT, 110));
+        _for_each_inner_etm_event!((I2S_EVT_RX_DONE, 126));
+        _for_each_inner_etm_event!((I2S_EVT_TX_DONE, 127));
+        _for_each_inner_etm_event!((I2S_EVT_X_WORDS_RECEIVED, 128));
+        _for_each_inner_etm_event!((I2S_EVT_X_WORDS_SENT, 129));
+        _for_each_inner_etm_event!((ULP_EVT_ERR_INTR, 133));
+        _for_each_inner_etm_event!((ULP_EVT_START_INTR, 134));
+        _for_each_inner_etm_event!((RTC_EVT_TICK, 135));
+        _for_each_inner_etm_event!((RTC_EVT_OVF, 136));
+        _for_each_inner_etm_event!((RTC_EVT_CMP, 137));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_DONE_CH0, 138));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_DONE_CH1, 139));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_DONE_CH2, 140));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_SUC_EOF_CH0, 141));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_SUC_EOF_CH1, 142));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_SUC_EOF_CH2, 143));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_EMPTY_CH0, 144));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_EMPTY_CH1, 145));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_EMPTY_CH2, 146));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_FULL_CH0, 147));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_FULL_CH1, 148));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_FULL_CH2, 149));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_DONE_CH0, 150));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_DONE_CH1, 151));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_DONE_CH2, 152));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_EOF_CH0, 153));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_EOF_CH1, 154));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_EOF_CH2, 155));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_TOTAL_EOF_CH0, 156));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_TOTAL_EOF_CH1, 157));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_TOTAL_EOF_CH2, 158));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_EMPTY_CH0, 159));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_EMPTY_CH1, 160));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_EMPTY_CH2, 161));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_FULL_CH0, 162));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_FULL_CH1, 163));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_FULL_CH2, 164));
+        _for_each_inner_etm_event!((PMU_EVT_SLEEP_WEEKUP, 165));
+        _for_each_inner_etm_event!((all(GPIO_EVT_CH0_RISE_EDGE, 1),
+        (GPIO_EVT_CH1_RISE_EDGE, 2), (GPIO_EVT_CH2_RISE_EDGE, 3),
+        (GPIO_EVT_CH3_RISE_EDGE, 4), (GPIO_EVT_CH4_RISE_EDGE, 5),
+        (GPIO_EVT_CH5_RISE_EDGE, 6), (GPIO_EVT_CH6_RISE_EDGE, 7),
+        (GPIO_EVT_CH7_RISE_EDGE, 8), (GPIO_EVT_CH0_FALL_EDGE, 9),
+        (GPIO_EVT_CH1_FALL_EDGE, 10), (GPIO_EVT_CH2_FALL_EDGE, 11),
+        (GPIO_EVT_CH3_FALL_EDGE, 12), (GPIO_EVT_CH4_FALL_EDGE, 13),
+        (GPIO_EVT_CH5_FALL_EDGE, 14), (GPIO_EVT_CH6_FALL_EDGE, 15),
+        (GPIO_EVT_CH7_FALL_EDGE, 16), (GPIO_EVT_CH0_ANY_EDGE, 17),
+        (GPIO_EVT_CH1_ANY_EDGE, 18), (GPIO_EVT_CH2_ANY_EDGE, 19), (GPIO_EVT_CH3_ANY_EDGE,
+        20), (GPIO_EVT_CH4_ANY_EDGE, 21), (GPIO_EVT_CH5_ANY_EDGE, 22),
+        (GPIO_EVT_CH6_ANY_EDGE, 23), (GPIO_EVT_CH7_ANY_EDGE, 24),
+        (LEDC_EVT_DUTY_CHNG_END_CH0, 25), (LEDC_EVT_DUTY_CHNG_END_CH1, 26),
+        (LEDC_EVT_DUTY_CHNG_END_CH2, 27), (LEDC_EVT_DUTY_CHNG_END_CH3, 28),
+        (LEDC_EVT_DUTY_CHNG_END_CH4, 29), (LEDC_EVT_DUTY_CHNG_END_CH5, 30),
+        (LEDC_EVT_OVF_CNT_PLS_CH0, 31), (LEDC_EVT_OVF_CNT_PLS_CH1, 32),
+        (LEDC_EVT_OVF_CNT_PLS_CH2, 33), (LEDC_EVT_OVF_CNT_PLS_CH3, 34),
+        (LEDC_EVT_OVF_CNT_PLS_CH4, 35), (LEDC_EVT_OVF_CNT_PLS_CH5, 36),
+        (LEDC_EVT_TIME_OVF_TIMER0, 37), (LEDC_EVT_TIME_OVF_TIMER1, 38),
+        (LEDC_EVT_TIME_OVF_TIMER2, 39), (LEDC_EVT_TIME_OVF_TIMER3, 40),
+        (LEDC_EVT_TIMER0_CMP, 41), (LEDC_EVT_TIMER1_CMP, 42), (LEDC_EVT_TIMER2_CMP, 43),
+        (LEDC_EVT_TIMER3_CMP, 44), (TIMER0_EVT_CNT_CMP_TIMER0, 48),
+        (TIMER1_EVT_CNT_CMP_TIMER0, 49), (SYSTIMER_EVT_CNT_CMP0, 50),
+        (SYSTIMER_EVT_CNT_CMP1, 51), (SYSTIMER_EVT_CNT_CMP2, 52), (MCPWM_EVT_TIMER0_STOP,
+        58), (MCPWM_EVT_TIMER1_STOP, 59), (MCPWM_EVT_TIMER2_STOP, 60),
+        (MCPWM_EVT_TIMER0_TEZ, 61), (MCPWM_EVT_TIMER1_TEZ, 62), (MCPWM_EVT_TIMER2_TEZ,
+        63), (MCPWM_EVT_TIMER0_TEP, 64), (MCPWM_EVT_TIMER1_TEP, 65),
+        (MCPWM_EVT_TIMER2_TEP, 66), (MCPWM_EVT_OP0_TEA, 67), (MCPWM_EVT_OP1_TEA, 68),
+        (MCPWM_EVT_OP2_TEA, 69), (MCPWM_EVT_OP0_TEB, 70), (MCPWM_EVT_OP1_TEB, 71),
+        (MCPWM_EVT_OP2_TEB, 72), (MCPWM_EVT_F0, 73), (MCPWM_EVT_F1, 74), (MCPWM_EVT_F2,
+        75), (MCPWM_EVT_F0_CLR, 76), (MCPWM_EVT_F1_CLR, 77), (MCPWM_EVT_F2_CLR, 78),
+        (MCPWM_EVT_TZ0_CBC, 79), (MCPWM_EVT_TZ1_CBC, 80), (MCPWM_EVT_TZ2_CBC, 81),
+        (MCPWM_EVT_TZ0_OST, 82), (MCPWM_EVT_TZ1_OST, 83), (MCPWM_EVT_TZ2_OST, 84),
+        (MCPWM_EVT_CAP0, 85), (MCPWM_EVT_CAP1, 86), (MCPWM_EVT_CAP2, 87),
+        (ADC_EVT_CONV_CMPLT0, 88), (ADC_EVT_EQ_ABOVE_THRESH0, 89),
+        (ADC_EVT_EQ_ABOVE_THRESH1, 90), (ADC_EVT_EQ_BELOW_THRESH0, 91),
+        (ADC_EVT_EQ_BELOW_THRESH1, 92), (ADC_EVT_STOPPED0, 94), (ADC_EVT_STARTED0, 95),
+        (TMPSNSR_EVT_OVER_LIMIT, 110), (I2S_EVT_RX_DONE, 126), (I2S_EVT_TX_DONE, 127),
+        (I2S_EVT_X_WORDS_RECEIVED, 128), (I2S_EVT_X_WORDS_SENT, 129), (ULP_EVT_ERR_INTR,
+        133), (ULP_EVT_START_INTR, 134), (RTC_EVT_TICK, 135), (RTC_EVT_OVF, 136),
+        (RTC_EVT_CMP, 137), (GDMA_EVT_IN_DONE_CH0, 138), (GDMA_EVT_IN_DONE_CH1, 139),
+        (GDMA_EVT_IN_DONE_CH2, 140), (GDMA_EVT_IN_SUC_EOF_CH0, 141),
+        (GDMA_EVT_IN_SUC_EOF_CH1, 142), (GDMA_EVT_IN_SUC_EOF_CH2, 143),
+        (GDMA_EVT_IN_FIFO_EMPTY_CH0, 144), (GDMA_EVT_IN_FIFO_EMPTY_CH1, 145),
+        (GDMA_EVT_IN_FIFO_EMPTY_CH2, 146), (GDMA_EVT_IN_FIFO_FULL_CH0, 147),
+        (GDMA_EVT_IN_FIFO_FULL_CH1, 148), (GDMA_EVT_IN_FIFO_FULL_CH2, 149),
+        (GDMA_EVT_OUT_DONE_CH0, 150), (GDMA_EVT_OUT_DONE_CH1, 151),
+        (GDMA_EVT_OUT_DONE_CH2, 152), (GDMA_EVT_OUT_EOF_CH0, 153), (GDMA_EVT_OUT_EOF_CH1,
+        154), (GDMA_EVT_OUT_EOF_CH2, 155), (GDMA_EVT_OUT_TOTAL_EOF_CH0, 156),
+        (GDMA_EVT_OUT_TOTAL_EOF_CH1, 157), (GDMA_EVT_OUT_TOTAL_EOF_CH2, 158),
+        (GDMA_EVT_OUT_FIFO_EMPTY_CH0, 159), (GDMA_EVT_OUT_FIFO_EMPTY_CH1, 160),
+        (GDMA_EVT_OUT_FIFO_EMPTY_CH2, 161), (GDMA_EVT_OUT_FIFO_FULL_CH0, 162),
+        (GDMA_EVT_OUT_FIFO_FULL_CH1, 163), (GDMA_EVT_OUT_FIFO_FULL_CH2, 164),
+        (PMU_EVT_SLEEP_WEEKUP, 165)));
+    };
+}
+#[macro_export]
+#[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
+macro_rules! for_each_etm_task {
+    ($($pattern:tt => $code:tt;)*) => {
+        macro_rules! _for_each_inner_etm_task { $(($pattern) => $code;)* ($other : tt) =>
+        {} } _for_each_inner_etm_task!((GPIO_TASK_CH0_SET, 1));
+        _for_each_inner_etm_task!((GPIO_TASK_CH1_SET, 2));
+        _for_each_inner_etm_task!((GPIO_TASK_CH2_SET, 3));
+        _for_each_inner_etm_task!((GPIO_TASK_CH3_SET, 4));
+        _for_each_inner_etm_task!((GPIO_TASK_CH4_SET, 5));
+        _for_each_inner_etm_task!((GPIO_TASK_CH5_SET, 6));
+        _for_each_inner_etm_task!((GPIO_TASK_CH6_SET, 7));
+        _for_each_inner_etm_task!((GPIO_TASK_CH7_SET, 8));
+        _for_each_inner_etm_task!((GPIO_TASK_CH0_CLEAR, 9));
+        _for_each_inner_etm_task!((GPIO_TASK_CH1_CLEAR, 10));
+        _for_each_inner_etm_task!((GPIO_TASK_CH2_CLEAR, 11));
+        _for_each_inner_etm_task!((GPIO_TASK_CH3_CLEAR, 12));
+        _for_each_inner_etm_task!((GPIO_TASK_CH4_CLEAR, 13));
+        _for_each_inner_etm_task!((GPIO_TASK_CH5_CLEAR, 14));
+        _for_each_inner_etm_task!((GPIO_TASK_CH6_CLEAR, 15));
+        _for_each_inner_etm_task!((GPIO_TASK_CH7_CLEAR, 16));
+        _for_each_inner_etm_task!((GPIO_TASK_CH0_TOGGLE, 17));
+        _for_each_inner_etm_task!((GPIO_TASK_CH1_TOGGLE, 18));
+        _for_each_inner_etm_task!((GPIO_TASK_CH2_TOGGLE, 19));
+        _for_each_inner_etm_task!((GPIO_TASK_CH3_TOGGLE, 20));
+        _for_each_inner_etm_task!((GPIO_TASK_CH4_TOGGLE, 21));
+        _for_each_inner_etm_task!((GPIO_TASK_CH5_TOGGLE, 22));
+        _for_each_inner_etm_task!((GPIO_TASK_CH6_TOGGLE, 23));
+        _for_each_inner_etm_task!((GPIO_TASK_CH7_TOGGLE, 24));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_RES_UPDATE, 25));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_RES_UPDATE, 26));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_RES_UPDATE, 27));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_RES_UPDATE, 28));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH0, 31));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH1, 32));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH2, 33));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH3, 34));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH4, 35));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH5, 36));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_CAP, 37));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_CAP, 38));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_CAP, 39));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_CAP, 40));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH0, 41));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH1, 42));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH2, 43));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH3, 44));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH4, 45));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH5, 46));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH0, 47));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH1, 48));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH2, 49));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH3, 50));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH4, 51));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH5, 52));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_RST, 53));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_RST, 54));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_RST, 55));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_RST, 56));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_RESUME, 57));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_RESUME, 58));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_RESUME, 59));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_RESUME, 60));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_PAUSE, 61));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_PAUSE, 62));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_PAUSE, 63));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_PAUSE, 64));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH0, 65));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH1, 66));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH2, 67));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH3, 68));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH4, 69));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH5, 70));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH0, 71));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH1, 72));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH2, 73));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH3, 74));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH4, 75));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH5, 76));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH0, 77));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH1, 78));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH2, 79));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH3, 80));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH4, 81));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH5, 82));
+        _for_each_inner_etm_task!((TIMER0_TASK_CNT_START_TIMER0, 88));
+        _for_each_inner_etm_task!((TIMER0_TASK_ALARM_START_TIMER0, 90));
+        _for_each_inner_etm_task!((TIMER0_TASK_CNT_STOP_TIMER0, 92));
+        _for_each_inner_etm_task!((TIMER0_TASK_CNT_RELOAD_TIMER0, 94));
+        _for_each_inner_etm_task!((TIMER0_TASK_CNT_CAP_TIMER0, 96));
+        _for_each_inner_etm_task!((TIMER1_TASK_CNT_START_TIMER0, 89));
+        _for_each_inner_etm_task!((TIMER1_TASK_ALARM_START_TIMER0, 91));
+        _for_each_inner_etm_task!((TIMER1_TASK_CNT_STOP_TIMER0, 93));
+        _for_each_inner_etm_task!((TIMER1_TASK_CNT_RELOAD_TIMER0, 95));
+        _for_each_inner_etm_task!((TIMER1_TASK_CNT_CAP_TIMER0, 97));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR0_A_UP, 102));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR1_A_UP, 103));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR2_A_UP, 104));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR0_B_UP, 105));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR1_B_UP, 106));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR2_B_UP, 107));
+        _for_each_inner_etm_task!((MCPWM_TASK_GEN_STOP, 108));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER0_SYN, 109));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER1_SYN, 110));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER2_SYN, 111));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER0_PERIOD_UP, 112));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER1_PERIOD_UP, 113));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER2_PERIOD_UP, 114));
+        _for_each_inner_etm_task!((MCPWM_TASK_TZ0_OST, 115));
+        _for_each_inner_etm_task!((MCPWM_TASK_TZ1_OST, 116));
+        _for_each_inner_etm_task!((MCPWM_TASK_TZ2_OST, 117));
+        _for_each_inner_etm_task!((MCPWM_TASK_CLR0_OST, 118));
+        _for_each_inner_etm_task!((MCPWM_TASK_CLR1_OST, 119));
+        _for_each_inner_etm_task!((MCPWM_TASK_CLR2_OST, 120));
+        _for_each_inner_etm_task!((MCPWM_TASK_CAP0, 121));
+        _for_each_inner_etm_task!((MCPWM_TASK_CAP1, 122));
+        _for_each_inner_etm_task!((MCPWM_TASK_CAP2, 123));
+        _for_each_inner_etm_task!((ADC_TASK_SAMPLE0, 124));
+        _for_each_inner_etm_task!((ADC_TASK_START0, 126));
+        _for_each_inner_etm_task!((ADC_TASK_STOP0, 127));
+        _for_each_inner_etm_task!((TMPSNSR_TASK_START_SAMPLE, 135));
+        _for_each_inner_etm_task!((TMPSNSR_TASK_STOP_SAMPLE, 136));
+        _for_each_inner_etm_task!((I2S_TASK_START_RX, 148));
+        _for_each_inner_etm_task!((I2S_TASK_START_TX, 149));
+        _for_each_inner_etm_task!((I2S_TASK_STOP_RX, 150));
+        _for_each_inner_etm_task!((I2S_TASK_STOP_TX, 151));
+        _for_each_inner_etm_task!((ULP_TASK_WAKEUP_CPU, 154));
+        _for_each_inner_etm_task!((GDMA_TASK_IN_START_CH0, 159));
+        _for_each_inner_etm_task!((GDMA_TASK_IN_START_CH1, 160));
+        _for_each_inner_etm_task!((GDMA_TASK_IN_START_CH2, 161));
+        _for_each_inner_etm_task!((GDMA_TASK_OUT_START_CH0, 162));
+        _for_each_inner_etm_task!((GDMA_TASK_OUT_START_CH1, 163));
+        _for_each_inner_etm_task!((GDMA_TASK_OUT_START_CH2, 164));
+        _for_each_inner_etm_task!((PMU_TASK_SLEEP_REQ, 165));
+        _for_each_inner_etm_task!((all(GPIO_TASK_CH0_SET, 1), (GPIO_TASK_CH1_SET, 2),
+        (GPIO_TASK_CH2_SET, 3), (GPIO_TASK_CH3_SET, 4), (GPIO_TASK_CH4_SET, 5),
+        (GPIO_TASK_CH5_SET, 6), (GPIO_TASK_CH6_SET, 7), (GPIO_TASK_CH7_SET, 8),
+        (GPIO_TASK_CH0_CLEAR, 9), (GPIO_TASK_CH1_CLEAR, 10), (GPIO_TASK_CH2_CLEAR, 11),
+        (GPIO_TASK_CH3_CLEAR, 12), (GPIO_TASK_CH4_CLEAR, 13), (GPIO_TASK_CH5_CLEAR, 14),
+        (GPIO_TASK_CH6_CLEAR, 15), (GPIO_TASK_CH7_CLEAR, 16), (GPIO_TASK_CH0_TOGGLE, 17),
+        (GPIO_TASK_CH1_TOGGLE, 18), (GPIO_TASK_CH2_TOGGLE, 19), (GPIO_TASK_CH3_TOGGLE,
+        20), (GPIO_TASK_CH4_TOGGLE, 21), (GPIO_TASK_CH5_TOGGLE, 22),
+        (GPIO_TASK_CH6_TOGGLE, 23), (GPIO_TASK_CH7_TOGGLE, 24),
+        (LEDC_TASK_TIMER0_RES_UPDATE, 25), (LEDC_TASK_TIMER1_RES_UPDATE, 26),
+        (LEDC_TASK_TIMER2_RES_UPDATE, 27), (LEDC_TASK_TIMER3_RES_UPDATE, 28),
+        (LEDC_TASK_DUTY_SCALE_UPDATE_CH0, 31), (LEDC_TASK_DUTY_SCALE_UPDATE_CH1, 32),
+        (LEDC_TASK_DUTY_SCALE_UPDATE_CH2, 33), (LEDC_TASK_DUTY_SCALE_UPDATE_CH3, 34),
+        (LEDC_TASK_DUTY_SCALE_UPDATE_CH4, 35), (LEDC_TASK_DUTY_SCALE_UPDATE_CH5, 36),
+        (LEDC_TASK_TIMER0_CAP, 37), (LEDC_TASK_TIMER1_CAP, 38), (LEDC_TASK_TIMER2_CAP,
+        39), (LEDC_TASK_TIMER3_CAP, 40), (LEDC_TASK_SIG_OUT_DIS_CH0, 41),
+        (LEDC_TASK_SIG_OUT_DIS_CH1, 42), (LEDC_TASK_SIG_OUT_DIS_CH2, 43),
+        (LEDC_TASK_SIG_OUT_DIS_CH3, 44), (LEDC_TASK_SIG_OUT_DIS_CH4, 45),
+        (LEDC_TASK_SIG_OUT_DIS_CH5, 46), (LEDC_TASK_OVF_CNT_RST_CH0, 47),
+        (LEDC_TASK_OVF_CNT_RST_CH1, 48), (LEDC_TASK_OVF_CNT_RST_CH2, 49),
+        (LEDC_TASK_OVF_CNT_RST_CH3, 50), (LEDC_TASK_OVF_CNT_RST_CH4, 51),
+        (LEDC_TASK_OVF_CNT_RST_CH5, 52), (LEDC_TASK_TIMER0_RST, 53),
+        (LEDC_TASK_TIMER1_RST, 54), (LEDC_TASK_TIMER2_RST, 55), (LEDC_TASK_TIMER3_RST,
+        56), (LEDC_TASK_TIMER0_RESUME, 57), (LEDC_TASK_TIMER1_RESUME, 58),
+        (LEDC_TASK_TIMER2_RESUME, 59), (LEDC_TASK_TIMER3_RESUME, 60),
+        (LEDC_TASK_TIMER0_PAUSE, 61), (LEDC_TASK_TIMER1_PAUSE, 62),
+        (LEDC_TASK_TIMER2_PAUSE, 63), (LEDC_TASK_TIMER3_PAUSE, 64),
+        (LEDC_TASK_GAMMA_RESTART_CH0, 65), (LEDC_TASK_GAMMA_RESTART_CH1, 66),
+        (LEDC_TASK_GAMMA_RESTART_CH2, 67), (LEDC_TASK_GAMMA_RESTART_CH3, 68),
+        (LEDC_TASK_GAMMA_RESTART_CH4, 69), (LEDC_TASK_GAMMA_RESTART_CH5, 70),
+        (LEDC_TASK_GAMMA_PAUSE_CH0, 71), (LEDC_TASK_GAMMA_PAUSE_CH1, 72),
+        (LEDC_TASK_GAMMA_PAUSE_CH2, 73), (LEDC_TASK_GAMMA_PAUSE_CH3, 74),
+        (LEDC_TASK_GAMMA_PAUSE_CH4, 75), (LEDC_TASK_GAMMA_PAUSE_CH5, 76),
+        (LEDC_TASK_GAMMA_RESUME_CH0, 77), (LEDC_TASK_GAMMA_RESUME_CH1, 78),
+        (LEDC_TASK_GAMMA_RESUME_CH2, 79), (LEDC_TASK_GAMMA_RESUME_CH3, 80),
+        (LEDC_TASK_GAMMA_RESUME_CH4, 81), (LEDC_TASK_GAMMA_RESUME_CH5, 82),
+        (TIMER0_TASK_CNT_START_TIMER0, 88), (TIMER0_TASK_ALARM_START_TIMER0, 90),
+        (TIMER0_TASK_CNT_STOP_TIMER0, 92), (TIMER0_TASK_CNT_RELOAD_TIMER0, 94),
+        (TIMER0_TASK_CNT_CAP_TIMER0, 96), (TIMER1_TASK_CNT_START_TIMER0, 89),
+        (TIMER1_TASK_ALARM_START_TIMER0, 91), (TIMER1_TASK_CNT_STOP_TIMER0, 93),
+        (TIMER1_TASK_CNT_RELOAD_TIMER0, 95), (TIMER1_TASK_CNT_CAP_TIMER0, 97),
+        (MCPWM_TASK_CMPR0_A_UP, 102), (MCPWM_TASK_CMPR1_A_UP, 103),
+        (MCPWM_TASK_CMPR2_A_UP, 104), (MCPWM_TASK_CMPR0_B_UP, 105),
+        (MCPWM_TASK_CMPR1_B_UP, 106), (MCPWM_TASK_CMPR2_B_UP, 107), (MCPWM_TASK_GEN_STOP,
+        108), (MCPWM_TASK_TIMER0_SYN, 109), (MCPWM_TASK_TIMER1_SYN, 110),
+        (MCPWM_TASK_TIMER2_SYN, 111), (MCPWM_TASK_TIMER0_PERIOD_UP, 112),
+        (MCPWM_TASK_TIMER1_PERIOD_UP, 113), (MCPWM_TASK_TIMER2_PERIOD_UP, 114),
+        (MCPWM_TASK_TZ0_OST, 115), (MCPWM_TASK_TZ1_OST, 116), (MCPWM_TASK_TZ2_OST, 117),
+        (MCPWM_TASK_CLR0_OST, 118), (MCPWM_TASK_CLR1_OST, 119), (MCPWM_TASK_CLR2_OST,
+        120), (MCPWM_TASK_CAP0, 121), (MCPWM_TASK_CAP1, 122), (MCPWM_TASK_CAP2, 123),
+        (ADC_TASK_SAMPLE0, 124), (ADC_TASK_START0, 126), (ADC_TASK_STOP0, 127),
+        (TMPSNSR_TASK_START_SAMPLE, 135), (TMPSNSR_TASK_STOP_SAMPLE, 136),
+        (I2S_TASK_START_RX, 148), (I2S_TASK_START_TX, 149), (I2S_TASK_STOP_RX, 150),
+        (I2S_TASK_STOP_TX, 151), (ULP_TASK_WAKEUP_CPU, 154), (GDMA_TASK_IN_START_CH0,
+        159), (GDMA_TASK_IN_START_CH1, 160), (GDMA_TASK_IN_START_CH2, 161),
+        (GDMA_TASK_OUT_START_CH0, 162), (GDMA_TASK_OUT_START_CH1, 163),
+        (GDMA_TASK_OUT_START_CH2, 164), (PMU_TASK_SLEEP_REQ, 165)));
+    };
+}
+#[macro_export]
+#[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! for_each_interrupt {
     ($($pattern:tt => $code:tt;)*) => {
         macro_rules! _for_each_inner_interrupt { $(($pattern) => $code;)* ($other : tt)
