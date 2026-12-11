@@ -143,6 +143,7 @@ esp-rtos           = { path = "../esp-rtos", optional = true }
 esp-sync           = { path = "../esp-sync" }
 esp-radio          = { path = "../esp-radio", optional = true }
 esp-radio-rtos-driver = { path = "../esp-radio-rtos-driver", optional = true }
+mutex-traits       = "1.0.1"
 portable-atomic    = "1.11"
 static_cell        = { version = "2.1.1" }
 semihosting        = { version = "0.1", features= ["stdio"] }

@@ -15,6 +15,7 @@ use crate::TraceEvents;
 use crate::timer::embassy::TimerQueue;
 use crate::{
     run_queue::{Priority, RunQueue, RunSchedulerOn},
+    sync::MutexRefs,
     task::{
         self,
         ContextExt,
@@ -138,6 +139,10 @@ impl CpuState {
                 stack_guard_value: 0,
                 current_wait_queue: None,
                 priority: Priority::ZERO,
+                base_priority: Priority::ZERO,
+                #[cfg(feature = "esp-radio")]
+                radio_boost: Priority::ZERO,
+                mutex_refs: MutexRefs::new(),
                 #[cfg(multi_core)]
                 pinned_to: None,
 
@@ -485,6 +490,12 @@ impl SchedulerState {
             "The main task must not be deleted: {:?}",
             task_to_delete
         );
+        // A locked `sync::Mutex` refers to its owner until it unlocks.
+        assert!(
+            unsafe { task_to_delete.as_ref() }.mutex_refs.is_empty(),
+            "A thread must not exit while it holds or waits for a Mutex: {:?}",
+            task_to_delete
+        );
 
         let is_current = task_to_delete == current_task;
 
@@ -576,7 +587,43 @@ impl SchedulerState {
         }
     }
 
-    pub(crate) fn set_priority(&mut self, mut task: TaskPtr, new_priority: Priority) {
+    /// Sets the priority of `task` to the highest of its base priority and its boosts.
+    ///
+    /// Returns the CPU that must select a task again, because the priority of the task it runs
+    /// dropped. Pass it to `task::trigger_scheduler` after the scheduler lock is released, and
+    /// after waking any task that must run before the others.
+    #[must_use]
+    pub(crate) fn update_priority(&mut self, task: TaskPtr) -> RunSchedulerOn {
+        let task_ref = unsafe { task.as_ref() };
+        let old = task_ref.priority;
+
+        let priority = task_ref.base_priority.max(task_ref.mutex_refs.highest());
+        #[cfg(feature = "esp-radio")]
+        let priority = priority.max(task_ref.radio_boost);
+
+        if priority == old {
+            return RunSchedulerOn::DontRun;
+        }
+
+        self.set_priority(task, priority);
+
+        if priority > old {
+            return RunSchedulerOn::DontRun;
+        }
+
+        if read_thread_pointer() == task.as_ptr() {
+            return RunSchedulerOn::RunOnCore(Cpu::current());
+        }
+
+        #[cfg(multi_core)]
+        if let Some(cpu) = self.other_cpu_running(task) {
+            return RunSchedulerOn::RunOnCore(cpu);
+        }
+
+        RunSchedulerOn::DontRun
+    }
+
+    fn set_priority(&mut self, mut task: TaskPtr, new_priority: Priority) {
         // If the task is in a run queue, it needs to be moved to the new priority's run queue.
         let task_in_run_queue = {
             let task = unsafe { task.as_ref() };
