@@ -135,17 +135,21 @@ pub type MacTimeUpdateCb = fn(Duration);
 
 static ESP_PHY_LOCK: RawMutex = RawMutex::new();
 
+/// The calibration data used for initialization.
+///
+/// If this is [None] when [enable_phy] calibrates the PHY, it is initialized to zero and a full
+/// calibration is performed. Kept outside of [PhyState], because the calibration writes it with
+/// [PHY_STATE] unlocked.
+static mut CALIBRATION_DATA: Option<PhyCalibrationData> = None;
+
 /// PHY initialization state
 struct PhyState {
     /// Number of references to the PHY.
     ref_count: usize,
-    /// The calibration data used for initialization.
-    ///
-    /// If this is [None], when `PhyController::enable_phy` is called, it will be initialized to
-    /// zero and a full calibration is performed.
-    calibration_data: Option<PhyCalibrationData>,
     /// Has the PHY been calibrated since the chip was powered up.
     calibrated: bool,
+    /// Set while the PHY calibrates with [PHY_STATE] unlocked.
+    calibrating: bool,
     /// Last calibration result code.
     calibration_result: i32,
 
@@ -170,8 +174,8 @@ impl PhyState {
     pub const fn new() -> Self {
         Self {
             ref_count: 0,
-            calibration_data: None,
             calibrated: false,
+            calibrating: false,
             calibration_result: 0,
 
             #[cfg(phy_backed_up_digital_register_count_is_set)]
@@ -186,16 +190,17 @@ impl PhyState {
         }
     }
 
-    /// Get a reference to the calibration data.
-    ///
-    /// If no calibration data is available, it will be initialized to zero.
-    pub fn calibration_data(&mut self) -> &mut PhyCalibrationData {
-        self.calibration_data
-            .get_or_insert([0u8; PHY_CALIBRATION_DATA_LENGTH])
+    /// Get a reference to the calibration data, or [None] while the PHY calibrates.
+    fn calibration_data(&mut self) -> Option<&mut Option<PhyCalibrationData>> {
+        // SAFETY: `self` is locked, and while the PHY calibrates, only the calibration accesses the
+        // data.
+        (!self.calibrating).then(|| unsafe { &mut *core::ptr::addr_of_mut!(CALIBRATION_DATA) })
     }
 
-    /// Calibrate the PHY.
-    fn calibrate(&mut self) {
+    /// Calibrate the PHY and return the result code.
+    ///
+    /// Runs with [PHY_STATE] unlocked, while [PhyState::calibrating] is set.
+    fn calibrate() -> i32 {
         #[cfg(esp32s2)]
         unsafe {
             sys::include::phy_eco_version_sel(esp_hal::efuse::chip_revision().major);
@@ -221,7 +226,9 @@ impl PhyState {
             phy_bbpll_en_usb(true);
         }
 
-        let calibration_data_available = self.calibration_data.is_some();
+        // SAFETY: `PhyState::calibration_data` keeps other contexts out while the PHY calibrates.
+        let calibration_data = unsafe { &mut *core::ptr::addr_of_mut!(CALIBRATION_DATA) };
+        let calibration_data_available = calibration_data.is_some();
         let calibration_mode = if calibration_data_available {
             // If the SOC just woke up from deep sleep and
             // `phy_skip_calibration_after_deep_sleep` is enabled, no calibration will be
@@ -237,19 +244,19 @@ impl PhyState {
             sys::include::esp_phy_calibration_mode_t_PHY_RF_CAL_FULL
         };
         let init_data = &phy_init_data::PHY_INIT_DATA_DEFAULT;
-        let calibration_data = self.calibration_data() as *mut PhyCalibrationData as *mut _;
+        let calibration_data = calibration_data.get_or_insert([0u8; PHY_CALIBRATION_DATA_LENGTH])
+            as *mut PhyCalibrationData as *mut _;
 
         // The ESP32 and ESP32-S2 PHY libraries do not call `phy_i2c_enter_critical`, so the whole
         // calibration holds the lock.
-        self.calibration_result = cfg_select! {
+        cfg_select! {
             any(esp32, esp32s2) => common_adapter::with_regi2c_lock(|| unsafe {
                 sys::include::register_chipv7_phy(init_data, calibration_data, calibration_mode)
             }),
             _ => unsafe {
                 sys::include::register_chipv7_phy(init_data, calibration_data, calibration_mode)
             },
-        };
-        self.calibrated = true;
+        }
     }
 
     #[cfg(phy_backed_up_digital_register_count_is_set)]
@@ -282,8 +289,10 @@ impl PhyState {
 
     /// Increase the number of references to the PHY.
     ///
-    /// If the ref count was zero, the PHY will be initialized.
-    pub fn increase_ref_count(&mut self) {
+    /// If the ref count was zero, the PHY will be initialized. Returns whether the caller has to
+    /// calibrate the PHY instead, which [enable_phy] does with [PHY_STATE] unlocked.
+    pub fn increase_ref_count(&mut self) -> bool {
+        let must_calibrate = !self.calibrated && !self.calibrating;
         if self.ref_count == 0 {
             #[cfg(esp32)]
             {
@@ -292,18 +301,15 @@ impl PhyState {
                 self.phy_clock_state_transition_timestamp = now;
                 self.mac_clock_delta_since_last_call += delta;
             }
-            phy_clocks::with_calibration_clocks(|| {
-                if self.calibrated {
+            if self.calibrated {
+                phy_clocks::with_calibration_clocks(|| {
                     unsafe {
                         sys::include::phy_wakeup_init();
                     }
                     #[cfg(phy_backed_up_digital_register_count_is_set)]
                     self.restore_digital_regs();
-                } else {
-                    self.calibrate();
-                    self.calibrated = true;
-                }
-            });
+                });
+            }
         }
         #[cfg(esp32)]
         if let Some(cb) = self.mac_time_update_cb {
@@ -312,6 +318,8 @@ impl PhyState {
         }
 
         self.ref_count += 1;
+        self.calibrating |= must_calibrate;
+        must_calibrate
     }
 
     /// Decrease the number of reference to the PHY.
@@ -420,12 +428,32 @@ impl Drop for PhyInitGuard<'_> {
 /// If no other [PhyInitGuard] is currently alive, this will also initialize the PHY, which
 /// will involve a full RF calibration, unless you loaded previously backed up calibration
 /// data with [set_phy_calibration_data].
+#[cfg_attr(
+    not(any(esp32, esp32s2)),
+    doc = "",
+    doc = "The first initialization since power-up calibrates the PHY with interrupts enabled."
+)]
+#[cfg_attr(
+    any(esp32, esp32s2),
+    doc = "",
+    doc = "The first initialization since power-up calibrates the PHY with interrupts masked."
+)]
+#[doc = ""]
+/// A call from another context during that calibration returns before the calibration finishes.
+/// Wake-up and shutdown mask interrupts.
 pub fn enable_phy<'d>() -> PhyInitGuard<'d> {
     // In esp-idf, this is done after calculating the MAC time delta, but it shouldn't make
     // much of a difference.
     let _phy_clock_guard = enable_phy_clock();
 
-    PHY_STATE.with(|phy_state| phy_state.increase_ref_count());
+    if PHY_STATE.with(PhyState::increase_ref_count) {
+        let calibration_result = phy_clocks::with_calibration_clocks(PhyState::calibrate);
+        PHY_STATE.with(|phy_state| {
+            phy_state.calibration_result = calibration_result;
+            phy_state.calibrated = true;
+            phy_state.calibrating = false;
+        });
+    }
 
     PhyInitGuard { _phy_clock_guard }
 }
@@ -518,27 +546,36 @@ pub enum CalibrationResult {
 }
 
 /// Load previously backed up PHY calibration data.
+///
+/// # Errors
+///
+/// [`CalibrationDataAlreadySetError`] when calibration data is already set, or once the first
+/// calibration has started.
 pub fn set_phy_calibration_data(
     calibration_data: &PhyCalibrationData,
 ) -> Result<(), CalibrationDataAlreadySetError> {
-    PHY_STATE.with(|phy_state| {
-        if phy_state.calibration_data.is_some() {
-            Err(CalibrationDataAlreadySetError)
-        } else {
-            phy_state.calibration_data = Some(*calibration_data);
+    PHY_STATE.with(|phy_state| match phy_state.calibration_data() {
+        Some(data) if data.is_none() => {
+            *data = Some(*calibration_data);
             Ok(())
         }
+        _ => Err(CalibrationDataAlreadySetError),
     })
 }
 
 /// Backup the PHY calibration data to the provided slice.
+///
+/// # Errors
+///
+/// [`NoCalibrationDataError`] when no calibration data is available, which is also the case while
+/// the PHY calibrates.
 pub fn backup_phy_calibration_data(
     buffer: &mut PhyCalibrationData,
 ) -> Result<(), NoCalibrationDataError> {
     PHY_STATE.with(|phy_state| {
         phy_state
-            .calibration_data
-            .as_mut()
+            .calibration_data()
+            .and_then(Option::as_mut)
             .ok_or(NoCalibrationDataError)
             .map(|calibration_data| buffer.copy_from_slice(calibration_data.as_slice()))
     })

@@ -3,14 +3,26 @@ use core::sync::atomic::Ordering;
 use portable_atomic::AtomicU32;
 
 // Refcount of 1 is special, indicating that the radio is being initialized or deinitialized. If a
-// caller encounters this state, it must spin until the refcount changes.
+// caller encounters this state, it must wait until the refcount changes.
 
 /// A resource guard that uses a lock-free reference count to track usage.
+///
+/// A caller that finds the resource being initialized or deinitialized sleeps, so that the thread
+/// doing it runs even if it has a lower priority. Interrupt handlers and code with interrupts
+/// masked spin instead. Only a caller that holds no reference can find the resource in that state.
 pub(crate) struct Refcount(AtomicU32);
 
 impl Refcount {
     pub const fn new() -> Self {
         Self(AtomicU32::new(0))
+    }
+
+    fn wait() {
+        // Builds with only the IEEE 802.15.4 driver have no scheduler to sleep with.
+        #[cfg(any(feature = "wifi", feature = "ble"))]
+        if !interrupts_masked() && crate::preempt::initialized() {
+            crate::preempt::usleep(1000);
+        }
     }
 
     pub fn increment(&self, on_first: impl FnOnce()) {
@@ -28,7 +40,7 @@ impl Refcount {
                     break;
                 }
                 Ok(_) => break,
-                Err(_) => {}
+                Err(_) => Self::wait(),
             }
         }
     }
@@ -58,7 +70,7 @@ impl Refcount {
                         }
                     };
                 }
-                Err(1) => {}
+                Err(1) => Self::wait(),
                 Err(_) => return Ok(false),
             }
         }
@@ -86,8 +98,20 @@ impl Refcount {
                     break;
                 }
                 Ok(_) => break,
-                Err(_) => {}
+                Err(_) => Self::wait(),
             }
         }
     }
+}
+
+/// Returns whether the caller runs in an interrupt handler or with interrupts masked, where the
+/// scheduler cannot switch to another thread.
+#[cfg(any(feature = "wifi", feature = "ble"))]
+fn interrupts_masked() -> bool {
+    !crate::hal::interrupt::RunLevel::current().is_thread()
+        || cfg_select! {
+            riscv => !crate::hal::riscv::register::mstatus::read().mie(),
+            // `PS.INTLEVEL` is the run level.
+            xtensa => false,
+        }
 }

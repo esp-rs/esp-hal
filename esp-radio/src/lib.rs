@@ -493,6 +493,13 @@ pub(crate) fn acquire_modem_domain() {
         radio_clocks::init_radio_clocks();
 
         crate::common_adapter::enable_wifi_power_domain();
+
+        // Every radio comes through here before it uses the PHY, so none uses it before the
+        // calibration finishes. The calibration runs with interrupts enabled, except on the ESP32
+        // and ESP32-S2.
+        if esp_phy::last_calibration_result().is_none() {
+            esp_phy::enable_phy().release();
+        }
     });
 }
 

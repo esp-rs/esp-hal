@@ -163,4 +163,42 @@ mod init_tests {
 
         drop(wifi);
     }
+
+    #[test]
+    #[cfg(all(soc_has_wifi, not(any(esp32, esp32s2))))]
+    fn test_interrupts_run_while_phy_calibrates(p: Peripherals) {
+        use embassy_time::{Duration, Instant, Timer};
+        use portable_atomic::{AtomicU32, Ordering};
+
+        static LONGEST_GAP_US: AtomicU32 = AtomicU32::new(0);
+
+        #[embassy_executor::task]
+        async fn measure_gaps() {
+            let mut last = Instant::now();
+            loop {
+                Timer::after(Duration::from_millis(1)).await;
+                let now = Instant::now();
+                LONGEST_GAP_US.fetch_max((now - last).as_micros() as u32, Ordering::Relaxed);
+                last = now;
+            }
+        }
+
+        let timg0 = TimerGroup::new(p.TIMG0);
+        esp_rtos::start(timg0.timer0);
+
+        static EXECUTOR: StaticCell<InterruptExecutor<2>> = StaticCell::new();
+        let spawner = EXECUTOR
+            .init(InterruptExecutor::new(p.FROM_CPU_INTR2))
+            .start(Priority::Priority3);
+        spawner.spawn(measure_gaps().unwrap());
+
+        let _controller = esp_radio::wifi::WifiController::new(p.WIFI, Default::default()).unwrap();
+
+        let longest_gap_us = LONGEST_GAP_US.load(Ordering::Relaxed);
+        assert!(
+            longest_gap_us < 20_000,
+            "Interrupts were blocked for {} us",
+            longest_gap_us
+        );
+    }
 }

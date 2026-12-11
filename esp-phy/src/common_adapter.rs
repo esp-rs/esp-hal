@@ -67,7 +67,7 @@ unsafe extern "C" {
 ///
 /// On the ESP32, this enters the PHY critical section, so [crate::ESP_PHY_LOCK] is taken before the
 /// analog I2C lock, in the same order as the PHY library takes them.
-#[cfg(any(esp32, esp32s2))]
+#[cfg(any(esp32, esp32s2, soc_has_modem_syscon))]
 pub(crate) fn with_regi2c_lock<R>(f: impl FnOnce() -> R) -> R {
     cfg_select! {
         esp32 => {
