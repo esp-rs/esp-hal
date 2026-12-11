@@ -165,33 +165,65 @@ impl RtcClock {
         Rate::from_hz(freq)
     }
 
-    /// Measures the frequency of one of the TIMG0 calibration clocks,
-    /// using XTAL_CLK as the reference clock.
+    /// Starts measuring the frequency of one of the TIMG0 calibration clocks,
+    /// using XTAL_CLK as the reference clock. [`Calibration::finish`] waits for the result.
     ///
-    /// Times out and returns 0 if the time for the given number of cycles to be
+    /// The calibration times out if the time for the given number of cycles to be
     /// counted exceeds the expected time twice. This may happen if 32k XTAL is
     /// being calibrated, but the oscillator has not started up (due to incorrect
     /// loading capacitance, board design issue, or lack of 32 XTAL on board).
     #[cfg(soc_has_clock_node_timg_calibration_clock)]
-    pub(crate) fn calibrate(cal_clk: TimgCalibrationClockConfig, slowclk_cycles: u32) -> u32 {
+    pub(crate) fn calibrate(
+        cal_clk: TimgCalibrationClockConfig,
+        slowclk_cycles: u32,
+    ) -> Calibration {
         #[cfg(use_xtal32k)]
         if cal_clk == TimgCalibrationClockConfig::Xtal32kClk {
             debug!("Assuming Xtal32k has precisely 32.768kHz instead of calibrating");
-            let freq_hz: u64 = 32_768;
-            let period_64 = (1_000_000u64 << RtcClock::CAL_FRACT) / freq_hz;
-            return period_64 as u32;
+            return Calibration { measurement: None };
         }
 
-        ClockTree::with(|clocks| {
-            let xtal_freq = Rate::from_hz(clocks::xtal_clk_frequency());
-
-            let (xtal_cycles, _) = RtcClock::measure_rtc_clock(
+        let measurement = ClockTree::with(|clocks| {
+            RtcClock::start_measurement(
                 clocks,
                 cal_clk,
                 #[cfg(soc_has_clock_node_timg_function_clock)]
                 TimgFunctionClockConfig::XtalClk,
                 slowclk_cycles,
-            );
+            )
+        });
+
+        Calibration {
+            measurement: Some(measurement),
+        }
+    }
+}
+
+/// A running calibration of an RTC clock, started by [`RtcClock::calibrate`].
+#[cfg(soc_has_clock_node_timg_calibration_clock)]
+#[must_use]
+pub(crate) struct Calibration {
+    /// `None` for the 32k XTAL, which is assumed to run at 32.768 kHz.
+    measurement: Option<Measurement>,
+}
+
+#[cfg(soc_has_clock_node_timg_calibration_clock)]
+impl Calibration {
+    /// Waits for the calibration to finish, and returns the period of the calibrated clock.
+    ///
+    /// The period is in microseconds, as a fixed-point number with `RtcClock::CAL_FRACT`
+    /// fractional bits. Returns 0 if the calibration timed out.
+    pub(crate) fn finish(mut self) -> u32 {
+        let Some(measurement) = self.measurement.take() else {
+            return ((1_000_000u64 << RtcClock::CAL_FRACT) / 32_768) as u32;
+        };
+        let cal_clk = measurement.rtc_clock;
+        let slowclk_cycles = measurement.slow_cycles;
+
+        ClockTree::with(|clocks| {
+            let xtal_freq = Rate::from_hz(clocks::xtal_clk_frequency());
+
+            let (xtal_cycles, _) = measurement.finish(clocks);
 
             if xtal_cycles == 0 {
                 warn!("{:?} calibration failed", cal_clk);
@@ -212,6 +244,19 @@ impl RtcClock {
 
             (period_64 & u32::MAX as u64) as u32
         })
+    }
+}
+
+#[cfg(soc_has_clock_node_timg_calibration_clock)]
+impl Drop for Calibration {
+    fn drop(&mut self) {
+        if let Some(measurement) = self.measurement.take() {
+            // Stopping a calibration before it ends can make a later one time out early, on the
+            // ESP32-C5 at least.
+            ClockTree::with(|clocks| {
+                measurement.finish(clocks);
+            });
+        }
     }
 }
 
@@ -274,10 +319,29 @@ impl RtcClock {
     pub(crate) fn measure_rtc_clock(
         clocks: &mut ClockTree,
         rtc_clock: TimgCalibrationClockConfig,
-        // TODO: verify function clock is used, C6 TRM suggests fixed XTAL_CLK
         #[cfg(soc_has_clock_node_timg_function_clock)] function_clock: TimgFunctionClockConfig,
         slow_cycles: u32,
     ) -> (u32, Rate) {
+        Self::start_measurement(
+            clocks,
+            rtc_clock,
+            #[cfg(soc_has_clock_node_timg_function_clock)]
+            function_clock,
+            slow_cycles,
+        )
+        .finish(clocks)
+    }
+
+    /// Starts a measurement for [`Self::measure_rtc_clock`]. The measurement holds the TIMG0
+    /// calibration clocks until [`Measurement::finish`].
+    #[cfg(soc_has_clock_node_timg_calibration_clock)]
+    fn start_measurement(
+        clocks: &mut ClockTree,
+        rtc_clock: TimgCalibrationClockConfig,
+        // TODO: verify function clock is used, C6 TRM suggests fixed XTAL_CLK
+        #[cfg(soc_has_clock_node_timg_function_clock)] function_clock: TimgFunctionClockConfig,
+        slow_cycles: u32,
+    ) -> Measurement {
         // There may already be another calibration process running when we call this function,
         // so we should wait until the previous process is finished.
         #[cfg(not(esp32))]
@@ -314,8 +378,6 @@ impl RtcClock {
             .rtccalicfg()
             .modify(|_, w| w.rtc_cali_start_cycling().clear_bit());
 
-        use esp_rom_sys::rom::ets_delay_us;
-
         #[cfg(timergroup_rc_fast_calibration_divider)]
         let calibration_divider = if rtc_clock == TimgCalibrationClockConfig::RcFastDivClk
             && crate::soc::chip_revision_above(ChipRevision::from_combined(property!(
@@ -347,7 +409,6 @@ impl RtcClock {
         TIMG0::regs()
             .rtccalicfg()
             .modify(|_, w| w.rtc_cali_start().clear_bit());
-
         // Make sure we measure the crystal.
         cfg_select! {
             soc_has_clock_node_timg_function_clock => {
@@ -398,7 +459,19 @@ impl RtcClock {
                 w.rtc_cali_max().bits(calibration_cycles as u16);
                 w.rtc_cali_start_cycling().clear_bit();
                 w.rtc_cali_start().set_bit()
-            })
+            });
+            // The ready flag of the previous calibration stays readable for a few reads after the
+            // start. Wait for it to clear, so that `finish` doesn't take it as the result.
+            for _ in 0..1000 {
+                if TIMG0::regs()
+                    .rtccalicfg()
+                    .read()
+                    .rtc_cali_rdy()
+                    .bit_is_clear()
+                {
+                    break;
+                }
+            }
         };
         start_calibration();
 
@@ -420,13 +493,50 @@ impl RtcClock {
             start_calibration();
         }
 
-        // Delay, otherwise the CPU may read back the previous state of the completion flag and skip
-        // waiting.
-        let us_time_estimate = slow_cycles * 1_000_000 / effective_calibration_clock_frequency;
-        ets_delay_us(us_time_estimate);
+        Measurement {
+            rtc_clock,
+            slow_cycles,
+            previous_calibration_clock: current_calib_clock,
+            #[cfg(soc_has_clock_node_timg_function_clock)]
+            function_clock,
+            #[cfg(soc_has_clock_node_timg_function_clock)]
+            previous_function_clock: current_function_clock,
+            #[cfg(timergroup_rc_fast_calibration_tick_enable)]
+            use_rc_fast_calibration_divider,
+            calibration_clock_frequency,
+            #[cfg(esp32)]
+            us_time_estimate: slow_cycles * 1_000_000 / effective_calibration_clock_frequency,
+        }
+    }
+}
 
+/// A running TIMG0 calibration, started by [`RtcClock::start_measurement`].
+#[cfg(soc_has_clock_node_timg_calibration_clock)]
+#[must_use]
+struct Measurement {
+    rtc_clock: TimgCalibrationClockConfig,
+    slow_cycles: u32,
+    previous_calibration_clock: Option<TimgCalibrationClockConfig>,
+    #[cfg(soc_has_clock_node_timg_function_clock)]
+    function_clock: TimgFunctionClockConfig,
+    #[cfg(soc_has_clock_node_timg_function_clock)]
+    previous_function_clock: Option<TimgFunctionClockConfig>,
+    #[cfg(timergroup_rc_fast_calibration_tick_enable)]
+    use_rc_fast_calibration_divider: bool,
+    calibration_clock_frequency: u32,
+    #[cfg(esp32)]
+    us_time_estimate: u32,
+}
+
+#[cfg(soc_has_clock_node_timg_calibration_clock)]
+impl Measurement {
+    /// Waits for the calibration to finish and releases the calibration clocks.
+    ///
+    /// Returns the number of counted XTAL cycles, or 0 if the calibration timed out, and the
+    /// frequency of the calibration clock.
+    fn finish(self, clocks: &mut ClockTree) -> (u32, Rate) {
         #[cfg(esp32)]
-        let mut timeout_us = us_time_estimate;
+        let mut timeout_us = 2 * self.us_time_estimate;
 
         // Wait for the calibration to finish
         let cali_value = loop {
@@ -453,7 +563,7 @@ impl RtcClock {
             #[cfg(esp32)]
             if timeout_us > 0 {
                 timeout_us -= 1;
-                ets_delay_us(1);
+                esp_rom_sys::rom::ets_delay_us(1);
             } else {
                 // Timed out waiting for calibration
                 break 0;
@@ -461,11 +571,31 @@ impl RtcClock {
         };
 
         #[cfg(esp32h4)]
-        let cali_value = if rtc_clock == TimgCalibrationClockConfig::RcSlowClk {
+        let cali_value = if self.rtc_clock == TimgCalibrationClockConfig::RcSlowClk {
             cali_value * property!("timergroup.rc_slow_calibration_multiplier")
         } else {
             cali_value
         };
+
+        let calibration_clock_frequency = Rate::from_hz(self.calibration_clock_frequency);
+        self.stop(clocks);
+
+        (cali_value, calibration_clock_frequency)
+    }
+
+    /// Stops the calibration and releases the calibration clocks.
+    fn stop(self, clocks: &mut ClockTree) {
+        let Self {
+            rtc_clock,
+            previous_calibration_clock,
+            #[cfg(soc_has_clock_node_timg_function_clock)]
+            function_clock,
+            #[cfg(soc_has_clock_node_timg_function_clock)]
+            previous_function_clock,
+            #[cfg(timergroup_rc_fast_calibration_tick_enable)]
+            use_rc_fast_calibration_divider,
+            ..
+        } = self;
 
         TIMG0::regs()
             .rtccalicfg()
@@ -479,7 +609,7 @@ impl RtcClock {
                 .modify(|_, w| w.tick_enable().clear_bit());
         }
 
-        if let Some(calib_clock) = current_calib_clock
+        if let Some(calib_clock) = previous_calibration_clock
             && calib_clock != rtc_clock
         {
             clocks::configure_timg_calibration_clock(clocks, calib_clock);
@@ -488,15 +618,13 @@ impl RtcClock {
 
         #[cfg(soc_has_clock_node_timg_function_clock)]
         {
-            if let Some(func_clock) = current_function_clock
+            if let Some(func_clock) = previous_function_clock
                 && func_clock != function_clock
             {
                 clocks::TimgInstance::Timg0.configure_function_clock(clocks, func_clock);
             }
             clocks::TimgInstance::Timg0.release_function_clock(clocks);
         }
-
-        (cali_value, Rate::from_hz(calibration_clock_frequency))
     }
 }
 
@@ -547,7 +675,7 @@ pub(crate) fn calibrate_rtc_slow_clock() {
 
     // Clock is in order of 30-150kHz.
     const SLOW_CLK_SRC_CAL_CYCLES: u32 = 16;
-    let cal_val = RtcClock::calibrate(slow_clk, SLOW_CLK_SRC_CAL_CYCLES);
+    let cal_val = RtcClock::calibrate(slow_clk, SLOW_CLK_SRC_CAL_CYCLES).finish();
 
     if cal_val == 0 {
         panic!("{:?} calibration failed.", slow_clk);
