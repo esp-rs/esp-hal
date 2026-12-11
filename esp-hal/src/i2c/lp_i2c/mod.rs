@@ -93,13 +93,13 @@ pub use driver::*;
 /// Trait representing the LP_I2C SDA pin.
 pub trait Sda: LpPin + OutputPin + InputPin {
     #[doc(hidden)]
-    fn connect_sda(&self);
+    fn connect_sda(&self, _: crate::private::Internal);
 }
 
 /// Trait representing the LP_I2C SCL pin.
 pub trait Scl: LpPin + OutputPin + InputPin {
     #[doc(hidden)]
-    fn connect_scl(&self);
+    fn connect_scl(&self, _: crate::private::Internal);
 }
 
 // Chips with an LP GPIO matrix can route the LP I2C signals to any LP pin.
@@ -109,7 +109,7 @@ pub trait Scl: LpPin + OutputPin + InputPin {
 for_each_lp_function! {
     (($_signal:ident, LP_GPIOn, $_pin:literal), $gpio:ident, $_af:ident, $_lp_in:tt $_lp_out:tt) => {
         impl Sda for crate::peripherals::$gpio<'_> {
-            fn connect_sda(&self) {
+            fn connect_sda(&self, _: crate::private::Internal) {
                 crate::gpio::lp_io::connect_open_drain_signals(
                     self,
                     crate::gpio::lp_io::LpInputSignal::LP_I2C_SDA,
@@ -119,7 +119,7 @@ for_each_lp_function! {
         }
 
         impl Scl for crate::peripherals::$gpio<'_> {
-            fn connect_scl(&self) {
+            fn connect_scl(&self, _: crate::private::Internal) {
                 crate::gpio::lp_io::connect_open_drain_signals(
                     self,
                     crate::gpio::lp_io::LpInputSignal::LP_I2C_SCL,
@@ -130,19 +130,41 @@ for_each_lp_function! {
     };
 }
 
-/// I2C-specific transmission errors
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// I2C-specific transmission errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
 pub enum Error {
+    /// The device address exceeds the 7-bit address range.
+    AddressInvalid,
     /// The transmission size exceeded the limit.
     TransactionSizeLimitExceeded,
     /// The acknowledgment check failed.
     AckCheckFailed,
-    /// A timeout occurred during transmission.
+    /// A timeout occurred while waiting for the transfer.
     TimeOut,
     /// The arbitration for the bus was lost.
     ArbitrationLost,
+    /// The transfer ended before all bytes were transferred.
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    ExecutionIncomplete,
 }
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::AddressInvalid => "The device address exceeds the 7-bit address range",
+            Self::TransactionSizeLimitExceeded => "The transmission size exceeds the limit",
+            Self::AckCheckFailed => "The acknowledgment check failed",
+            Self::TimeOut => "A timeout occurred while waiting for the transfer",
+            Self::ArbitrationLost => "The arbitration for the bus was lost",
+            #[cfg(lp_i2c_master_version = "rtc_i2c")]
+            Self::ExecutionIncomplete => "The transfer ended before all bytes were transferred",
+        })
+    }
+}
+
+impl core::error::Error for Error {}
 
 #[procmacros::doc_replace(
     "sda" => {
@@ -173,11 +195,16 @@ pub enum Error {
 /// i2c.read(DEVICE_ADDR, 0xaa, &mut data)?;
 /// # {after_snippet}
 /// ```
+#[derive(Debug)]
 pub struct LpI2c<'d> {
     i2c: LP_I2C0<'d>,
     /// LP pin numbers, kept so that the pads can be released when the driver is dropped.
     sda: u8,
     scl: u8,
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    needs_reset: bool,
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    software_timeout: Option<crate::time::Duration>,
 }
 
 impl<'d> LpI2c<'d> {
@@ -220,15 +247,17 @@ impl<'d> LpI2c<'d> {
             i2c,
             sda: sda.lp_number(),
             scl: scl.lp_number(),
+            #[cfg(lp_i2c_master_version = "rtc_i2c")]
+            needs_reset: false,
+            #[cfg(lp_i2c_master_version = "rtc_i2c")]
+            software_timeout: None,
         };
 
         me.init();
 
-        // Configure LP I2C GPIOs
-        // NOTE: We always initialize the SCL pin first, then the SDA pin. This order of
-        // initialization is important to avoid any spurious I2C start conditions on the bus.
-        scl.connect_scl();
-        sda.connect_sda();
+        // Initialize SCL before SDA to avoid spurious START conditions.
+        scl.connect_scl(crate::private::Internal);
+        sda.connect_sda(crate::private::Internal);
 
         me.apply_config(&config)?;
 
@@ -283,7 +312,8 @@ impl<'d> LpI2c<'d> {
     /// Writes `data` to the `register` of the slave with the given `address`.
     ///
     /// The transfer consists of a single write transaction that sends the device address, the
-    /// register address, then `data`.
+    /// register address, then `data`. If `data` is empty, the transfer sends only the device
+    /// address and register address.
     ///
     /// # Examples
     ///
@@ -304,9 +334,22 @@ impl<'d> LpI2c<'d> {
     ///
     /// # Errors
     ///
-    /// [`Error::TransactionSizeLimitExceeded`] when `data` is longer than the driver
-    /// can transfer in a single transaction.
+    /// - [`Error::AddressInvalid`] when `address` exceeds `0x7F`.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::TransactionSizeLimitExceeded`] when `data` is longer than 253 bytes."
+    )]
+    /// - [`Error::AckCheckFailed`] when the slave responds with a NACK.
+    /// - [`Error::TimeOut`] when the transfer times out.
+    /// - [`Error::ArbitrationLost`] when bus arbitration is lost.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::ExecutionIncomplete`] when the controller stops before sending all bytes."
+    )]
     pub fn write(&mut self, address: u8, register: u8, data: &[u8]) -> Result<(), Error> {
+        if address > 0x7f {
+            return Err(Error::AddressInvalid);
+        }
         self.write_bytes(address, register, data)
     }
 
@@ -324,7 +367,7 @@ impl<'d> LpI2c<'d> {
     /// `data`.
     ///
     /// The transfer writes the device address and the register address, then repeats the start
-    /// condition to read `data` back.
+    /// condition to read `data` back. An empty buffer skips the transfer after address validation.
     ///
     /// # Examples
     ///
@@ -346,9 +389,25 @@ impl<'d> LpI2c<'d> {
     ///
     /// # Errors
     ///
-    /// [`Error::TransactionSizeLimitExceeded`] when `data` is longer than the driver
-    /// can transfer in a single transaction.
+    /// - [`Error::AddressInvalid`] when `address` exceeds `0x7F`.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::TransactionSizeLimitExceeded`] when `data` is longer than 255 bytes."
+    )]
+    /// - [`Error::AckCheckFailed`] when the slave responds with a NACK.
+    /// - [`Error::TimeOut`] when the transfer times out.
+    /// - [`Error::ArbitrationLost`] when bus arbitration is lost.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::ExecutionIncomplete`] when the controller stops before receiving all bytes."
+    )]
     pub fn read(&mut self, address: u8, register: u8, data: &mut [u8]) -> Result<(), Error> {
+        if address > 0x7f {
+            return Err(Error::AddressInvalid);
+        }
+        if data.is_empty() {
+            return Ok(());
+        }
         self.read_bytes(address, register, data)
     }
 }

@@ -164,11 +164,9 @@ pub(crate) fn is_digital_pad_held(gpio: u8) -> bool {
     }
 }
 
-// The pad driver bit is part of the digital GPIO peripheral, so this function takes the digital
-// number.
-pub(crate) fn set_open_drain_output(gpio: u8, enable: bool) {
-    crate::peripherals::GPIO::regs()
-        .pin(gpio as usize)
+pub(crate) fn set_open_drain_output(lp: u8, enable: bool) {
+    LP_GPIO::regs()
+        .pin(lp as usize)
         .modify(|_, w| w.pad_driver().bit(enable));
 }
 
@@ -180,7 +178,6 @@ pub(crate) fn reset_pin(lp: u8) {
     while LP_GPIO::regs().clk_en().read().reg_clk_en().bit_is_clear() {}
 
     output_enable(lp, false);
-    // On this chip, each low-power pad has the same digital pin number.
     set_open_drain_output(lp, false);
 
     // Resistors, input enable, the pad's LP function and whether it is muxed to the LP IO at all
