@@ -525,6 +525,7 @@ fn init_rtt_and_disable_watchdogs() {
 
 // Secure Boot ends with these disables. They gate the SHA and RSA clocks and assert the resets.
 // Some ROMs count the enables, so each disable follows an enable.
+#[cfg(not(feature = "serial-test"))]
 fn disable_crypto_like_secure_boot() {
     #[cfg(soc_has_sha)]
     unsafe extern "C" {

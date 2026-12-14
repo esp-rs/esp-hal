@@ -5,8 +5,10 @@
 //!
 //! Not on ESP32: a JTAG adapter pulls MTDI (GPIO12) high, so after a reset the ROM powers the
 //! flash at 1.8 V and can't boot.
+//!
+//! Not on ESP32-C3 and ESP32-P4: their CI boards have no UART bridge.
 
-//% CHIP_FILTER: sleep_deep_sleep && sleep_has_wakeup_source_timer && !esp32
+//% CHIP_FILTER: sleep_deep_sleep && sleep_has_wakeup_source_timer && !esp32 && !esp32c3 && !esp32p4
 //% SERIAL-TEST: true
 //% FEATURES: unstable
 
