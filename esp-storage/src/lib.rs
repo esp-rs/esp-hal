@@ -58,6 +58,8 @@
 //! ## Feature Flags
 #![doc = document_features::document_features!(feature_label = r#"<span class="stab portability"><code>{feature}</code></span>"#)]
 #![doc(html_logo_url = "https://docs.espressif.com/projects/rust/esp-rs-grey-bg.svg")]
+// The crate docs link to `esp_hal::flash`, which doesn't exist without a flash driver.
+#![cfg_attr(not(flash_driver_supported), allow(rustdoc::broken_intra_doc_links))]
 #![cfg_attr(not(all(test, feature = "emulation")), no_std)]
 
 #[macro_use]
