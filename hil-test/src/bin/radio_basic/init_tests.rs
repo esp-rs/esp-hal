@@ -163,4 +163,75 @@ mod init_tests {
 
         drop(wifi);
     }
+
+    #[test]
+    #[cfg(all(soc_has_wifi, not(any(esp32, esp32s2))))]
+    fn test_interrupts_run_while_phy_calibrates(p: Peripherals) {
+        use embassy_time::{Duration, Instant, Timer};
+        use portable_atomic::{AtomicU32, Ordering};
+
+        static LONGEST_GAP_US: AtomicU32 = AtomicU32::new(0);
+
+        #[embassy_executor::task]
+        async fn measure_gaps() {
+            let mut last = Instant::now();
+            loop {
+                Timer::after(Duration::from_millis(1)).await;
+                let now = Instant::now();
+                LONGEST_GAP_US.fetch_max((now - last).as_micros() as u32, Ordering::Relaxed);
+                last = now;
+            }
+        }
+
+        let timg0 = TimerGroup::new(p.TIMG0);
+        esp_rtos::start(timg0.timer0);
+
+        static EXECUTOR: StaticCell<InterruptExecutor<2>> = StaticCell::new();
+        let spawner = EXECUTOR
+            .init(InterruptExecutor::new(p.FROM_CPU_INTR2))
+            .start(Priority::Priority3);
+        spawner.spawn(measure_gaps().unwrap());
+
+        let _controller = esp_radio::wifi::WifiController::new(p.WIFI, Default::default()).unwrap();
+
+        let longest_gap_us = LONGEST_GAP_US.load(Ordering::Relaxed);
+        assert!(
+            longest_gap_us < 20_000,
+            "Interrupts were blocked for {} us",
+            longest_gap_us
+        );
+    }
+
+    #[test]
+    #[cfg(soc_has_wifi)]
+    #[cfg(all(bt_driver_supported, feature = "esp-radio-unstable"))]
+    fn test_radios_in_two_threads_share_calibration_data_loaded_before_the_scheduler(
+        p: Peripherals,
+    ) {
+        use esp_hal::time::Duration;
+        use esp_rtos::{CurrentThreadHandle, thread::ThreadSpawner};
+
+        esp_radio::set_phy_calibration_data(&[0; _]);
+
+        let timg0 = TimerGroup::new(p.TIMG0);
+        esp_rtos::start(timg0.timer0);
+
+        // The Wi-Fi task calibrates the PHY for tens of milliseconds. The BLE thread wakes up
+        // during that time, above the priority of the Wi-Fi task.
+        let priority = esp_radio_rtos_driver::max_task_priority() as usize;
+        let ble = ThreadSpawner::new(8192)
+            .with_priority(priority)
+            .spawn(move || {
+                CurrentThreadHandle::get().delay(Duration::from_millis(10));
+                BleConnector::new(p.BT, Default::default()).is_ok()
+            });
+        let _wifi = esp_radio::wifi::WifiController::new(p.WIFI, Default::default()).unwrap();
+        let (ble_started, _spawner) = ble.join();
+
+        assert!(ble_started);
+        assert!(esp_radio::last_calibration_result().is_some());
+        let mut data = [0; _];
+        esp_radio::phy_calibration_data(&mut data);
+        assert_ne!(data, [0; _]);
+    }
 }
