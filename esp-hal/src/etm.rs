@@ -214,9 +214,11 @@ impl<'d> Channel<'d> {
     ///
     /// # Safety
     ///
-    /// Triggering the task must not cause undefined behavior. For example, a
-    /// GDMA start task can start a transfer into memory that a DMA driver no
-    /// longer owns.
+    /// Triggering the task must not cause undefined behavior while the channel
+    /// is enabled with this task, which lasts until the task is replaced, the
+    /// channel is disabled, or the channel is dropped. For example, a GDMA
+    /// start task can start a transfer into memory that a DMA driver no longer
+    /// owns.
     pub unsafe fn set_task(&mut self, task: Task) {
         unsafe { self.set_task_id(task as u8) };
     }
