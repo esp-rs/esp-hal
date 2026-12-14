@@ -182,6 +182,7 @@ pub fn resolve_release_binary(workspace: &Path, target: &str, artifact_name: &st
 const HARNESS_BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 const HARNESS_READY_MARKER: &str = "[HARNESS-READY]";
 const PROBE_LIST_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(unix)]
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Starts the harness, and starts it once more if that fails. No test has run at that point, and
