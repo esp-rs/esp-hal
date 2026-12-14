@@ -88,6 +88,17 @@ fn emit_linker_scripts(chip: Chip) -> Result<(), Box<dyn Error>> {
         .string("RECLAIMED_MEMORY_START", format!("{:#X}", reclaimed.start))
         .string("RECLAIMED_MEMORY_END", format!("{:#X}", reclaimed.end));
     if chip.is_xtensa() {
+        // A gap section in front of `.text` must not be writable, or GNU ld puts it into one RWX
+        // segment with `.text`. GNU ld gives an empty `NOLOAD` section write permission. Only
+        // `READONLY` drops it, and LLD does not know that keyword. LLD already makes an empty
+        // `NOLOAD` section read-only.
+        let rom_gap_type = if links_with_lld() {
+            "NOLOAD"
+        } else {
+            "READONLY"
+        };
+        renderer.string("ROM_GAP_TYPE", rom_gap_type);
+
         let (irtc, drtc) = if chip == Chip::Esp32s3 {
             ("rtc_fast_seg", "rtc_fast_seg")
         } else {
@@ -114,6 +125,36 @@ fn emit_linker_scripts(chip: Chip) -> Result<(), Box<dyn Error>> {
     renderer.render_dir(format!("ld/{}", chip.name()), &out)?;
 
     Ok(())
+}
+
+/// Returns whether an Xtensa application links with LLD rather than GNU ld.
+///
+/// `-C linker` and `-C linker-flavor` in the rustflags win over the `linker` from Cargo's
+/// configuration. Without either, the Xtensa targets link with GNU ld via GCC.
+fn links_with_lld() -> bool {
+    let rustflags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
+
+    let mut linker = env::var("RUSTC_LINKER").ok();
+    let mut flavor = None;
+    for flag in rustflags
+        .split('\x1f')
+        .map(|flag| flag.strip_prefix("-C").unwrap_or(flag))
+    {
+        if let Some(value) = flag.strip_prefix("linker=") {
+            linker = Some(value.to_string());
+        } else if let Some(value) = flag.strip_prefix("linker-flavor=") {
+            flavor = Some(value.to_string());
+        }
+    }
+
+    if let Some(flavor) = flavor {
+        return flavor.contains("lld");
+    }
+    linker.is_some_and(|linker| {
+        PathBuf::from(linker)
+            .file_stem()
+            .is_some_and(|stem| stem.to_string_lossy().contains("lld"))
+    })
 }
 
 /// Returns the RAM that the 2nd-stage bootloader uses, and that the application can reclaim after
