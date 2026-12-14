@@ -628,10 +628,12 @@ mod interrupt_spi_dma {
 
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
                 let config = config.with_clock_source(cfg_select! {
-                    any(esp32p4, esp32s31) => esp_hal::spi::master::ClockSource::new(
-                        esp_hal::clock::ll::SpiFunctionClockSclk::Xtal,
-                        0,
-                    ),
+                    any(esp32p4, esp32s31, spi_master_has_clk_pre_div) => {
+                        esp_hal::spi::master::ClockSource::new(
+                            esp_hal::clock::ll::SpiFunctionClockSclk::Xtal,
+                            0,
+                        )
+                    }
                     _ => esp_hal::spi::master::ClockSource::Xtal,
                 });
 

@@ -103,11 +103,13 @@ system_clocks = { clock_tree = [
         ], div_num = "0 .. 0x100" } },
     ] },
     { group = "SPI", clocks = [
-        { name = "FUNCTION_CLOCK", type = "mux", variants = [
+        # PCR.spi2_clkm_conf: spi2_clkm_sel selects the source, then spi2_clkm_div_num divides it
+        # into the SPI master functional clock (at most 80 MHz).
+        { name = "FUNCTION_CLOCK", type = "generic", output = "sclk / (div_num + 1)", reject = "sclk / (div_num + 1) > 80_000_000", params = { sclk = [
             { name = "XTAL",      outputs = "XTAL_CLK" },
             { name = "PLL_F160M", outputs = "PLL_F160M", default = true },
             { name = "RC_FAST",   outputs = "RC_FAST_CLK" },
-        ] },
+        ], div_num = "0 .. 0x100" } },
     ] },
     # Flash and PSRAM share the MSPI controller and its clocks.
     { group = "MSPI", clocks = [
