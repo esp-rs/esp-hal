@@ -462,13 +462,11 @@ jobs:
             esp-log
             esp-metadata
             esp-phy
-            esp-println
             esp-radio
             esp-radio-rtos-driver
             esp-riscv-rt
             esp-rom-sys
             esp-rtos
-            esp-storage
             esp-sync
             examples
             extras
