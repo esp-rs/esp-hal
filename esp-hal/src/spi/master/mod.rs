@@ -510,9 +510,14 @@ impl Config {
     }
 
     fn clock_source_freq_hz(&self) -> Rate {
-        Rate::from_hz(
-            crate::soc::clocks::SpiInstance::function_clock_source_frequency(self.clock_source),
-        )
+        Rate::from_hz(cfg_select! {
+            soc_clock_node_spi_function_clock_is_configurable => {
+                crate::soc::clocks::SpiInstance::function_clock_config_frequency(self.clock_source)
+            }
+            _ => {
+                crate::soc::clocks::SpiInstance::function_clock_source_frequency(self.clock_source)
+            }
+        })
     }
 
     fn recalculate(&self) -> Result<u32, ConfigError> {
