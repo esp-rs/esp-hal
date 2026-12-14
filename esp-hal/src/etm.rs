@@ -276,12 +276,8 @@ impl<'d> Channel<'d> {
     /// Connects the event to the task and enables the channel.
     ///
     /// Returns an [`EtmConfiguredChannel`] that keeps the channel enabled until
-    /// it is dropped.
-    pub fn setup<'a, E, T>(
-        mut self,
-        event: &'a E,
-        task: &'a T,
-    ) -> EtmConfiguredChannel<'a, 'd, E, T>
+    /// it is dropped. The event and the task stay borrowed until then.
+    pub fn setup<E, T>(mut self, event: &'d E, task: &'d T) -> EtmConfiguredChannel<'d>
     where
         E: EtmEvent,
         T: EtmTask,
@@ -291,11 +287,7 @@ impl<'d> Channel<'d> {
         unsafe { self.set_task_id(task.id()) };
         self.enable();
 
-        EtmConfiguredChannel {
-            _channel: self,
-            _event: event,
-            _task: task,
-        }
+        EtmConfiguredChannel { _channel: self }
     }
 
     fn index(&self) -> usize {
@@ -313,15 +305,10 @@ impl Drop for Channel<'_> {
 /// A readily configured channel.
 ///
 /// The channel is enabled and event and task are configured.
-#[non_exhaustive]
-pub struct EtmConfiguredChannel<'a, 'd, E, T>
-where
-    E: EtmEvent,
-    T: EtmTask,
-{
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct EtmConfiguredChannel<'d> {
     _channel: Channel<'d>,
-    _event: &'a E,
-    _task: &'a T,
 }
 
 #[doc(hidden)]
