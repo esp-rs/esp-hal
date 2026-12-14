@@ -40,7 +40,7 @@ impl CpuClock {
         xtal_clk: None,
         hp_root_clk: Some(HpRootClkConfig::Pll96),
         cpu_clk: Some(CpuClkConfig::new(0)),
-        ahb_clk: Some(AhbClkConfig::new(0)),
+        ahb_clk: Some(AhbClkConfig::new(2)),
         apb_clk: Some(ApbClkConfig::new(0)),
         crypto_clk: Some(CryptoClkConfig::PllF96m),
         iomux_function_clock: Some(IomuxFunctionClockConfig::PllF48m),
