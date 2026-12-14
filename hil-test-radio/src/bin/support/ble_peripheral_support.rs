@@ -13,12 +13,10 @@ use embassy_time::{Duration, Timer};
 use esp_hal::{clock::CpuClock, timer::timg::TimerGroup};
 use esp_radio::ble::controller::BleConnector;
 use hil_test as _;
-use semihosting as _;
 use trouble_host::prelude::*;
 
 extern crate alloc;
 
-const PERIPHERAL_ADDRESS: [u8; 6] = [0xff, 0x48, 0x49, 0x4c, 0x42, 0xff];
 const DEVICE_NAME: &str = "HIL BAS";
 const INITIAL_BATTERY_LEVEL: u8 = 12;
 
@@ -67,11 +65,9 @@ async fn main(_spawner: Spawner) {
 }
 
 async fn run_peripheral(controller: ExternalController<BleConnector<'static>, 1>) {
-    let address = Address::random(PERIPHERAL_ADDRESS);
-
     let mut resources: HostResources<DefaultPacketPool, 1, 2> = HostResources::new();
     let stack = trouble_host::new(controller, &mut resources)
-        .set_random_address(address)
+        .set_random_address(Address::random(hil_test::ble::PERIPHERAL_ADDRESS))
         .register_l2cap_spsm(hil_test::ble::L2CAP_PSM)
         .build();
     let mut peripheral = stack.peripheral();

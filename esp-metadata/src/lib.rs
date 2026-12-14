@@ -54,9 +54,11 @@ pub fn input_hash(workspace: &Path) -> Result<String> {
     for file in files {
         let relative = file.strip_prefix(&root).unwrap();
         hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
-        hasher.update(
-            std::fs::read(&file).with_context(|| format!("Failed to read {}", file.display()))?,
-        );
+        // Git checks text files out as CRLF on Windows. That is not a metadata change.
+        let contents = std::fs::read_to_string(&file)
+            .with_context(|| format!("Failed to read {}", file.display()))?
+            .replace("\r\n", "\n");
+        hasher.update(contents.as_bytes());
     }
 
     Ok(format!("{:x}", hasher.finalize()))
@@ -80,9 +82,13 @@ fn load_device_config(relative_path: &str) -> Config {
         })
         .unwrap();
 
-    let config: Config = toml::from_str(&content)
+    let mut config: Config = toml::from_str(&content)
         .with_context(|| format!("Failed to parse device configuration: {}", path.display()))
         .unwrap();
+
+    if let Some(dma) = config.device.peri_config.dma.as_mut() {
+        dma.engines.set_psram_max_burst(dma.psram_max_burst);
+    }
 
     config
         .validate()
@@ -516,6 +522,7 @@ impl Config {
             dma.engines
                 .validate_mem2mem(dma.mem2mem_requires_peripheral)?;
             dma.engines.validate_psram(dma.psram_max_burst)?;
+            dma.engines.validate_bursts()?;
         }
 
         if let Some(adc) = &self.device.peri_config.adc
@@ -850,7 +857,7 @@ This pin may be available with certain limitations. Check your hardware to make 
         }
 
         if let Some(dma) = self.device.peri_config.dma.as_ref() {
-            for engine in dma.engines.0.iter() {
+            for engine in dma.engines.engines.iter() {
                 for channel in engine.channels.iter() {
                     let ch_name = format_ident!("{}", channel.name);
                     let singleton_doc = format!("{} peripheral singleton", channel.name);
@@ -942,6 +949,20 @@ This pin may be available with certain limitations. Check your hardware to make 
             }
         }
 
+        if let Some(sdmmc) = self.device.peri_config.sdmmc.as_ref()
+            && sdmmc.support_status.is_supported()
+        {
+            for index in 0..sdmmc.slot_config.len() {
+                let name = format_ident!("SDMMC_SLOT{index}");
+                let singleton_doc = format!("SDMMC slot {index}.");
+                let tokens = quote! {
+                    #[doc = #singleton_doc] #name <= virtual ()
+                };
+                all_peripherals.push(quote! { @peri_type #tokens (unstable) });
+                singleton_peripherals.push(unstable_singleton(&quote! {}, &name));
+            }
+        }
+
         if let Some(rmt) = self.device.peri_config.rmt.as_ref()
             && rmt.support_status.is_supported()
         {
@@ -1013,7 +1034,7 @@ This pin may be available with certain limitations. Check your hardware to make 
         }
 
         if let Some(dma) = self.device.peri_config.dma.as_ref() {
-            for engine in dma.engines.0.iter() {
+            for engine in dma.engines.engines.iter() {
                 use convert_case::{Case, Casing};
                 let channel = engine.name.from_case(Case::Snake).to_case(Case::Pascal);
                 let any_channel = format_ident!("{channel}Channel");
@@ -1629,6 +1650,11 @@ pub fn generate_lib_rs() -> TokenStream {
 
         #[cfg(any(feature = "build-script", docsrs))]
         include!( "_build_script_utils.rs");
+
+        #[cfg(feature = "build-script")]
+        mod linker_scripts;
+        #[cfg(feature = "build-script")]
+        pub use linker_scripts::LinkerScriptRenderer;
     }
 }
 

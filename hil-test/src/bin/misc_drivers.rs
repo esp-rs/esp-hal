@@ -141,13 +141,16 @@ mod tsens {
         assert_eq!(base.range(), MeasurementRange::Minus10To80C);
         let mut sensor = TemperatureSensor::new(p.TSENS, base).unwrap();
         let baseline = sensor.get_temperature().to_uncalibrated_celsius();
+        let minus40_hundredths: u16 =
+            esp_metadata_generated::property!("temp_sensor.minus40_to_20c_offset");
+        let minus40_offset = f32::from(minus40_hundredths) / 100.0;
         for _ in 0..4 {
             for (range, offset) in [
-                (MeasurementRange::Minus40To20C, 2i8),
-                (MeasurementRange::Minus30To50C, 1),
-                (MeasurementRange::Minus10To80C, 0),
-                (MeasurementRange::Plus20To100C, -1),
-                (MeasurementRange::Plus50To125C, -2),
+                (MeasurementRange::Minus40To20C, minus40_offset),
+                (MeasurementRange::Minus30To50C, 1.0),
+                (MeasurementRange::Minus10To80C, 0.0),
+                (MeasurementRange::Plus20To100C, -1.0),
+                (MeasurementRange::Plus50To125C, -2.0),
             ] {
                 let config = base.with_range(range);
                 sensor.apply_config(&config).unwrap();
@@ -158,7 +161,7 @@ mod tsens {
                 sensor.apply_config(&config).unwrap();
                 let sample = sensor.get_temperature();
                 let expected_count =
-                    (baseline + f32::from(offset) * 27.88 - ADC_ZERO_CELSIUS) / ADC_STEP_CELSIUS;
+                    (baseline + offset * 27.88 - ADC_ZERO_CELSIUS) / ADC_STEP_CELSIUS;
                 if (2.0..=253.0).contains(&expected_count) {
                     assert!(
                         (sample.to_uncalibrated_celsius() - baseline).abs()
@@ -760,6 +763,44 @@ mod ledc {
         // 20 ms at 1 kHz is 20 rising edges.
         hil_test::assert!((19..=21).contains(&edges), "counted {} edges", edges);
     }
+
+    #[test]
+    fn fade_with_equal_pwm_duties_sets_duty_immediately(ctx: Context<'static>) {
+        let mut ledc = Ledc::new(ctx.ledc);
+        ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
+
+        let mut timer0 = ledc.timer::<LowSpeed>(timer::Number::Timer0);
+        timer0
+            .configure(timer::config::Config {
+                duty: timer::config::Duty::Duty4Bit,
+                clock_source: timer::LSClockSource::APBClk,
+                frequency: Rate::from_khz(20),
+            })
+            .unwrap();
+
+        let mut channel0 = ledc.channel(channel::Number::Channel0, ctx.output);
+        channel0
+            .configure(channel::config::Config {
+                timer: &timer0,
+                duty_pct: 100,
+                drive_mode: DriveMode::PushPull,
+            })
+            .unwrap();
+
+        let input = Input::new(ctx.input, InputConfig::default().with_pull(Pull::Down));
+        let delay = esp_hal::delay::Delay::new();
+        for end_duty in [0, 1] {
+            channel0.set_duty(100).unwrap();
+            delay.delay_micros(200);
+            hil_test::assert!(input.is_high());
+
+            // Both 0% and 1% map to a raw duty of zero at 4-bit resolution.
+            channel0.start_duty_fade(0, end_duty, 100).unwrap();
+            delay.delay_micros(200);
+            hil_test::assert!(input.is_low());
+            hil_test::assert!(!channel0.is_duty_fade_running());
+        }
+    }
 }
 
 #[cfg(systimer_driver_supported)]
@@ -773,14 +814,14 @@ mod systimer {
         Blocking,
         delay::Delay,
         handler,
-        time::Duration,
+        time::{Duration, Instant},
         timer::{
             OneShotTimer,
             PeriodicTimer,
             systimer::{Alarm, SystemTimer, Unit},
         },
     };
-    use portable_atomic::{AtomicUsize, Ordering};
+    use portable_atomic::{AtomicBool, AtomicUsize, Ordering};
 
     static ALARM_TARGET: Mutex<RefCell<Option<OneShotTimer<'static, Blocking>>>> =
         Mutex::new(RefCell::new(None));
@@ -790,6 +831,7 @@ mod systimer {
     struct Context {
         alarm0: Alarm<'static>,
         alarm1: Alarm<'static>,
+        alarm2: Alarm<'static>,
     }
 
     #[handler(priority = esp_hal::interrupt::Priority::min())]
@@ -853,6 +895,7 @@ mod systimer {
         Context {
             alarm0: systimer.alarm0,
             alarm1: systimer.alarm1,
+            alarm2: systimer.alarm2,
         }
     }
 
@@ -912,6 +955,71 @@ mod systimer {
 
         // We'll end the test in the interrupt handler.
         loop {}
+    }
+
+    static ALARM_START: Mutex<RefCell<Option<OneShotTimer<'static, Blocking>>>> =
+        Mutex::new(RefCell::new(None));
+    static ARMED: AtomicBool = AtomicBool::new(false);
+
+    #[handler(priority = esp_hal::interrupt::Priority::min())]
+    fn stop_target_alarm() {
+        let armed = ARMED.swap(false, Ordering::Relaxed);
+        critical_section::with(|cs| {
+            let mut alarm = ALARM_TARGET.borrow_ref_mut(cs);
+            let alarm = alarm.as_mut().unwrap();
+            alarm.clear_interrupt();
+            alarm.stop();
+            let mut start = ALARM_START.borrow_ref_mut(cs);
+            let start = start.as_mut().unwrap();
+            start.schedule(Duration::from_micros(40)).unwrap();
+        });
+        hil_test::assert!(armed, "a stopped alarm fired");
+        COUNTER.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[handler(priority = esp_hal::interrupt::Priority::min())]
+    fn start_target_alarm() {
+        let armed = ARMED.swap(true, Ordering::Relaxed);
+        critical_section::with(|cs| {
+            let mut start = ALARM_START.borrow_ref_mut(cs);
+            start.as_mut().unwrap().clear_interrupt();
+            let mut alarm = ALARM_TARGET.borrow_ref_mut(cs);
+            let alarm = alarm.as_mut().unwrap();
+            alarm.schedule(Duration::from_micros(10)).unwrap();
+        });
+        hil_test::assert!(!armed, "a started alarm did not fire");
+    }
+
+    // Fails if thread code that resets an alarm writes back the enable bit of an alarm that an
+    // interrupt handler starts or stops at the same time.
+    #[test]
+    fn alarm_fires_once_per_start_during_resets(ctx: Context) {
+        let mut alarm0 = OneShotTimer::new(ctx.alarm0);
+        let mut alarm1 = OneShotTimer::new(ctx.alarm1);
+        let mut alarm2 = OneShotTimer::new(ctx.alarm2);
+
+        critical_section::with(|cs| {
+            alarm0.set_interrupt_handler(stop_target_alarm);
+            alarm0.listen();
+            alarm1.set_interrupt_handler(start_target_alarm);
+            alarm1.listen();
+            alarm1.schedule(Duration::from_micros(40)).unwrap();
+
+            ALARM_TARGET.borrow_ref_mut(cs).replace(alarm0);
+            ALARM_START.borrow_ref_mut(cs).replace(alarm1);
+        });
+
+        // A critical section around this `schedule` would hide the fault.
+        let end = Instant::now() + Duration::from_millis(100);
+        while Instant::now() < end {
+            alarm2.schedule(Duration::from_secs(1)).unwrap();
+        }
+        let count = COUNTER.load(Ordering::Relaxed);
+        Delay::new().delay_ms(1);
+        hil_test::assert!(
+            COUNTER.load(Ordering::Relaxed) > count,
+            "the alarms stopped"
+        );
     }
 
     #[test]
@@ -1290,6 +1398,21 @@ mod lp_timekeeping {
             "RTC only advanced by {:?}",
             rtc_duration
         );
+
+        // Each gap spans several RTC ticks on every chip, so each read must be newer than the
+        // previous one. The varying gap moves the read across the slow-clock period.
+        let mut seed = 1u32;
+        let mut previous = rtc.time_since_power_up();
+        for _ in 0..2000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let gap = Duration::from_micros(50 + (seed >> 28) as u64);
+            let start = Instant::now();
+            while start.elapsed() < gap {}
+
+            let now = rtc.time_since_power_up();
+            assert!(now > previous, "stale RTC read: {:?}", now);
+            previous = now;
+        }
     }
 }
 
@@ -1374,6 +1497,51 @@ mod assist_debug {
     }
 }
 
+#[cfg(sdmmc_has_gpio_matrix)]
+#[embedded_test::tests(default_timeout = 3)]
+mod sdmmc_slot_drop {
+    use esp_hal::{
+        gpio::{OutputSignal, Pin},
+        peripherals::GPIO,
+        sdmmc::{Config, SdHostController, SlotConfig},
+    };
+
+    fn is_plain_gpio_output(pin: u8) -> bool {
+        GPIO::regs()
+            .func_out_sel_cfg(pin as usize)
+            .read()
+            .out_sel()
+            .bits()
+            == OutputSignal::GPIO as _
+    }
+
+    #[test]
+    fn dropped_slot_disconnects_its_pins() {
+        let peripherals = esp_hal::init(esp_hal::Config::default());
+
+        let (mut cmd, _) = hil_test::common_test_pins!(peripherals);
+        let cmd_pin = cmd.number();
+
+        let controller = SdHostController::new(peripherals.SDHOST, Config::default()).unwrap();
+        // Slot 1 uses the GPIO matrix on each chip that has one.
+        let mut slot_peri = peripherals.SDMMC_SLOT1;
+        let slot = controller
+            .slot(slot_peri.reborrow(), SlotConfig::default())
+            .with_cmd(cmd.reborrow());
+        assert!(!is_plain_gpio_output(cmd_pin));
+
+        core::mem::drop(slot);
+        assert!(is_plain_gpio_output(cmd_pin));
+
+        let slot = controller
+            .slot(slot_peri.reborrow(), SlotConfig::default())
+            .with_cmd(cmd.reborrow());
+        assert!(!is_plain_gpio_output(cmd_pin));
+        core::mem::drop(slot);
+        assert!(is_plain_gpio_output(cmd_pin));
+    }
+}
+
 #[cfg(esp32p4)]
 #[embedded_test::tests(default_timeout = 10, executor = hil_test::Executor::new())]
 mod sdmmc {
@@ -1430,8 +1598,10 @@ mod sdmmc {
             SdHostController::new(peripherals.SDHOST, Config::default()).unwrap()
         );
         let slot = controller
-            .slot::<0>(SlotConfig::default().with_input_delay_phase(DelayPhase::_0))
-            .unwrap()
+            .slot(
+                peripherals.SDMMC_SLOT0,
+                SlotConfig::default().with_input_delay_phase(DelayPhase::_0),
+            )
             .with_clk(peripherals.GPIO43)
             .with_cmd(peripherals.GPIO44)
             .with_data0(peripherals.GPIO39)

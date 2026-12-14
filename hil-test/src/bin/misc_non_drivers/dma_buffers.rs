@@ -9,8 +9,11 @@ mod tests {
     use defmt::*;
     use esp_hal::{
         dma::{
+            BurstSize,
+            DmaAlignmentError,
             DmaBufError,
             DmaDescriptor,
+            DmaRxBuf,
             DmaRxBuffer,
             DmaRxStreamBuf,
             DmaRxStreamBufView,
@@ -18,10 +21,13 @@ mod tests {
             DmaTxStreamBuf,
             DmaTxStreamBufView,
             Owner,
+            max_compatible_chunk_size,
         },
-        dma_rx_stream_buffer,
-        dma_tx_stream_buffer,
+        dma_rx_buffer,
+        dma_tx_buffer,
     };
+
+    use crate::dma_pool::dma_buffer;
 
     fn chunk_size(descriptors: &[DmaDescriptor]) -> usize {
         descriptors[0].size()
@@ -42,14 +48,13 @@ mod tests {
         descriptors[descriptor_index].set_owner(Owner::Cpu);
     }
 
-    // Having a single wrapper function means we don't allocate the static buffer multiple times.
     fn with_rx_stream_buffer(f: impl FnOnce(DmaRxStreamBuf)) {
-        let buf = dma_rx_stream_buffer!(BUFFER_SIZE, CHUNK_SIZE);
-        f(buf)
+        let (buffer, descriptors) = dma_buffer(BUFFER_SIZE, CHUNK_SIZE);
+        f(DmaRxStreamBuf::new(descriptors, buffer).unwrap())
     }
     fn with_tx_stream_buffer(f: impl FnOnce(DmaTxStreamBuf)) {
-        let buf = dma_tx_stream_buffer!(BUFFER_SIZE, CHUNK_SIZE);
-        f(buf)
+        let (buffer, descriptors) = dma_buffer(BUFFER_SIZE, CHUNK_SIZE);
+        f(DmaTxStreamBuf::new(descriptors, buffer).unwrap())
     }
 
     fn with_rx_view(initial_data: &[u8], eof: bool, f: impl FnOnce(DmaRxStreamBufView)) {
@@ -115,6 +120,48 @@ mod tests {
     }
 
     #[test]
+    #[should_panic]
+    fn test_dma_rx_buf_min_burst_set_length_keeps_alignment() {
+        let (buffer, descriptors) =
+            dma_buffer(256, max_compatible_chunk_size(Some(BurstSize::Size64)));
+        let mut buf = DmaRxBuf::new_with_min_burst(descriptors, buffer, BurstSize::Size64).unwrap();
+        buf.set_length(200);
+    }
+
+    #[test]
+    fn test_dma_buf_macro_burst_alignment() {
+        // A buffer from the macro is aligned to the minimum burst, and guarantees it.
+        let mut rx_buf = dma_rx_buffer!(256, burst = Size64).unwrap();
+        core::assert!((rx_buf.as_slice().as_ptr() as usize).is_multiple_of(64));
+        core::assert_eq!(rx_buf.prepare().burst_align, Some(BurstSize::Size64));
+
+        // Transmit buffers need no aligned length.
+        let mut tx_buf = dma_tx_buffer!(200, burst = Size64).unwrap();
+        core::assert!((tx_buf.as_slice().as_ptr() as usize).is_multiple_of(64));
+        core::assert_eq!(tx_buf.prepare().burst_align, Some(BurstSize::Size64));
+    }
+
+    #[test]
+    fn test_dma_rx_buf_min_burst_rejects_unaligned_length() {
+        let (buffer, descriptors) =
+            dma_buffer(200, max_compatible_chunk_size(Some(BurstSize::Size64)));
+        match DmaRxBuf::new_with_min_burst(descriptors, buffer, BurstSize::Size64) {
+            Err(DmaBufError::InvalidAlignment(DmaAlignmentError::Size)) => (),
+            _ => core::panic!("expected InvalidAlignment(Size)"),
+        }
+    }
+
+    // Without a minimum burst, a receive length that is not a multiple of 4 guarantees no burst
+    // alignment. The ESP32 needs word-aligned receive buffers.
+    #[test]
+    #[cfg(not(esp32))]
+    fn test_dma_rx_buf_unaligned_length_has_no_burst_alignment() {
+        let (buffer, descriptors) = dma_buffer(255, max_compatible_chunk_size(None));
+        let mut rx_buf = DmaRxBuf::new(descriptors, buffer).unwrap();
+        core::assert_eq!(rx_buf.prepare().burst_align, None);
+    }
+
+    #[test]
     fn test_dma_rx_stream_buf_new() {
         with_rx_stream_buffer(|buf| {
             let (descriptors, buffer) = buf.split();
@@ -136,16 +183,44 @@ mod tests {
 
     #[test]
     fn test_dma_rx_stream_buf_insufficient_descriptors_require_at_least_4() {
-        let (buffer, descriptors) = esp_hal::dma_buffers_impl!(BUFFER_SIZE, CHUNK_SIZE * 2);
+        let (buffer, descriptors) = dma_buffer(BUFFER_SIZE, CHUNK_SIZE * 2);
         match DmaRxStreamBuf::new(descriptors, buffer) {
             Err(DmaBufError::InsufficientDescriptors) => (),
             _ => core::panic!("expected InsufficientDescriptors"),
         }
     }
 
+    fn assert_descriptors_cover_the_buffer(buf: DmaRxStreamBuf) {
+        let (descriptors, buffer) = buf.split();
+        let mut next = buffer.as_ptr();
+        for desc in descriptors.iter() {
+            hil_test::assert_eq!(desc.buffer.cast_const(), next);
+            hil_test::assert!(desc.size() <= 4095);
+            next = next.wrapping_add(desc.size());
+        }
+        hil_test::assert_eq!(next, buffer.as_ptr_range().end);
+    }
+
+    #[test]
+    fn test_dma_rx_stream_buf_descriptors_cover_the_buffer() {
+        // Chunk size 7 yields 6 descriptors. 40 is not a multiple of 6.
+        let (buffer, descriptors) = dma_buffer(40, 7);
+        hil_test::assert_eq!(descriptors.len(), 6);
+        assert_descriptors_cover_the_buffer(DmaRxStreamBuf::new(descriptors, buffer).unwrap());
+    }
+
+    #[test]
+    fn test_dma_rx_stream_buf_descriptors_stay_within_4095_bytes() {
+        // Chunk size 4091 yields 4 descriptors. At a 4-byte alignment, putting the
+        // excess on the last descriptor makes that descriptor 4100 bytes.
+        let (buffer, descriptors) = dma_buffer(16364, 4091);
+        hil_test::assert_eq!(descriptors.len(), 4);
+        assert_descriptors_cover_the_buffer(DmaRxStreamBuf::new(descriptors, buffer).unwrap());
+    }
+
     #[test]
     fn test_dma_tx_stream_buf_insufficient_descriptors_require_at_least_4() {
-        let (buffer, descriptors) = esp_hal::dma_buffers_impl!(BUFFER_SIZE, CHUNK_SIZE * 2);
+        let (buffer, descriptors) = dma_buffer(BUFFER_SIZE, CHUNK_SIZE * 2);
         match DmaTxStreamBuf::new(descriptors, buffer) {
             Err(DmaBufError::InsufficientDescriptors) => (),
             _ => core::panic!("expected InsufficientDescriptors"),
@@ -414,17 +489,18 @@ mod tests {
 
     #[test]
     fn test_dma_tx_stream_buf_prefill() {
-        let mut buf = dma_tx_stream_buffer!(BUFFER_SIZE, CHUNK_SIZE);
-        buf.push(&[0xffu8; CHUNK_SIZE * 2]);
+        with_tx_stream_buffer(|mut buf| {
+            buf.push(&[0xffu8; CHUNK_SIZE * 2]);
 
-        buf.prepare();
+            buf.prepare();
 
-        let (descriptors, _buffer) = buf.split();
-        core::assert!(matches!(descriptors[0].owner(), Owner::Dma));
-        core::assert!(matches!(descriptors[1].owner(), Owner::Dma));
-        // Unused descriptors stay CPU-owned so they can be filled before DMA sees them.
-        core::assert!(matches!(descriptors[2].owner(), Owner::Cpu));
-        core::assert!(matches!(descriptors[3].owner(), Owner::Cpu));
+            let (descriptors, _buffer) = buf.split();
+            core::assert!(matches!(descriptors[0].owner(), Owner::Dma));
+            core::assert!(matches!(descriptors[1].owner(), Owner::Dma));
+            // Unused descriptors stay CPU-owned so they can be filled before DMA sees them.
+            core::assert!(matches!(descriptors[2].owner(), Owner::Cpu));
+            core::assert!(matches!(descriptors[3].owner(), Owner::Cpu));
+        })
     }
 
     #[test]

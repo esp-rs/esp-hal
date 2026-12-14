@@ -7,15 +7,17 @@ rust-version = "1.100"
 [[bin]]
 name = "{{ project_name }}"
 path = "./src/bin/main.rs"
-#%if option("embedded-test")
 test = false
+bench = false
+
+[lib]
+test = false
+bench = false
+#%if option("embedded-test")
 
 [[test]]
 name    = "hello_test"
 harness = false
-
-[lib]
-test = false
 #%endif
 
 [dependencies]

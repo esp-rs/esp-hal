@@ -33,73 +33,47 @@ pub(crate) mod xtal32k;
 #[cfg(soc_has_usb_device)]
 pub(crate) mod usb_phy;
 
+/// Applies the CPU root clock and the CPU and bus dividers that the registers already hold.
+///
+/// The bus can stop when that combination is not valid.
 #[cfg(soc_has_bus_clock_update)]
-mod bus_clock_update {
-    use core::sync::atomic::{AtomicBool, Ordering};
+pub(crate) fn update_bus_clocks() {
+    cfg_select! {
+        soc_has_hp_sys_clkrst => {
+            use crate::peripherals::HP_SYS_CLKRST;
 
-    static DEFERRED: AtomicBool = AtomicBool::new(false);
-
-    /// Applies the new CPU root clock and the new CPU and bus clock dividers.
-    ///
-    /// Inside [`with_single_bus_clock_update`], this function does nothing. The bus can stop if
-    /// the new combination is not valid.
-    pub(crate) fn update_bus_clocks() {
-        if DEFERRED.load(Ordering::Relaxed) {
-            return;
-        }
-
-        cfg_select! {
-            soc_has_hp_sys_clkrst => {
-                use crate::peripherals::HP_SYS_CLKRST;
-
-                HP_SYS_CLKRST::regs()
-                    .root_clk_ctrl0()
-                    .modify(|_, w| w.soc_clk_div_update().set_bit());
-                while HP_SYS_CLKRST::regs()
-                    .root_clk_ctrl0()
-                    .read()
-                    .soc_clk_div_update()
-                    .bit_is_set()
-                {
-                    core::hint::spin_loop();
-                }
-            }
-            _ => {
-                use crate::peripherals::PCR;
-
-                PCR::regs()
-                    .bus_clk_update()
-                    .write(|w| w.bus_clock_update().set_bit());
-                while PCR::regs()
-                    .bus_clk_update()
-                    .read()
-                    .bus_clock_update()
-                    .bit_is_set()
-                {
-                    core::hint::spin_loop();
-                }
+            HP_SYS_CLKRST::regs()
+                .root_clk_ctrl0()
+                .modify(|_, w| w.soc_clk_div_update().set_bit());
+            while HP_SYS_CLKRST::regs()
+                .root_clk_ctrl0()
+                .read()
+                .soc_clk_div_update()
+                .bit_is_set()
+            {
+                core::hint::spin_loop();
             }
         }
+        _ => {
+            use crate::peripherals::PCR;
 
-        // `ets_delay_us` counts CPU cycles, so the ROM must know the CPU frequency.
-        esp_rom_sys::rom::ets_update_cpu_frequency_rom(
-            super::clocks::cpu_clk_frequency() / 1_000_000,
-        );
+            PCR::regs()
+                .bus_clk_update()
+                .write(|w| w.bus_clock_update().set_bit());
+            while PCR::regs()
+                .bus_clk_update()
+                .read()
+                .bus_clock_update()
+                .bit_is_set()
+            {
+                core::hint::spin_loop();
+            }
+        }
     }
 
-    /// Runs `f`, then applies all clock changes of `f` with one bus clock update.
-    ///
-    /// Separate updates can apply an intermediate combination that overclocks a bus.
-    pub(crate) fn with_single_bus_clock_update(f: impl FnOnce()) {
-        DEFERRED.store(true, Ordering::Relaxed);
-        f();
-        DEFERRED.store(false, Ordering::Relaxed);
-        update_bus_clocks();
-    }
+    // `ets_delay_us` counts CPU cycles, so the ROM must know the CPU frequency.
+    esp_rom_sys::rom::ets_update_cpu_frequency_rom(clocks::cpu_clk_frequency() / 1_000_000);
 }
-
-#[cfg(soc_has_bus_clock_update)]
-pub(crate) use bus_clock_update::{update_bus_clocks, with_single_bus_clock_update};
 
 /// Lets the hardware lower APB_CLK while the APB bus is idle.
 #[cfg(soc_has_apb_frequency_reduction)]
@@ -198,17 +172,38 @@ pub(crate) fn addr_in_range(addr: usize, range: Range<usize>) -> bool {
     range.contains(&addr)
 }
 
+// With code in PSRAM, `.init.rust` stays in flash, outside the link check on `.init`: `hal_main`
+// calls `.text` after the copy.
 #[cfg(feature = "rt")]
 #[cfg(riscv)]
 #[unsafe(export_name = "hal_main")]
+#[unsafe(link_section = ".init.rust")]
 fn hal_main(a0: usize, a1: usize, a2: usize) -> ! {
+    unsafe { setup_stack_guard() };
+    #[cfg(code_in_psram)]
+    crate::psram::code_in_psram::start();
+    start_main(a0, a1, a2)
+}
+
+/// The rest of `hal_main`. With code in PSRAM, it is the first function that runs from PSRAM.
+#[cfg(feature = "rt")]
+#[cfg(riscv)]
+#[cfg_attr(code_in_psram, inline(never))]
+#[cfg_attr(not(code_in_psram), inline(always))]
+fn start_main(a0: usize, a1: usize, a2: usize) -> ! {
     unsafe extern "Rust" {
         // This symbol will be provided by the user via `#[entry]`
         fn main(a0: usize, a1: usize, a2: usize) -> !;
     }
 
+    #[cfg(code_in_psram)]
+    {
+        crate::psram::code_in_psram::unmap_flash();
+        // The interrupt handlers are in `.text`, so the trap vector is `_pre_init_trap` until here.
+        crate::interrupt::setup_interrupts();
+    }
+
     unsafe {
-        setup_stack_guard();
         __esp_bootloader_init();
         main(a0, a1, a2);
     }
@@ -255,8 +250,14 @@ mod xtensa {
         static mut __stack_chk_guard: u32;
     }
 
+    // `.literal` goes to the literal pool of the *current* section. With full LTO the
+    // module assembly of all crates is one stream, so which section is current here
+    // depends on the crate order. Select `.text` explicitly so the table always lands in
+    // the bare `.literal` pool in flash, where the linker script puts it next to
+    // `__post_init`.
     global_asm!(
         "
+        .pushsection .text,\"ax\",@progbits
         .literal sym_init_persistent, {__init_persistent}
         .literal sym_xtensa_lx_rt_zero_fill, {_xtensa_lx_rt_zero_fill}
 
@@ -274,6 +275,7 @@ mod xtensa {
         .literal sym_rtc_slow_persistent_start, {_rtc_slow_persistent_start}
 
         .literal sym_esp_bootloader_init, {__esp_bootloader_init}
+        .popsection
         ",
         __init_persistent = sym __init_persistent,
         _xtensa_lx_rt_zero_fill = sym _xtensa_lx_rt_zero_fill,
@@ -416,6 +418,7 @@ unsafe extern "C" {
 
 #[cfg(all(feature = "rt", riscv))]
 #[unsafe(naked)]
+#[cfg_attr(code_in_psram, unsafe(link_section = ".init"))]
 unsafe extern "C" fn setup_stack_guard() {
     // `-Z stack-protector=all` instruments every normal function. This store is what plants the
     // canary, so a prologue would snapshot the old word and the epilogue would report corruption.

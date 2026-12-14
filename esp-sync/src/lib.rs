@@ -15,7 +15,11 @@
 // MUST be the first module
 mod fmt;
 
-use core::{cell::UnsafeCell, marker::PhantomData};
+use core::{
+    cell::UnsafeCell,
+    marker::PhantomData,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 // The macros exist and can use log-04, but they aren't used currently. To keep
 // fmt.rs copy-paste friendly, we just ignore the unused dependency.
@@ -112,6 +116,25 @@ mod single_core {
             tkn
         }
 
+        #[inline]
+        pub fn try_lock(&self, lock: &impl crate::RawLock) -> Option<crate::RestoreState> {
+            let tkn = unsafe { lock.enter() };
+            if self.locked.replace(true) {
+                unsafe { lock.exit(tkn) };
+                None
+            } else {
+                Some(tkn)
+            }
+        }
+
+        #[inline]
+        pub fn is_locked(&self, lock: &impl crate::RawLock) -> bool {
+            let tkn = unsafe { lock.enter() };
+            let locked = self.locked.get();
+            unsafe { lock.exit(tkn) };
+            locked
+        }
+
         /// # Safety:
         ///
         /// This function must only be called if the lock was acquired by the
@@ -176,6 +199,29 @@ mod multi_core {
                 Ok(_) => tkn,
                 Err(owner) => self.lock_contended(lock, tkn, owner, current_thread_id, reentrant),
             }
+        }
+
+        #[inline]
+        pub fn try_lock(&self, lock: &impl crate::RawLock) -> Option<crate::RestoreState> {
+            let tkn = unsafe { lock.enter() };
+
+            match self.owner.compare_exchange(
+                UNUSED_THREAD_ID_VALUE,
+                thread_id(),
+                Ordering::Acquire,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => Some(tkn),
+                Err(_) => {
+                    unsafe { lock.exit(tkn) };
+                    None
+                }
+            }
+        }
+
+        #[inline]
+        pub fn is_locked(&self, _lock: &impl crate::RawLock) -> bool {
+            self.owner.load(Ordering::Relaxed) != UNUSED_THREAD_ID_VALUE
         }
 
         // Code in RAM takes locks, so this function must be in RAM, too.
@@ -311,6 +357,40 @@ impl<L: RawLock> GenericRawMutex<L> {
         let _token = LockGuard::new_reentrant(self);
         f()
     }
+
+    #[inline]
+    fn try_lock_non_reentrant<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        let _token = LockGuard::try_new(self)?;
+        Some(f())
+    }
+
+    #[inline]
+    fn is_locked(&self) -> bool {
+        self.inner.is_locked(&self.lock)
+    }
+}
+
+// Safety: `LockedState` lets only one context hold the lock at a time.
+unsafe impl<L: RawLock> mutex_traits::ScopedRawMutex for GenericRawMutex<L> {
+    #[inline]
+    fn try_with_lock<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        self.try_lock_non_reentrant(f)
+    }
+
+    /// Locks this mutex, runs `f`, and unlocks it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the current context already holds the lock.
+    #[inline]
+    fn with_lock<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.lock_non_reentrant(f)
+    }
+
+    #[inline]
+    fn is_locked(&self) -> bool {
+        GenericRawMutex::is_locked(self)
+    }
 }
 
 /// A mutual exclusion primitive.
@@ -392,6 +472,127 @@ unsafe impl embassy_sync_08::blocking_mutex::raw::RawMutex for RawMutex {
     }
 }
 
+impl mutex_traits::ConstInit for RawMutex {
+    #[allow(clippy::declare_interior_mutable_const)]
+    const INIT: Self = Self::new();
+}
+
+// Safety: `LockedState` lets only one context hold the lock at a time.
+unsafe impl mutex_traits::ScopedRawMutex for RawMutex {
+    #[inline]
+    fn try_with_lock<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        self.inner.try_lock_non_reentrant(f)
+    }
+
+    /// Locks this mutex, runs `f`, and unlocks it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the current context already holds the lock.
+    #[inline]
+    fn with_lock<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.inner.lock_non_reentrant(f)
+    }
+
+    #[inline]
+    fn is_locked(&self) -> bool {
+        self.inner.is_locked()
+    }
+}
+
+/// A [`RawMutex`] that keeps its restore state, and counts nested acquisitions.
+///
+/// This lock is meant for C code that does not pass the restore state from the acquire to the
+/// release. Only the outermost release gives the mutex back.
+pub struct CountingLock {
+    lock: RawMutex,
+    nesting: AtomicU32,
+    token: AtomicU32,
+}
+
+impl Default for CountingLock {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CountingLock {
+    /// Creates a new lock.
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            lock: RawMutex::new(),
+            nesting: AtomicU32::new(0),
+            token: AtomicU32::new(0),
+        }
+    }
+
+    /// Acquires the lock.
+    ///
+    /// # Safety
+    ///
+    /// - Each acquisition must be paired with a [`Self::release`] on the same core.
+    /// - The caller must ensure to release the locks in the reverse order they were acquired.
+    #[inline(always)]
+    pub unsafe fn acquire(&self) {
+        // The counters are only accessed with the mutex held, so they need no read-modify-write
+        // atomics, which some chips lack.
+        let token = unsafe { self.lock.acquire() };
+        let nesting = self.nesting();
+        self.nesting.store(nesting + 1, Ordering::Relaxed);
+        if nesting == 0 {
+            self.token.store(token.inner(), Ordering::Relaxed);
+        } else {
+            // A nested acquisition gets a reentry token, and its release keeps the mutex.
+            unsafe { self.lock.release(token) };
+        }
+    }
+
+    /// Releases the lock.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the lock is not acquired.
+    ///
+    /// # Safety
+    ///
+    /// - Each release must be paired with an earlier [`Self::acquire`] on the same core.
+    /// - The caller must ensure to release the locks in the reverse order they were acquired.
+    #[inline(always)]
+    pub unsafe fn release(&self) {
+        let nesting = self.nesting();
+        if nesting == 0 {
+            panic_release_not_acquired();
+        }
+        self.nesting.store(nesting - 1, Ordering::Relaxed);
+        if nesting == 1 {
+            let token = self.token.load(Ordering::Relaxed);
+            unsafe { self.lock.release(RestoreState::new(token)) };
+        }
+    }
+
+    /// Returns the number of acquisitions that are not released yet.
+    #[inline(always)]
+    pub fn nesting(&self) -> u32 {
+        self.nesting.load(Ordering::Relaxed)
+    }
+
+    /// Runs the callback with this lock locked.
+    ///
+    /// The callback may run inside a [`Self::acquire`]/[`Self::release`] pair on the same core.
+    #[inline(always)]
+    pub fn lock<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.lock.lock(f)
+    }
+}
+
+#[inline(never)]
+#[cold]
+fn panic_release_not_acquired() -> ! {
+    panic!("CountingLock released without being acquired");
+}
+
 /// A non-reentrant (panicking) mutex.
 ///
 /// This is largely equivalent to a `critical_section::Mutex<RefCell<T>>`, but accessing the inner
@@ -416,6 +617,18 @@ impl<T> NonReentrantMutex<T> {
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         self.lock_state
             .lock_non_reentrant(|| f(unsafe { self.data.as_mut_unchecked() }))
+    }
+
+    /// Returns a mutable reference to the protected data without taking the lock.
+    ///
+    /// # Safety
+    ///
+    /// The caller must have exclusive access to the data while the reference is live. During that
+    /// time, [`Self::with`] must not run on any core or in an interrupt handler.
+    #[inline(always)]
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn as_mut_unchecked(&self) -> &mut T {
+        unsafe { &mut *self.data.get() }
     }
 }
 
@@ -448,6 +661,13 @@ impl<'a, L: RawLock> LockGuard<'a, L> {
         };
 
         Self { lock, token }
+    }
+
+    #[inline]
+    fn try_new(lock: &'a GenericRawMutex<L>) -> Option<Self> {
+        let token = lock.inner.try_lock(&lock.lock)?;
+
+        Some(Self { lock, token })
     }
 }
 

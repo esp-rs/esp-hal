@@ -62,7 +62,14 @@ mod tests {
     use esp_hal::{
         Async,
         delay::Delay,
-        dma::{DmaDescriptor, DmaRxBuf, DmaTxBuf, DmaTxStreamBuf, aligned::InternalMemory},
+        dma::{
+            BurstSize,
+            DmaDescriptor,
+            DmaRxBuf,
+            DmaTxBuf,
+            DmaTxStreamBuf,
+            aligned::InternalMemory,
+        },
         dma_rx_stream_buffer,
         dma_tx_stream_buffer,
         gpio::{AnyPin, NoPin, Pin},
@@ -86,6 +93,20 @@ mod tests {
     }
 
     const BUFFER_SIZE: usize = 2000;
+
+    // A 4-byte minimum burst makes the 8000 B read buffers 4092 B descriptors. On chips with a
+    // 12-bit `rx_eof_num`, the I2S raises its EOF about 4 KB into the read, so in the last
+    // descriptor.
+    const RX_MIN_BURSTS: [Option<BurstSize>; 2] = [None, Some(BurstSize::Size4)];
+
+    fn with_min_burst(buffer: DmaRxBuf, min: Option<BurstSize>) -> DmaRxBuf {
+        let (descriptors, buffer) = buffer.split();
+        match min {
+            Some(min) => DmaRxBuf::new_with_min_burst(descriptors, buffer, min),
+            None => DmaRxBuf::new(descriptors, buffer),
+        }
+        .unwrap()
+    }
 
     #[derive(Clone)]
     struct SampleSource {
@@ -430,28 +451,32 @@ mod tests {
             .with_din(din)
             .build();
 
-        for _ in 0..10 {
-            let rx_transfer = i2s_rx.read(rx_buffer).unwrap();
-            let (res, i2s_rx_back, done_rx) = rx_transfer.wait();
-            assert!(res.is_ok(), "I2S read transfer failed: {:?}", res.err());
+        for min_burst in RX_MIN_BURSTS {
+            rx_buffer = with_min_burst(rx_buffer, min_burst);
 
-            assert!(done_rx.number_of_received_bytes() != 0);
+            for _ in 0..10 {
+                let rx_transfer = i2s_rx.read(rx_buffer).unwrap();
+                let (res, i2s_rx_back, done_rx) = rx_transfer.wait();
+                assert!(res.is_ok(), "I2S read transfer failed: {:?}", res.err());
 
-            let mut tmp = [0u8; 8000];
-            let read = done_rx.read_received_data(&mut tmp);
+                assert!(done_rx.number_of_received_bytes() != 0);
 
-            // I2S RX might not fill each buffer for every descriptor - so the read byte count might
-            // be less than the buffer size, but it should never be zero if the transfer
-            // completed successfully.
-            assert!(read != 0);
+                let mut tmp = [0u8; 8000];
+                let read = done_rx.read_received_data(&mut tmp);
 
-            let l = read - read % 4;
-            for chunk in tmp[..l].chunks(4) {
-                assert_eq!(chunk, [1, 0, 254, 255]);
+                // I2S RX might not fill each buffer for every descriptor - so the read byte count
+                // might be less than the buffer size, but it should never be zero if the transfer
+                // completed successfully.
+                assert!(read != 0);
+
+                let l = read - read % 4;
+                for chunk in tmp[..l].chunks(4) {
+                    assert_eq!(chunk, [1, 0, 254, 255]);
+                }
+
+                i2s_rx = i2s_rx_back;
+                rx_buffer = done_rx;
             }
-
-            i2s_rx = i2s_rx_back;
-            rx_buffer = done_rx;
         }
     }
 
@@ -491,30 +516,34 @@ mod tests {
             .with_din(din)
             .build();
 
-        for _ in 0..10 {
-            let mut rx_transfer = i2s_rx.read(rx_buffer).unwrap();
-            rx_transfer.wait_for_done_async().await.unwrap();
-            assert_eq!(rx_transfer.is_done(), true);
-            let (res, i2s_rx_back, done_rx) = rx_transfer.wait_async().await;
-            assert!(res.is_ok(), "I2S read transfer failed: {:?}", res.err());
+        for min_burst in RX_MIN_BURSTS {
+            rx_buffer = with_min_burst(rx_buffer, min_burst);
 
-            assert!(done_rx.number_of_received_bytes() != 0);
+            for _ in 0..10 {
+                let mut rx_transfer = i2s_rx.read(rx_buffer).unwrap();
+                rx_transfer.wait_for_done_async().await.unwrap();
+                assert_eq!(rx_transfer.is_done(), true);
+                let (res, i2s_rx_back, done_rx) = rx_transfer.wait_async().await;
+                assert!(res.is_ok(), "I2S read transfer failed: {:?}", res.err());
 
-            let mut tmp = [0u8; 8000];
-            let read = done_rx.read_received_data(&mut tmp);
+                assert!(done_rx.number_of_received_bytes() != 0);
 
-            // I2S RX might not fill each buffer for every descriptor - so the read byte count might
-            // be less than the buffer size, but it should never be zero if the transfer
-            // completed successfully.
-            assert!(read != 0);
+                let mut tmp = [0u8; 8000];
+                let read = done_rx.read_received_data(&mut tmp);
 
-            let l = read - read % 4;
-            for chunk in tmp[..l].chunks(4) {
-                assert_eq!(chunk, [1, 0, 254, 255]);
+                // I2S RX might not fill each buffer for every descriptor - so the read byte count
+                // might be less than the buffer size, but it should never be zero if the transfer
+                // completed successfully.
+                assert!(read != 0);
+
+                let l = read - read % 4;
+                for chunk in tmp[..l].chunks(4) {
+                    assert_eq!(chunk, [1, 0, 254, 255]);
+                }
+
+                i2s_rx = i2s_rx_back;
+                rx_buffer = done_rx;
             }
-
-            i2s_rx = i2s_rx_back;
-            rx_buffer = done_rx;
         }
     }
 
@@ -1008,20 +1037,27 @@ mod tests {
         // The counter resets at the limit. Poll faster than 30000 edges.
         const LIMIT: i16 = 30000;
         counter.unit.set_high_limit(Some(LIMIT)).unwrap();
-        counter.unit.clear();
 
-        let mut edges = 0u64;
-        let mut last = 0i16;
-        let start = Instant::now();
-        loop {
-            let value = counter.unit.value();
-            let elapsed = start.elapsed();
-            edges += (value as i32 - last as i32).rem_euclid(LIMIT as i32) as u64;
-            last = value;
-            if elapsed >= Duration::from_millis(20) {
-                return edges * 1_000_000 / elapsed.as_micros();
+        // The first window runs code that is not in the cache yet. A stall between reading the
+        // counter and reading the time counts edges outside the timed window, so only the second
+        // window counts.
+        let mut hz = 0;
+        for _ in 0..2 {
+            let mut edges = 0u64;
+            let mut last = counter.unit.value();
+            let start = Instant::now();
+            loop {
+                let value = counter.unit.value();
+                let elapsed = start.elapsed();
+                edges += (value as i32 - last as i32).rem_euclid(LIMIT as i32) as u64;
+                last = value;
+                if elapsed >= Duration::from_millis(20) {
+                    hz = edges * 1_000_000 / elapsed.as_micros();
+                    break;
+                }
             }
         }
+        hz
     }
 
     /// Configures each sample rate in sequence and checks that MCLK is 256 times the rate.

@@ -1,3 +1,6 @@
+/* With code in PSRAM, `.text` and `.rodata` link in the PSRAM window. */
+ROM_WINDOW = ESP_HAL_CODE_IN_PSRAM ? 0x50000000 : 0x40000000;
+
 MEMORY
 {
      /* MEMORY_MAP = [
@@ -6,17 +9,11 @@ MEMORY
         [0x2E000000, 0x2E008000, "LP RAM (RTC)"],
     ] */
 
-    /* HP SRAM shared instruction/data memory.
-       0x2F06CFB0 = 2nd stage bootloader iram_loader_seg start address.
-       Source: esp-idf components/bootloader/subproject/main/ld/esp32s31/bootloader.memory.ld.in
-    */
-    RAM : ORIGIN = 0x2F000000, LENGTH = 0x6CFB0
+    /* HP SRAM shared instruction/data memory. */
+    RAM : ORIGIN = ${DRAM_START}, LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
 
-    /* Memory available after the 2nd stage bootloader finishes.
-       Upper bound is SOC_ROM_STACK_START = 0x2f07cfb0 (pro cpu ROM stack).
-       Source: esp-idf components/soc/esp32s31/include/soc/soc.h
-    */
-    dram2_seg ( RW )       : ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x2f07cfb0 - (ORIGIN(RAM) + LENGTH(RAM))
+    /* Memory available after the 2nd stage bootloader finishes. */
+    dram2_seg ( RW )       : ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 
     /* External flash (XIP via cache).
        The 0x20 offset is a convenience for app binary image generation.
@@ -27,7 +24,13 @@ MEMORY
        See <https://github.com/espressif/esp-idf/blob/0e6b480f858c/components/soc/esp32s31/include/soc/ext_mem_defs.h#L34-L35>.
        Source: esp-idf components/esp_system/ld/esp32s31/memory.ld.in
     */
-    ROM : ORIGIN = 0x40000000 + 0x20, LENGTH = 0x4000000 - 0x20
+    ROM : ORIGIN = ROM_WINDOW + 0x20, LENGTH = 0x4000000 - 0x20
+
+    /* The same window, for `.bss.psram` above the code. See `psram.x`. */
+    PSRAM_BSS : ORIGIN = ORIGIN(ROM), LENGTH = LENGTH(ROM)
+
+    /* With code in PSRAM, the start-up that copies the code runs from here, in the flash window. */
+    BOOT_FLASH : ORIGIN = 0x40000000 + 0x20, LENGTH = 0x10000 - 0x20
 
     /* LP SRAM (32 KB, persists over deep sleep).
        Source: esp-idf components/esp_system/ld/esp32s31/memory.ld.in (lp_ram_seg)

@@ -6,6 +6,7 @@ use core::sync::atomic::{Ordering, compiler_fence};
 #[cfg(riscv)]
 use esp_sync::raw::SingleCoreInterruptLock;
 use esp_sync::{GenericRawMutex, RestoreState, raw::RawLock};
+use mutex_traits::ScopedRawMutex;
 
 use crate::interrupt::{ElevatedRunLevel, Priority, RunLevel};
 
@@ -80,12 +81,40 @@ impl RawPriorityLimitedMutex {
     }
 }
 
-unsafe impl embassy_sync::blocking_mutex::raw::RawMutex for RawPriorityLimitedMutex {
+unsafe impl embassy_sync_08::blocking_mutex::raw::RawMutex for RawPriorityLimitedMutex {
     #[allow(clippy::declare_interior_mutable_const)]
     const INIT: Self = Self::new(Priority::max());
 
     fn lock<R>(&self, f: impl FnOnce() -> R) -> R {
         self.inner.lock(f)
+    }
+}
+
+impl mutex_traits::ConstInit for RawPriorityLimitedMutex {
+    #[allow(clippy::declare_interior_mutable_const)]
+    const INIT: Self = Self::new(Priority::max());
+}
+
+// Safety: `GenericRawMutex` lets only one context hold the lock at a time.
+unsafe impl ScopedRawMutex for RawPriorityLimitedMutex {
+    #[inline]
+    fn try_with_lock<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        self.inner.try_with_lock(f)
+    }
+
+    /// Locks this mutex, runs `f`, and unlocks it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the current context already holds the lock.
+    #[inline]
+    fn with_lock<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.inner.with_lock(f)
+    }
+
+    #[inline]
+    fn is_locked(&self) -> bool {
+        ScopedRawMutex::is_locked(&self.inner)
     }
 }
 

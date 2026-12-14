@@ -50,6 +50,10 @@ pub(super) const RTC_CNTL_XTL_BUF_WAIT_SLP_US: u32 = 1000;
 pub(super) const RTC_CNTL_PLL_BUF_WAIT_SLP_CYCLES: u8 = 1;
 /// Wait time for CK8M on a light sleep wakeup, in RTC slow clock cycles.
 pub(super) const RTC_CNTL_CK8M_WAIT_SLP_CYCLES: u8 = 4;
+/// Delay of the wakeup signal, in RTC slow clock cycles.
+pub(super) const RTC_CNTL_WAKEUP_DELAY_CYCLES: u8 = 4;
+/// Time that the code runs on a light sleep wakeup before the clocks are stable, in microseconds.
+pub(super) const LIGHT_SLEEP_TIME_OVERHEAD_US: u32 = 28;
 /// Minimum sleep value.
 pub const RTC_CNTL_MIN_SLP_VAL_MIN: u8 = 2;
 /// Deep sleep debug attenuation setting for ultra-low power mode.
@@ -159,12 +163,12 @@ fn rtc_sleep_pu(val: bool) {
     // Note: Called rtc_sleep_pd in idf, but makes more sense like this with the
     // single boolean argument
     let rtc_cntl = LPWR::regs();
-    let syscon = unsafe { &*esp32s2::SYSCON::ptr() };
-    let bb = unsafe { &*esp32s2::BB::ptr() };
-    let i2s = unsafe { &*esp32s2::I2S0::ptr() };
-    let nrx = unsafe { &*esp32s2::NRX::ptr() };
-    let fe = unsafe { &*esp32s2::FE::ptr() };
-    let fe2 = unsafe { &*esp32s2::FE2::ptr() };
+    let syscon = esp32s2::SYSCON::regs();
+    let bb = esp32s2::BB::regs();
+    let i2s = esp32s2::I2S0::regs();
+    let nrx = esp32s2::NRX::regs();
+    let fe = esp32s2::FE::regs();
+    let fe2 = esp32s2::FE2::regs();
 
     rtc_cntl
         .dig_pwc()

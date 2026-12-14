@@ -9,12 +9,12 @@ extern crate alloc;
 use embassy_executor::Spawner;
 use esp_alloc;
 use esp_backtrace as _;
+use esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
 use esp_hal::{
     rtc_cntl::sleep::{LowPower, RtcSleepConfig},
     time::{Duration, Instant},
     timer::timg::TimerGroup,
 };
-use qa_test::DRAM2_UNINIT_SIZE;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -26,7 +26,7 @@ async fn main(_spawner: Spawner) {
     esp_log::init_uart!(peripherals);
 
     // Provide a heap for components that allocate (esp-rtos/esp-radio, etc.)
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: DRAM2_UNINIT_SIZE);
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
 
     // Preempt scheduler (WiFi)
     let timg0 = TimerGroup::new(peripherals.TIMG0);

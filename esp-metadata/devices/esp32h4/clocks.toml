@@ -73,10 +73,16 @@ system_clocks = { clock_tree = [
         { name = "XTAL32K_CLK",     outputs = "XTAL32K_CLK", cfg = "use_xtal32k" },
     ] },
 ], template_groups = [
+    { group = "TSENS", clocks = [
+        { name = "SCLK", type = "mux", variants = [
+            { name = "RC_FAST", outputs = "RC_FAST_CLK" },
+            { name = "XTAL",    outputs = "XTAL_CLK", default = true },
+        ] },
+    ] },
     # PCR.uartX_sclk_conf.uartX_sclk_sel: 0 = XTAL, 1 = RC_FAST, 2 = PLL_F48M,
     # see uart_ll_set_sclk().
     { group = "UART", clocks = [
-        { name = "FUNCTION_CLOCK", type = "generic", wake_locking = true, output = "sclk / (div_num + 1)", params = { sclk = [
+        { name = "FUNCTION_CLOCK", type = "generic", output = "sclk / (div_num + 1)", params = { sclk = [
             { name = "PLL_F48M", outputs = "PLL_F48M_CLK", default = true },
             { name = "RC_FAST",  outputs = "RC_FAST_CLK" },
             { name = "XTAL",     outputs = "XTAL_CLK" },
@@ -178,6 +184,8 @@ system_clocks = { clock_tree = [
             { name = "PLL_F48M",    outputs = "PLL_F48M_CLK" },
         ] },
     ] },
+], update_groups = [
+    { name = "BUS_CLOCK_UPDATE", nodes = ["HP_ROOT_CLK", "CPU_CLK", "AHB_CLK", "APB_CLK"] },
 ] }
 
 peripheral_clocks = { templates = [
@@ -213,6 +221,8 @@ peripheral_clocks = { templates = [
     { name = "I2s0", template_params = { peripheral = "i2s" } },
     { name = "I2cExt0", template_params = { peripheral = "i2c0" } },
     { name = "I2cExt1", template_params = { peripheral = "i2c1" } },
+    { name = "ApbSarAdc", template_params = { peripheral = "saradc", clk_en_field = "saradc_reg_clk_en", rst_field = "saradc_reg_rst_en" } },
+    { name = "Tsens", template_params = { conf_register = "tsens_clk_conf" } },
     # The RNG's clocks are not listed here: nothing requests them, and enabling the RNG takes more
     # than a clock gate, so `pre_init` runs IDF's `rng_ll_enable` sequence instead.
     { name = "Uhci0", template_params = { peripheral = "uhci" } },

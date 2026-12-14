@@ -4,8 +4,7 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
-use embassy_sync::waitqueue::GenericAtomicWaker;
-use esp_sync::RawMutex;
+use embassy_sync::waitqueue::AtomicWaker as EmbassyAtomicWaker;
 
 use crate::time::Instant;
 
@@ -44,11 +43,9 @@ pub(crate) async fn wait_until(deadline: Instant) {
 
 /// Utility struct to register and wake a waker.
 pub struct AtomicWaker {
-    waker: GenericAtomicWaker<RawMutex>,
+    waker: EmbassyAtomicWaker,
 }
 
-// The waker is in a `Cell`, but it is only accessed with the mutex locked, so a panic that unwinds
-// cannot leave it inconsistent.
 impl core::panic::RefUnwindSafe for AtomicWaker {}
 
 impl AtomicWaker {
@@ -56,7 +53,7 @@ impl AtomicWaker {
     #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
         Self {
-            waker: GenericAtomicWaker::new(RawMutex::new()),
+            waker: EmbassyAtomicWaker::new(),
         }
     }
 

@@ -32,7 +32,6 @@ has_apb_frequency_reduction = true
 
 memory_map = { ranges = [
     { name = "dram", start = 0x4080_0000, end = 0x4088_0000 },
-    { name = "dram2_uninit", start = 0x4086_E610, end = 0x4087_E610 },
     { name = "irom", start = 0x4200_0000, end = 0x4300_0000 },
     { name = "drom", start = 0x4200_0000, end = 0x4300_0000 },
 ] }
@@ -326,7 +325,7 @@ support_status = { status = "partial", issue = 6783 }
 
 [device.lp_uart]
 support_status = { status = "partial", issue = 6745 }
-ram_size = 32
+ram_size = 16
 
 [device.ds]
 support_status = { status = "not_supported", issue = 884 }
@@ -362,6 +361,7 @@ cpu_retention = "software"
 modem_retention = "regdma"
 regdma_list_count = 4
 regdma_bt_needs_pll = true
+modem_state_reject_bit = 16
 cpu_retention_frame = "c6_h2"
 supports_top_power_down = true
 
@@ -433,6 +433,7 @@ phy_pads = ["USJ"]
 support_status = { status = "partial", issue = 6756 }
 [device.io_mux]
 support_status = { status = "partial", issue = 6758 }
+[device.bod]
 [device.temp_sensor]
 support_status = { status = "partial", issue = 6778 }
 register_block = "apb_saradc"
@@ -462,3 +463,4 @@ requires_fast_cpu = true
 
 [device.phy]
 combo_module = true
+hw_freq_hop = true

@@ -4,10 +4,7 @@ use super::{
     super::{DataMode, SpiInterrupt},
     Driver,
 };
-use crate::{
-    RegisterToggle,
-    spi::{Error, Mode},
-};
+use crate::spi::{Error, Mode};
 
 pub(super) fn abort_transfer(driver: &Driver) {
     // CPU-controlled transfer abort on ESP32 works by briefly toggling slave mode.

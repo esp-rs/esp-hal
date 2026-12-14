@@ -1,0 +1,57 @@
+[package]
+name    = "discoverable"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bt-classic = { git = "https://github.com/zompinc/bt-classic", rev = "1a5587a2b46e8179559e4efd85d821c4a7ee8160", features = [
+    "log",
+] }
+bt-hci = { version = "0.11", default-features = false }
+embassy-executor = "0.10.0"
+esp-alloc = { path = "../../../esp-alloc" }
+esp-backtrace = { path = "../../../esp-backtrace", features = [
+    "panic-handler",
+    "log-04",
+] }
+esp-bootloader-esp-idf = { path = "../../../esp-bootloader-esp-idf" }
+esp-hal = { path = "../../../esp-hal", features = ["log-04", "unstable"] }
+esp-log = { path = "../../../esp-log", features = ["log-04"] }
+esp-radio = { path = "../../../esp-radio", features = [
+    "bredr",
+    "log-04",
+    "unstable",
+] }
+esp-rtos = { path = "../../../esp-rtos", features = [
+    "embassy",
+    "esp-radio",
+    "log-04",
+] }
+log = "0.4.27"
+
+[features]
+esp32 = [
+    "esp-alloc/esp32",
+    "esp-backtrace/esp32",
+    "esp-bootloader-esp-idf/esp32",
+    "esp-hal/esp32",
+    "esp-log/esp32",
+    "esp-radio/esp32",
+    "esp-rtos/esp32",
+]
+esp32s31 = [
+    "esp-alloc/esp32s31",
+    "esp-backtrace/esp32s31",
+    "esp-bootloader-esp-idf/esp32s31",
+    "esp-hal/esp32s31",
+    "esp-log/esp32s31",
+    "esp-radio/esp32s31",
+    "esp-rtos/esp32s31",
+]
+
+[profile.release]
+debug            = true
+debug-assertions = true
+lto              = "fat"
+codegen-units    = 1

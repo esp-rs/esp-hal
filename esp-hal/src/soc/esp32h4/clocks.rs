@@ -11,7 +11,7 @@
 
 use crate::{
     peripherals::{I2C_ANA_MST, LP_CLKRST, PCR, PMU},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    soc::{regi2c, update_bus_clocks, xtal32k},
 };
 
 define_clock_tree_types!();
@@ -84,8 +84,14 @@ impl ClockConfig {
     }
 
     pub(crate) fn configure(self, clocks: &mut ClockTree) {
-        with_single_bus_clock_update(|| self.apply(clocks));
+        self.apply(clocks);
     }
+}
+
+// BUS_CLOCK_UPDATE
+
+fn bus_clock_update_exit_impl(_group: &mut BusClockUpdate<'_>) {
+    update_bus_clocks();
 }
 
 /// Powers up and configures the BBPLL and the XTAL frequency doubler again, if a clock uses them.
@@ -263,7 +269,7 @@ fn enable_hp_root_clk_impl(_clocks: &mut ClockTree, _en: bool) {
 }
 
 fn configure_hp_root_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<HpRootClkConfig>,
     new_config: HpRootClkConfig,
 ) {
@@ -275,36 +281,30 @@ fn configure_hp_root_clk_impl(
             HpRootClkConfig::Pll => 3,
         })
     });
-
-    update_bus_clocks();
 }
 
 // CPU_CLK
 
 fn configure_cpu_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<CpuClkConfig>,
     new_config: CpuClkConfig,
 ) {
     PCR::regs()
         .cpu_freq_conf()
         .modify(|_, w| unsafe { w.cpu_div_num().bits(new_config.divisor() as u8) });
-
-    update_bus_clocks();
 }
 
 // AHB_CLK
 
 fn configure_ahb_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<AhbClkConfig>,
     new_config: AhbClkConfig,
 ) {
     PCR::regs()
         .ahb_freq_conf()
         .modify(|_, w| unsafe { w.ahb_div_num().bits(new_config.divisor() as u8) });
-
-    update_bus_clocks();
 }
 
 // APB_CLK
@@ -314,7 +314,7 @@ fn enable_apb_clk_impl(_clocks: &mut ClockTree, en: bool) {
 }
 
 fn configure_apb_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     old_config: Option<ApbClkConfig>,
     new_config: ApbClkConfig,
 ) {
@@ -326,8 +326,6 @@ fn configure_apb_clk_impl(
     if old_config.is_none() {
         crate::soc::enable_apb_frequency_reduction(true);
     }
-
-    update_bus_clocks();
 }
 
 // XTAL_D2_CLK

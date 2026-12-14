@@ -14,14 +14,34 @@
 //! verified, the OTA Data partition is updated to specify that this image
 //! should be used for the next boot.
 //!
-//! Note: The prebuilt bootloaders provided by `espflash` _might not_ include
-//! OTA support. In that case, the bootloader must be built from source.
+//! The general procedure to change the active slot:
+//! - Read the partition table with [`crate::partitions::read_partition_table`].
+//! - Find the `data`/`ota` partition.
+//! - Initialize [`Ota`].
+//! - Read the current slot and change the current slot.
 //!
-//! The general procedure to change the active slot
-//! - read the partition table [crate::partitions::read_partition_table]
-//! - find the Data/Ota partition
-//! - initialize [Ota]
-//! - read the current slot, change the current slot
+//! ## Application Rollback
+//!
+//! Application rollback is separate from selecting the next OTA slot. It
+//! requires a second-stage bootloader built from source with
+//! `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`. ESP-IDF leaves this option
+//! disabled. The prebuilt bootloaders that `espflash` flashes follow that
+//! default. Without this option, an image left in [`OtaImageState::New`] stays
+//! selected and starts again after a crash.
+//!
+//! When the option is enabled, the bootloader and the application coordinate
+//! through [`OtaImageState`]:
+//!
+//! - The application sets [`OtaImageState::New`] when activating the image.
+//! - On the first boot, the bootloader changes the state to [`OtaImageState::PendingVerify`] and
+//!   starts the image.
+//! - The application must set [`OtaImageState::Valid`] if the image operates correctly, or
+//!   [`OtaImageState::Invalid`] if it does not.
+//! - If the state is still [`OtaImageState::PendingVerify`] on the next boot, the bootloader
+//!   changes it to [`OtaImageState::Aborted`] and starts the previous working image.
+//!
+//! The bootloader does not select a slot in [`OtaImageState::Invalid`] or
+//! [`OtaImageState::Aborted`]. Only OTA slots participate in rollback.
 //!
 //! For more details see <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/ota.html>
 use crate::partitions::{
@@ -69,39 +89,54 @@ impl OtaDataSlot {
     }
 }
 
-/// OTA image states for checking operability of the app.
+/// Image states stored in the OTA data partition.
+///
+/// The bootloader changes [`Self::New`] and [`Self::PendingVerify`] only when
+/// it is built with `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`. See [Application
+/// Rollback](crate::ota#application-rollback).
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash, strum::FromRepr)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u32)]
+#[non_exhaustive]
 pub enum OtaImageState {
-    /// Monitor the first boot. The bootloader will change this to
-    /// `PendingVerify` if auto-rollback is enabled.
+    /// New image, waiting for its first boot under application rollback.
     ///
-    /// Applications set this state after activating a newly installed update.
+    /// The application sets this state when activating an image. With
+    /// `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, the bootloader changes the
+    /// state to [`Self::PendingVerify`] on the first boot. Without this option,
+    /// the bootloader leaves the state unchanged and starts the image on every
+    /// boot.
     New           = 0x0,
 
-    /// Bootloader changes [OtaImageState::New] to
-    /// [OtaImageState::PendingVerify] to indicate the app should confirm the
-    /// image as working.
+    /// Image started once, waiting for the application to confirm it.
+    ///
+    /// With `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, the bootloader sets this
+    /// state from [`Self::New`] before the first start. The application must
+    /// set [`Self::Valid`] or [`Self::Invalid`] before the next reset. If the
+    /// state is still [`Self::PendingVerify`] on the next boot, the bootloader
+    /// changes it to [`Self::Aborted`] and does not start the image.
     PendingVerify = 0x1,
 
-    /// Set by the firmware once it's found to be working. The bootloader will
-    /// consider this Slot as working and continue to use it.
+    /// Image confirmed as working by the application.
+    ///
+    /// The bootloader keeps this slot selected.
     Valid         = 0x2,
 
-    /// Set by the firmware once it's found to be non-working.
+    /// Image marked as non-functional by the application.
     ///
-    /// The bootloader will consider this Slot as non-working and not try to
-    /// boot it further.
+    /// The bootloader does not select this slot.
     Invalid       = 0x3,
 
-    /// The bootloader will change the state to [OtaImageState::Aborted] if the
-    /// application didn't change [OtaImageState::PendingVerify]
-    /// to either [OtaImageState::Valid] or [OtaImageState::Invalid].
+    /// Image that failed to confirm operability before reset.
+    ///
+    /// With `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, the bootloader changes
+    /// [`Self::PendingVerify`] to this state when an unconfirmed image reboots.
+    /// The bootloader does not select this slot.
     Aborted       = 0x4,
 
-    /// Undefined. The bootloader won't make any assumptions about the working
-    /// state of this slot.
+    /// Slot with no operability information.
+    ///
+    /// The bootloader selects this slot without rollback checks.
     #[default]
     Undefined     = 0xFFFFFFFF,
 }
@@ -131,6 +166,28 @@ struct OtaSelectEntry {
 }
 
 impl OtaSelectEntry {
+    /// An entry that selects nothing, as left by an erase on unencrypted flash.
+    const EMPTY: Self = Self {
+        ota_seq: UNINITIALIZED_SEQUENCE,
+        seq_label: [0xff; 20],
+        ota_state: OtaImageState::Undefined,
+        crc: UNINITIALIZED_SEQUENCE,
+    };
+
+    /// Reads the entry at `offset`, or `None` if it fails validation.
+    ///
+    /// Errors from the flash itself are still returned as errors.
+    fn read_valid<'a, 'd>(
+        region: &mut AutoFlashRegion<'a, 'd>,
+        offset: u32,
+    ) -> Result<Option<Self>, Error> {
+        match Self::read(region, offset) {
+            Ok(entry) => Ok(Some(entry)),
+            Err(Error::Invalid) => Ok(None),
+            Err(other) => Err(other),
+        }
+    }
+
     fn read<'a, 'd>(region: &mut AutoFlashRegion<'a, 'd>, offset: u32) -> Result<Self, Error> {
         fn is_valid(buffer: &[u8]) -> bool {
             let ota_seq = u32::from_le_bytes(unwrap!(buffer[0..4].try_into()));
@@ -199,7 +256,7 @@ pub struct Ota<'a, 'd> {
 
 impl<'a, 'd> Ota<'a, 'd> {
     /// Creates a new [Ota] instance from the given [AutoFlashRegion] and the count of OTA app
-    /// partitions (not including "firmware" and "test" partitions).
+    /// partitions (not including "firmware", "test" and TEE partitions).
     ///
     /// # Errors
     /// A [Error::InvalidPartition] if the given flash region
@@ -259,12 +316,29 @@ impl<'a, 'd> Ota<'a, 'd> {
         Ok(slot)
     }
 
+    /// Returns the sequence numbers of both OTA-data slots.
+    ///
+    /// A slot that fails validation counts as uninitialized while the other
+    /// slot is valid. The bootloader also boots from the valid slot in this
+    /// case. A reset between the erase and the write of a slot leaves the slot
+    /// erased. With flash encryption, an erased slot decrypts to arbitrary
+    /// bytes and fails validation. The next slot switch overwrites the slot.
+    /// See <https://github.com/espressif/esp-idf/blob/c5e77756710dae3ffa794b3c55698470e3c7d686/components/bootloader_support/src/bootloader_common_loader.c#L151-L175>.
+    ///
+    /// # Errors
+    ///
+    /// [Error::Invalid] if neither slot is valid.
     fn get_slot_seq(&mut self) -> Result<(u32, u32), Error> {
-        let buffer1 = OtaSelectEntry::read(&mut self.flash, SLOT0_DATA_OFFSET)?;
-        let buffer2 = OtaSelectEntry::read(&mut self.flash, SLOT1_DATA_OFFSET)?;
-        let seq0 = buffer1.ota_seq;
-        let seq1 = buffer2.ota_seq;
-        Ok((seq0, seq1))
+        let entry0 = OtaSelectEntry::read_valid(&mut self.flash, SLOT0_DATA_OFFSET)?;
+        let entry1 = OtaSelectEntry::read_valid(&mut self.flash, SLOT1_DATA_OFFSET)?;
+
+        match (entry0, entry1) {
+            (None, None) => Err(Error::Invalid),
+            (entry0, entry1) => Ok((
+                entry0.map_or(UNINITIALIZED_SEQUENCE, |entry| entry.ota_seq),
+                entry1.map_or(UNINITIALIZED_SEQUENCE, |entry| entry.ota_seq),
+            )),
+        }
     }
 
     /// Sets the currently active OTA-slot.
@@ -273,8 +347,8 @@ impl<'a, 'd> Ota<'a, 'd> {
     ///
     /// # Errors
     ///
-    /// [Error::InvalidArgument] if [AppPartitionSubType::Test] is given or if the OTA app partition
-    /// number exceeds the value given to the constructor.
+    /// [Error::InvalidArgument] if `app` is neither [AppPartitionSubType::Factory] nor an OTA app
+    /// partition, or if the OTA app partition number exceeds the value given to the constructor.
     pub fn set_current_app_partition(&mut self, app: AppPartitionSubType) -> Result<(), Error> {
         if app == AppPartitionSubType::Factory {
             write_slot(&mut self.flash, SLOT0_DATA_OFFSET, &[0xffu8; 0x20])?;
@@ -282,9 +356,10 @@ impl<'a, 'd> Ota<'a, 'd> {
             return Ok(());
         }
 
-        if app == AppPartitionSubType::Test {
+        if !app.is_ota() {
             // cannot switch to the test partition - it's a partition
-            // which special built bootloaders will boot depending on the state of a pin
+            // which special built bootloaders will boot depending on the state of a pin.
+            // TEE app slots are selected through the TEE OTA data partition instead.
             return Err(Error::InvalidArgument);
         }
 
@@ -336,7 +411,9 @@ impl<'a, 'd> Ota<'a, 'd> {
             let crc = crate::crypto::Crc32::new();
             let checksum = crc.crc(&new_seq.to_le_bytes());
 
-            let mut buffer = OtaSelectEntry::read(&mut self.flash, slot.offset())?;
+            // The slot to replace can fail validation. Start from an empty entry in that case.
+            let mut buffer = OtaSelectEntry::read_valid(&mut self.flash, slot.offset())?
+                .unwrap_or(OtaSelectEntry::EMPTY);
             buffer.ota_seq = new_seq;
             buffer.crc = checksum;
             buffer.write(&mut self.flash, slot.offset())?;
@@ -361,10 +438,11 @@ impl<'a, 'd> Ota<'a, 'd> {
         Ok(slot)
     }
 
-    /// Sets the [OtaImageState] of the currently selected slot.
+    /// Sets the [`OtaImageState`] of the currently selected slot.
     ///
     /// # Errors
-    /// A [Error::InvalidState] if no partition is currently selected.
+    ///
+    /// [`Error::InvalidState`] if no partition is currently selected.
     pub fn set_current_ota_state(&mut self, state: OtaImageState) -> Result<(), Error> {
         if let (UNINITIALIZED_SEQUENCE, UNINITIALIZED_SEQUENCE) = self.get_slot_seq()? {
             Err(Error::InvalidState)
@@ -377,10 +455,11 @@ impl<'a, 'd> Ota<'a, 'd> {
         }
     }
 
-    /// Returns the [OtaImageState] of the currently selected slot.
+    /// Returns the [`OtaImageState`] of the currently selected slot.
     ///
     /// # Errors
-    /// A [Error::InvalidState] if no partition is currently selected.
+    ///
+    /// [`Error::InvalidState`] if no partition is currently selected.
     pub fn current_ota_state(&mut self) -> Result<OtaImageState, Error> {
         if let (UNINITIALIZED_SEQUENCE, UNINITIALIZED_SEQUENCE) = self.get_slot_seq()? {
             Err(Error::InvalidState)
@@ -674,6 +753,11 @@ mod tests {
             sut.set_current_app_partition(AppPartitionSubType::Test),
             Err(crate::partitions::Error::InvalidArgument)
         );
+
+        assert_eq!(
+            sut.set_current_app_partition(AppPartitionSubType::Tee0),
+            Err(crate::partitions::Error::InvalidArgument)
+        );
     }
 
     #[test]
@@ -803,21 +887,122 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_one_corrupt_slot_fails_current_app_partition() {
-        let mut flash = FlashStorage::new();
-        init_ota_flash(&mut flash);
+    const SLOT_COUNT_3_UNDEFINED: &[u8] = &[
+        3, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 17, 80, 74, 237,
+    ];
 
+    /// Arbitrary bytes, like an erased slot read through flash decryption
+    const SLOT_ERASED_ENCRYPTED: [u8; 32] = [
+        0x5a, 0x17, 0xc3, 0x8e, 0x21, 0xb4, 0x6f, 0x90, 0x3d, 0xe8, 0x72, 0x0b, 0x99, 0x44, 0xa1,
+        0x5e, 0x08, 0xd7, 0x36, 0xfa, 0x6c, 0x13, 0x85, 0xbe, 0x47, 0x2a, 0xe1, 0x9c, 0x70, 0x0f,
+        0xd3, 0x58,
+    ];
+
+    fn corrupt_slot() -> [u8; 32] {
         let mut corrupt = [0u8; 32];
         corrupt.copy_from_slice(SLOT_COUNT_1_UNDEFINED);
         corrupt[31] ^= 0xff;
-        flash.write(0x0000, &corrupt).unwrap();
+        corrupt
+    }
+
+    #[test]
+    fn test_corrupt_slot0_uses_slot1() {
+        let mut flash = FlashStorage::new();
+        init_ota_flash(&mut flash);
+        flash.write(0x0000, &corrupt_slot()).unwrap();
         flash.write(0x1000, SLOT_COUNT_2_NEW).unwrap();
 
         let region = ota_region(&mut flash, PARTITION_RAW);
         let mut sut = Ota::new(region, 2).unwrap();
         assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota1
+        );
+        assert_eq!(sut.current_ota_state(), Ok(OtaImageState::New));
+
+        // the switch overwrites the corrupt slot
+        sut.set_current_app_partition(AppPartitionSubType::Ota0)
+            .unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota0
+        );
+        assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Undefined));
+
+        assert_eq!(&read_slot(&mut flash, 0x0000)[..], SLOT_COUNT_3_UNDEFINED);
+        assert_eq!(&read_slot(&mut flash, 0x1000)[..], SLOT_COUNT_2_NEW);
+    }
+
+    #[test]
+    fn test_erased_encrypted_slot1_uses_slot0() {
+        let mut flash = FlashStorage::new();
+        init_ota_flash(&mut flash);
+        flash.write(0x0000, SLOT_COUNT_1_VALID).unwrap();
+        flash.write(0x1000, &SLOT_ERASED_ENCRYPTED).unwrap();
+
+        let region = ota_region(&mut flash, PARTITION_RAW);
+        let mut sut = Ota::new(region, 2).unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota0
+        );
+        assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Valid));
+
+        sut.set_current_app_partition(AppPartitionSubType::Ota1)
+            .unwrap();
+        sut.set_current_ota_state(OtaImageState::New).unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota1
+        );
+        assert_eq!(sut.current_ota_state(), Ok(OtaImageState::New));
+
+        assert_eq!(&read_slot(&mut flash, 0x0000)[..], SLOT_COUNT_1_VALID);
+        assert_eq!(&read_slot(&mut flash, 0x1000)[..], SLOT_COUNT_2_NEW);
+    }
+
+    #[test]
+    fn test_corrupt_slot_next_to_empty_slot_selects_factory() {
+        let mut flash = FlashStorage::new();
+        init_ota_flash(&mut flash);
+        flash.write(0x1000, &SLOT_ERASED_ENCRYPTED).unwrap();
+
+        let region = ota_region(&mut flash, PARTITION_RAW);
+        let mut sut = Ota::new(region, 2).unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Factory
+        );
+
+        sut.set_current_app_partition(AppPartitionSubType::Ota0)
+            .unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota0
+        );
+        assert_eq!(&read_slot(&mut flash, 0x0000)[..], SLOT_COUNT_1_UNDEFINED);
+    }
+
+    #[test]
+    fn test_both_corrupt_slots_fail() {
+        let mut flash = FlashStorage::new();
+        init_ota_flash(&mut flash);
+        flash.write(0x0000, &corrupt_slot()).unwrap();
+        flash.write(0x1000, &SLOT_ERASED_ENCRYPTED).unwrap();
+
+        let region = ota_region(&mut flash, PARTITION_RAW);
+        let mut sut = Ota::new(region, 2).unwrap();
+        assert_eq!(
             sut.current_app_partition(),
+            Err(crate::partitions::Error::Invalid)
+        );
+        assert_eq!(
+            sut.current_ota_state(),
+            Err(crate::partitions::Error::Invalid)
+        );
+        assert_eq!(
+            sut.set_current_app_partition(AppPartitionSubType::Ota0),
             Err(crate::partitions::Error::Invalid)
         );
     }
@@ -826,12 +1011,8 @@ mod tests {
     fn test_reset_to_factory_after_corrupt_ota_data() {
         let mut flash = FlashStorage::new();
         init_ota_flash(&mut flash);
-
-        let mut corrupt = [0u8; 32];
-        corrupt.copy_from_slice(SLOT_COUNT_1_UNDEFINED);
-        corrupt[31] ^= 0xff;
-        flash.write(0x0000, &corrupt).unwrap();
-        flash.write(0x1000, SLOT_COUNT_2_NEW).unwrap();
+        flash.write(0x0000, &corrupt_slot()).unwrap();
+        flash.write(0x1000, &SLOT_ERASED_ENCRYPTED).unwrap();
 
         let region = ota_region(&mut flash, PARTITION_RAW);
         let mut sut = Ota::new(region, 2).unwrap();

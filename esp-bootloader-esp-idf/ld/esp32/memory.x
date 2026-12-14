@@ -17,7 +17,7 @@ MEMORY
 
   /* 8K reserved for usage by the ROM */
   /* first 64kB used by BT if enable */
-  dram_seg ( RW )        : ORIGIN = 0x3FFAE000 + 8K + RESERVE_DRAM, len = 192K - RESERVE_DRAM
+  dram_seg ( RW )        : ORIGIN = ${DRAM_START} + 8K + RESERVE_DRAM, len = 192K - RESERVE_DRAM
 
   /*
   * The following values come from the heap allocator in esp-idf: https://github.com/espressif/esp-idf/blob/ab63aaa4a24a05904da2862d627f3987ecbeafd0/components/heap/port/esp32/memory_layout.c#L137-L157
@@ -35,7 +35,7 @@ MEMORY
   reserved_rom_stack_pro  : ORIGIN = 0x3ffe1320, len = 11264
   reserved_rom_stack_app  : ORIGIN = 0x3ffe5230, len = 11264
 
-  dram2_seg              : ORIGIN = 0x3ffe7e30, len = 98768  /* the rest of DRAM after the rom data segments and rom stacks in the middle */
+  dram2_seg              : ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}  /* the rest of DRAM after the rom data segments and rom stacks in the middle */
 
   /* external flash
      The 0x20 offset is a convenience for the app binary image generation.

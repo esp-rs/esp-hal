@@ -7,7 +7,6 @@
 use core::marker::PhantomData;
 
 use crate::{
-    RegisterToggle,
     asynch::AtomicWaker,
     dma::*,
     handler,
@@ -15,6 +14,34 @@ use crate::{
     peripherals::{AXI_GDMA, Interrupt, pac},
     system::{Peripheral, PeripheralGuard},
 };
+
+for_each_dma_engine! {
+    ("AXI_GDMA", $($level:literal),+) => {
+        priority_enum!(AxiPriority, "AXI GDMA", $($level),+);
+    };
+    (
+        "AXI_GDMA",
+        internal = [$($internal:ident),+],
+        external = [$($external:ident),*],
+        external_default = $external_default:ident
+    ) => {
+        declare_engine_config!(
+            /// Configuration of an AXI GDMA channel.
+            AxiGdmaConfig, "an AXI GDMA channel", Axi,
+            internal = [$($internal),+],
+            external = [$($external),*],
+            external_default = $external_default,
+            priority = AxiPriority
+        );
+    };
+}
+
+// `*_burst_size_sel`: 0 to 4 select 8 to 128 B. The field selects the burst for internal memory
+// and for PSRAM.
+const fn burst_size_sel(internal: u8, external: u8, psram: bool) -> u8 {
+    let burst = if psram { external } else { internal };
+    burst.saturating_sub(BurstSize::Size8 as u8)
+}
 
 /// Immutable per-channel metadata owned by each `AXI_DMA_CH*` singleton.
 pub(crate) struct ChannelInfo {
@@ -70,6 +97,7 @@ impl AxiGdmaChannel<'_> {
 
 impl crate::private::Sealed for AxiGdmaChannel<'_> {}
 impl<'d> DmaChannel for AxiGdmaChannel<'d> {
+    type Config = AxiGdmaConfig;
     type Rx = AxiGdmaRxChannel<'d>;
     type Tx = AxiGdmaTxChannel<'d>;
 
@@ -111,12 +139,14 @@ impl<'d> From<AxiGdmaChannel<'d>> for AxiGdmaTxChannel<'d> {
 
 impl AxiGdmaTxChannel<'_> {
     #[inline(always)]
-    fn ch(&self) -> &pac::axi_dma::OUT_CH {
+    fn ch(&self) -> pac::axi_dma::OUT_CH {
         AXI_GDMA::regs().out_ch(self.0.info.channel as usize)
     }
 }
 
 impl RegisterAccess for AxiGdmaTxChannel<'_> {
+    type Config = AxiGdmaConfig;
+
     #[allow(private_interfaces)]
     fn enable(&self) -> Option<PeripheralGuard> {
         Some(PeripheralGuard::new_with(
@@ -129,8 +159,12 @@ impl RegisterAccess for AxiGdmaTxChannel<'_> {
         self.ch().out_conf0().toggle(|w, en| w.out_rst().bit(en));
     }
 
-    // AXI-DMA data burst is always enabled; nothing to configure.
-    fn set_burst_mode(&self, _burst_mode: BurstConfig) {}
+    fn set_burst(&self, internal: u8, external: u8, psram: bool) {
+        self.ch().out_conf0().modify(|_, w| unsafe {
+            w.out_burst_size_sel()
+                .bits(burst_size_sel(internal, external, psram))
+        });
+    }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
         self.ch()
@@ -138,10 +172,10 @@ impl RegisterAccess for AxiGdmaTxChannel<'_> {
             .modify(|_, w| w.outdscr_burst_en().bit(burst_mode));
     }
 
-    fn set_priority(&self, priority: DmaPriority) {
+    fn apply_config(&self, config: &AxiGdmaConfig) {
         self.ch()
             .out_pri()
-            .write(|w| unsafe { w.tx_pri().bits(priority as u8) });
+            .write(|w| unsafe { w.tx_pri().bits(config.priority() as u8) });
     }
 
     fn set_peripheral(&self, peripheral: u8) {
@@ -301,12 +335,14 @@ impl InterruptAccess<DmaTxInterrupt> for AxiGdmaTxChannel<'_> {
 
 impl AxiGdmaRxChannel<'_> {
     #[inline(always)]
-    fn ch(&self) -> &pac::axi_dma::IN_CH {
+    fn ch(&self) -> pac::axi_dma::IN_CH {
         AXI_GDMA::regs().in_ch(self.0.info.channel as usize)
     }
 }
 
 impl RegisterAccess for AxiGdmaRxChannel<'_> {
+    type Config = AxiGdmaConfig;
+
     #[allow(private_interfaces)]
     fn enable(&self) -> Option<PeripheralGuard> {
         Some(PeripheralGuard::new_with(
@@ -319,8 +355,12 @@ impl RegisterAccess for AxiGdmaRxChannel<'_> {
         self.ch().in_conf0().toggle(|w, en| w.in_rst().bit(en));
     }
 
-    // AXI-DMA data burst is always enabled; nothing to configure.
-    fn set_burst_mode(&self, _burst_mode: BurstConfig) {}
+    fn set_burst(&self, internal: u8, external: u8, psram: bool) {
+        self.ch().in_conf0().modify(|_, w| unsafe {
+            w.in_burst_size_sel()
+                .bits(burst_size_sel(internal, external, psram))
+        });
+    }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
         self.ch()
@@ -328,10 +368,10 @@ impl RegisterAccess for AxiGdmaRxChannel<'_> {
             .modify(|_, w| w.indscr_burst_en().bit(burst_mode));
     }
 
-    fn set_priority(&self, priority: DmaPriority) {
+    fn apply_config(&self, config: &AxiGdmaConfig) {
         self.ch()
             .in_pri()
-            .write(|w| unsafe { w.rx_pri().bits(priority as u8) });
+            .write(|w| unsafe { w.rx_pri().bits(config.priority() as u8) });
     }
 
     fn set_peripheral(&self, peripheral: u8) {
@@ -387,6 +427,14 @@ impl RxRegisterAccess for AxiGdmaRxChannel<'_> {
         self.ch()
             .in_conf0()
             .modify(|_, w| w.mem_trans_en().bit(value));
+    }
+
+    fn last_dscr_address(&self) -> usize {
+        self.ch()
+            .in_suc_eof_des_addr()
+            .read()
+            .in_suc_eof_des_addr()
+            .bits() as _
     }
 
     fn async_handler(&self) -> Option<InterruptHandler> {

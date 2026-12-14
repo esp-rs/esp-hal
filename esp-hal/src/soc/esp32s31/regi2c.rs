@@ -272,7 +272,7 @@ fn regi2c_enable_block(bit_mask: u32) -> usize {
         return 0;
     }
 
-    let i2c_ana_mst = unsafe { &*crate::pac::I2C_ANA_MST::PTR };
+    let i2c_ana_mst = crate::pac::I2C_ANA_MST::regs();
     let conf2 = i2c_ana_mst.ana_conf2().read().ana_conf2().bits();
     let i2c_sel_set = conf2 & (bit_mask << CONF2_SLAVE_SEL_SHIFT) != 0;
 
@@ -313,9 +313,7 @@ pub(crate) fn regi2c_write(block: u8, _host_id: u8, reg_add: u8, data: u8) {
     write(block_mask(block), block, reg_add, data)
 }
 
-// At `opt-level` 0 and 1, the body calls helpers in flash, so the linker would reject it in
-// `.rwtext.checked`. Light sleep needs `opt-level` 2 or 3 anyway.
-#[cfg_attr(not(is_debug_build), crate::ram(unstable(checked)))]
+#[crate::ram(unstable(checked))]
 fn read(bit_mask: u32, block: u8, reg_add: u8) -> u8 {
     let master = regi2c_enable_block(bit_mask);
     let ctrl = i2c_ctrl_reg(master);
@@ -335,8 +333,7 @@ fn read(bit_mask: u32, block: u8, reg_add: u8) -> u8 {
     ((val >> REGI2C_RTC_DATA_SHIFT) & REGI2C_RTC_DATA_MASK) as u8
 }
 
-// See `read`.
-#[cfg_attr(not(is_debug_build), crate::ram(unstable(checked)))]
+#[crate::ram(unstable(checked))]
 fn write(bit_mask: u32, block: u8, reg_add: u8, data: u8) {
     let master = regi2c_enable_block(bit_mask);
     let ctrl = i2c_ctrl_reg(master);

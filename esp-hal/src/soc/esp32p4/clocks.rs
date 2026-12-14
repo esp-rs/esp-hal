@@ -19,7 +19,7 @@
 
 use crate::{
     peripherals::{HP_SYS_CLKRST, LP_AON_CLKRST, PMU},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update},
+    soc::{regi2c, update_bus_clocks},
 };
 
 define_clock_tree_types!();
@@ -143,8 +143,14 @@ impl ClockConfig {
             ));
         }
 
-        with_single_bus_clock_update(|| self.apply(clocks));
+        self.apply(clocks);
     }
+}
+
+// BUS_CLOCK_UPDATE
+
+fn bus_clock_update_exit_impl(_group: &mut BusClockUpdate<'_>) {
+    update_bus_clocks();
 }
 
 // CPLL_CLK
@@ -153,6 +159,7 @@ fn enable_cpll_clk_impl(_clocks: &mut ClockTree, _en: bool) {
     // PLLs are always on, for now
 }
 
+#[inline(always)]
 fn configure_cpll_clk_impl(
     _clocks: &mut ClockTree,
     _old_config: Option<CpllClkConfig>,
@@ -174,9 +181,11 @@ fn configure_cpll_clk_impl(
     let lref: u8 = 0x50; // dchgp=5, div_ref=0, oc_enb_fcal=0
     let dcur: u8 = 0x73; // dlref_sel=1, dhref_sel=3, dcur=3
 
-    regi2c::I2C_CPLL_OC_REF_DIV.write_reg(lref);
-    regi2c::I2C_CPLL_OC_DIV_7_0.write_reg(div7_0);
-    regi2c::I2C_CPLL_OC_DCUR.write_reg(dcur);
+    crate::rom::regi2c::REGI2C_LOCK.lock(|| {
+        regi2c::I2C_CPLL_OC_REF_DIV.write_reg_unlocked(lref);
+        regi2c::I2C_CPLL_OC_DIV_7_0.write_reg_unlocked(div7_0);
+        regi2c::I2C_CPLL_OC_DCUR.write_reg_unlocked(dcur);
+    });
 
     // Wait for calibration to complete
     while !HP_SYS_CLKRST::regs()
@@ -267,15 +276,50 @@ fn enable_pll_f240m_impl(_clocks: &mut ClockTree, en: bool) {
 // MPLL_CLK
 
 fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
-    PMU::regs().rf_pwc().modify(|_, w| w.mspi_phy_xpd().bit(en));
+    if en {
+        let mpll = unwrap!(clocks.mpll_clk);
+        crate::rom::regi2c::REGI2C_LOCK.lock(|| start_mpll_unlocked(mpll));
+    } else {
+        set_mpll_power(false);
+    }
+}
+
+#[inline(always)]
+fn configure_mpll_clk_early_impl(_clocks: &mut ClockTree, _config: MpllClkConfig) {
+    // Configuration applied in enable_mpll_clk_early_impl
+}
+
+#[inline(always)]
+fn enable_mpll_clk_early_impl(clocks: &mut ClockTree) {
+    if let Some(config) = clocks.mpll_clk {
+        start_mpll_unlocked(config);
+    }
+}
+
+/// Starts the MPLL at `mpll`. The function is inlined and cannot panic, for the code-in-PSRAM
+/// start-up.
+///
+/// The caller must hold [`REGI2C_LOCK`](crate::rom::regi2c::REGI2C_LOCK), or run before `main`.
+#[inline(always)]
+fn start_mpll_unlocked(mpll: MpllClkConfig) {
+    set_mpll_power(true);
+    set_mpll_frequency_unlocked(mpll.value() / 1_000_000);
+}
+
+/// Light sleep calls this function with the caches suspended, so the function must be inlined.
+#[inline(always)]
+pub(crate) fn set_mpll_power(on: bool) {
+    PMU::regs().rf_pwc().modify(|_, w| w.mspi_phy_xpd().bit(on));
     LP_AON_CLKRST::regs()
         .lp_aonclkrst_hp_clk_ctrl()
-        .modify(|_, w| w.lp_aonclkrst_hp_mpll_500m_clk_en().bit(en));
+        .modify(|_, w| w.lp_aonclkrst_hp_mpll_500m_clk_en().bit(on));
+}
 
-    if !en {
-        return;
-    }
-
+/// Light sleep calls this function with the caches suspended, so the function must be inlined.
+///
+/// The caller must hold [`REGI2C_LOCK`](crate::rom::regi2c::REGI2C_LOCK), or run before `main`.
+#[inline(always)]
+pub(crate) fn set_mpll_frequency_unlocked(mpll_mhz: u32) {
     // Calibration starts before the analog configuration is written, and stops
     // after the PLL reports that calibration ended.
     // Ref: IDF clk_ll_mpll_set_config_v1 (esp32p4).
@@ -283,21 +327,18 @@ fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
         .ana_pll_ctrl0()
         .modify(|_, w| w.mspi_cal_stop().clear_bit());
 
-    regi2c::I2C_MPLL_DHREF_DHREF.write_field(3);
+    regi2c::I2C_MPLL_DHREF_DHREF.write_field_unlocked(3);
 
-    let rstb = regi2c::I2C_MPLL_IR_CAL_RSTB.read();
-    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg(rstb & 0xDF);
-    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg(rstb | (1 << 5));
+    let rstb = regi2c::I2C_MPLL_IR_CAL_RSTB.read_unlocked();
+    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg_unlocked(rstb & 0xDF);
+    regi2c::I2C_MPLL_IR_CAL_RSTB.write_reg_unlocked(rstb | (1 << 5));
 
     // div = freq_mhz/20 - 1, ref_div = 1 -> MPLL = XTAL(40) * (div+1) / (ref_div+1)
     let ref_div: u8 = 1;
-    let div: u8 = match unwrap!(clocks.mpll_clk) {
-        MpllClkConfig::_320 => 15,
-        MpllClkConfig::_400 => 19,
-        MpllClkConfig::_500 => 24,
-    };
+    // The arithmetic wraps, because the overflow panic path is in flash.
+    let div = (mpll_mhz / 20).wrapping_sub(1) as u8;
     let div_val: u8 = (div << 3) | ref_div;
-    regi2c::I2C_MPLL_DIV_REG_ADDR.write_reg(div_val);
+    regi2c::I2C_MPLL_DIV_REG_ADDR.write_reg_unlocked(div_val);
 
     while HP_SYS_CLKRST::regs()
         .ana_pll_ctrl0()
@@ -314,17 +355,26 @@ fn enable_mpll_clk_impl(clocks: &mut ClockTree, en: bool) {
     crate::rom::ets_delay_us(10);
 }
 
+pub(crate) fn requested_mpll_mhz(clocks: &ClockTree) -> Option<u32> {
+    (clocks.mpll_clk_refcount > 0).then(|| unwrap!(clocks.mpll_clk).value() / 1_000_000)
+}
+
+/// A stopped MPLL takes its rate in `enable_mpll_clk_impl`. The P4 cannot change the rate of the
+/// running MPLL: PSRAM runs from the MPLL.
 fn configure_mpll_clk_impl(
-    _clocks: &mut ClockTree,
-    _old_config: Option<MpllClkConfig>,
-    _new_config: MpllClkConfig,
+    clocks: &mut ClockTree,
+    old_config: Option<MpllClkConfig>,
+    new_config: MpllClkConfig,
 ) {
-    // Configuration applied in enable_mpll_clk_impl
+    assert!(
+        clocks.mpll_clk_refcount == 0 || old_config == Some(new_config),
+        "The MPLL rate cannot change while the MPLL runs"
+    );
 }
 
 // CPU_ROOT_CLK (mux: XTAL / CPLL / RC_FAST)
 fn configure_cpu_root_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_selector: Option<CpuRootClkConfig>,
     new_selector: CpuRootClkConfig,
 ) {
@@ -337,13 +387,11 @@ fn configure_cpu_root_clk_impl(
     LP_AON_CLKRST::regs()
         .lp_aonclkrst_hp_clk_ctrl()
         .modify(|_, w| unsafe { w.lp_aonclkrst_hp_root_clk_src_sel().bits(sel) });
-
-    update_bus_clocks();
 }
 
 // CPU_CLK divider
 fn configure_cpu_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<CpuClkConfig>,
     new_config: CpuClkConfig,
 ) {
@@ -354,15 +402,12 @@ fn configure_cpu_clk_impl(
             w.cpu_clk_div_numerator().bits(0);
             w.cpu_clk_div_denominator().bits(0)
         });
-
-    // Trigger divider update
-    update_bus_clocks();
 }
 
 // MEM_CLK
 
 fn configure_mem_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<MemClkConfig>,
     new_config: MemClkConfig,
 ) {
@@ -373,15 +418,12 @@ fn configure_mem_clk_impl(
             w.mem_clk_div_numerator().bits(0);
             w.mem_clk_div_denominator().bits(0)
         });
-
-    // Trigger divider update
-    update_bus_clocks();
 }
 
 // SYS_CLK
 
 fn configure_sys_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<SysClkConfig>,
     new_config: SysClkConfig,
 ) {
@@ -394,15 +436,12 @@ fn configure_sys_clk_impl(
             w.sys_clk_div_numerator().bits(0);
             w.sys_clk_div_denominator().bits(0)
         });
-
-    // Trigger divider update
-    update_bus_clocks();
 }
 
 // APB_CLK
 
 fn configure_apb_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<ApbClkConfig>,
     new_config: ApbClkConfig,
 ) {
@@ -415,9 +454,42 @@ fn configure_apb_clk_impl(
     HP_SYS_CLKRST::regs()
         .root_clk_ctrl3()
         .modify(|_, w| unsafe { w.apb_clk_div_denominator().bits(0) });
+}
 
-    // Trigger divider update
-    update_bus_clocks();
+// Light sleep. These functions write the registers, but do not change the configuration that the
+// clock tree stores.
+// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/port/esp32p4/rtc_clk.c#L520-L526>.
+
+/// With the dividers of a CPLL configuration, the CPU clock could fall below the 20 MHz of the
+/// PSRAM low-speed mode.
+pub(crate) fn switch_cpu_clock_to_xtal(clocks: &mut ClockTree) {
+    clocks.bus_clock_update(|group| {
+        configure_cpu_root_clk_impl(group, None, CpuRootClkConfig::Xtal);
+        configure_cpu_clk_impl(group, None, CpuClkConfig::new(0));
+        configure_mem_clk_impl(group, None, MemClkConfig::new(0));
+        configure_sys_clk_impl(group, None, SysClkConfig::new(0));
+        configure_apb_clk_impl(group, None, ApbClkConfig::new(0));
+    });
+}
+
+/// The CPLL loses its calibration in the sleep. The root clock switches last, because the bus
+/// clock update does not control it.
+pub(crate) fn restore_cpu_clock(clocks: &mut ClockTree) {
+    if clocks.cpll_clk_refcount > 0 {
+        configure_cpll_clk_impl(clocks, None, unwrap!(clocks.cpll_clk));
+    }
+    let apb_clk = unwrap!(clocks.apb_clk());
+    let sys_clk = unwrap!(clocks.sys_clk());
+    let mem_clk = unwrap!(clocks.mem_clk());
+    let cpu_clk = unwrap!(clocks.cpu_clk());
+    let cpu_root_clk = unwrap!(clocks.cpu_root_clk());
+    clocks.bus_clock_update(|group| {
+        configure_apb_clk_impl(group, None, apb_clk);
+        configure_sys_clk_impl(group, None, sys_clk);
+        configure_mem_clk_impl(group, None, mem_clk);
+        configure_cpu_clk_impl(group, None, cpu_clk);
+    });
+    clocks.bus_clock_update(|group| configure_cpu_root_clk_impl(group, None, cpu_root_clk));
 }
 
 // IOMUX_FUNCTION_CLOCK
@@ -724,8 +796,10 @@ fn enable_spll_d3_clock_impl(_clocks: &mut ClockTree, _en: bool) {}
 
 // CRYPTO_CLK
 
-fn enable_crypto_clk_impl(_clocks: &mut ClockTree, _en: bool) {
-    // Nothing to do here.
+fn enable_crypto_clk_impl(_clocks: &mut ClockTree, en: bool) {
+    HP_SYS_CLKRST::regs()
+        .soc_clk_ctrl1()
+        .modify(|_, w| w.crypto_sys_clk_en().bit(en));
 }
 
 fn configure_crypto_clk_impl(
@@ -864,10 +938,7 @@ impl PsramInstance {
     // PSRAM_FUNCTION_CLOCK
 
     fn enable_function_clock_impl(self, _clocks: &mut ClockTree, en: bool) {
-        HP_SYS_CLKRST::regs().peri_clk_ctrl00().modify(|_, w| {
-            w.psram_pll_clk_en().bit(en);
-            w.psram_core_clk_en().bit(en)
-        });
+        gate_psram_clock(en);
     }
 
     fn configure_function_clock_impl(
@@ -876,15 +947,42 @@ impl PsramInstance {
         _old_config: Option<PsramFunctionClockConfig>,
         new_config: PsramFunctionClockConfig,
     ) {
-        HP_SYS_CLKRST::regs()
-            .peri_clk_ctrl00()
-            .modify(|_, w| unsafe {
-                w.psram_clk_src_sel().bits(match new_config {
-                    PsramFunctionClockConfig::Xtal => 0,
-                    PsramFunctionClockConfig::Mpll => 1,
-                    PsramFunctionClockConfig::Spll => 2,
-                    PsramFunctionClockConfig::Cpll => 3,
-                })
-            });
+        select_psram_clock(new_config);
     }
+
+    #[inline(always)]
+    fn enable_function_clock_early_impl(self, _clocks: &mut ClockTree) {
+        gate_psram_clock(true);
+    }
+
+    #[inline(always)]
+    fn configure_function_clock_early_impl(
+        self,
+        _clocks: &mut ClockTree,
+        config: PsramFunctionClockConfig,
+    ) {
+        select_psram_clock(config);
+    }
+}
+
+#[inline(always)]
+fn gate_psram_clock(en: bool) {
+    HP_SYS_CLKRST::regs().peri_clk_ctrl00().modify(|_, w| {
+        w.psram_pll_clk_en().bit(en);
+        w.psram_core_clk_en().bit(en)
+    });
+}
+
+#[inline(always)]
+fn select_psram_clock(config: PsramFunctionClockConfig) {
+    HP_SYS_CLKRST::regs()
+        .peri_clk_ctrl00()
+        .modify(|_, w| unsafe {
+            w.psram_clk_src_sel().bits(match config {
+                PsramFunctionClockConfig::Xtal => 0,
+                PsramFunctionClockConfig::Mpll => 1,
+                PsramFunctionClockConfig::Spll => 2,
+                PsramFunctionClockConfig::Cpll => 3,
+            })
+        });
 }

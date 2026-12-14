@@ -18,6 +18,8 @@
 //! - `MAC_BB_POWERDOWN` lets light sleep power the Wi-Fi MAC and baseband down, and retains their
 //!   state in RAM. Only the ESP32-C3, -C5, -C6, -C61, -S3 and -S31 support this. On other chips the
 //!   constant has no effect.
+//! - `ENHANCED_LIGHT_SLEEP` lets the modem receive beacons while the CPU stays in light sleep. Only
+//!   the ESP32-C5, -C6, -C61 and -S31 support this.
 //!
 //! The USB Serial/JTAG console stops while the chip is in light sleep. Use the UART port to see
 //! the output.
@@ -54,12 +56,6 @@ use reqwless::{
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
-
-// Full `.dram2_uninit` region for this chip.
-const DRAM2_UNINIT_SIZE: usize = {
-    let range: core::ops::Range<usize> = esp_metadata_generated::memory_range!("DRAM2_UNINIT");
-    range.end - range.start
-};
 
 #[cfg(feature = "alloc-hooks")]
 use enumset::EnumSet;
@@ -107,6 +103,15 @@ const CPU_POWERDOWN: bool = true;
 /// Whether light sleep powers the Wi-Fi MAC and baseband down. Requires [`LIGHT_SLEEP`] to be
 /// enabled.
 const MAC_BB_POWERDOWN: bool = true;
+/// Whether the modem receives beacons while the CPU stays in light sleep. Requires
+/// [`MAC_BB_POWERDOWN`] to be enabled.
+#[cfg(any(
+    feature = "esp32c5",
+    feature = "esp32c6",
+    feature = "esp32c61",
+    feature = "esp32s31"
+))]
+const ENHANCED_LIGHT_SLEEP: bool = false;
 
 // An example reads no chip capability, so this condition lists the chips that support CPU
 // power-down.
@@ -197,7 +202,7 @@ async fn main(spawner: Spawner) -> ! {
 
     esp_log::init_uart!(peripherals);
 
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: DRAM2_UNINIT_SIZE - RETENTION_RAM);
+    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE - RETENTION_RAM);
     esp_alloc::heap_allocator!(size: 36 * 1024 + RETENTION_RAM);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
@@ -224,11 +229,16 @@ async fn main(spawner: Spawner) -> ! {
 
     log::info!("Starting wifi");
     let wifi_interface = esp_radio::wifi::Interface::station();
-    let mut controller = esp_radio::wifi::WifiController::new(
-        peripherals.WIFI,
-        ControllerConfig::default().with_initial_config(station_config),
-    )
-    .unwrap();
+    let controller_config = ControllerConfig::default().with_initial_config(station_config);
+    #[cfg(any(
+        feature = "esp32c5",
+        feature = "esp32c6",
+        feature = "esp32c61",
+        feature = "esp32s31"
+    ))]
+    let controller_config = controller_config.with_enhanced_light_sleep(ENHANCED_LIGHT_SLEEP);
+    let mut controller =
+        esp_radio::wifi::WifiController::new(peripherals.WIFI, controller_config).unwrap();
     controller.set_power_saving(POWER_SAVE).unwrap();
     log::info!("Wifi configured and started!");
 
@@ -294,7 +304,7 @@ async fn main(spawner: Spawner) -> ! {
             }
             Err(e) => log::info!("Body error: {:?}", e),
         }
-        Timer::after(Duration::from_millis(3000)).await;
+        Timer::after(Duration::from_millis(10000)).await;
     }
 }
 

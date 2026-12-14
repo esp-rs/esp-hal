@@ -303,6 +303,9 @@ pub const CHUNK_SIZE: usize = 4092;
 #[procmacros::doc_replace]
 /// Convenience macro to create DMA buffers and descriptors.
 ///
+/// With `burst = SizeN`, each buffer is aligned to `N` bytes. See
+/// [`BurstSize`](crate::dma::BurstSize).
+///
 /// # Examples
 ///
 /// ```rust,no_run
@@ -312,12 +315,26 @@ pub const CHUNK_SIZE: usize = 4092;
 /// // RX and TX buffers are 32000 bytes - passing only one parameter makes RX
 /// // and TX the same size.
 /// let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(32000, 32000);
+///
+/// // Buffers aligned to 64 bytes, for `DmaRxBuf::new_with_min_burst`.
+/// let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) =
+///     dma_buffers!(32000, 32000, burst = Size64);
 /// # {after_snippet}
 /// ```
 #[macro_export]
 #[cfg(feature = "unstable")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable")))]
 macro_rules! dma_buffers {
+    ($rx_size:expr, $tx_size:expr, burst = $burst:ident) => {{
+        let (rx_buf, rx_desc) = $crate::dma_buffers_impl!($rx_size, burst = $burst);
+        let (tx_buf, tx_desc) = $crate::dma_buffers_impl!($tx_size, burst = $burst);
+        (
+            rx_buf.into_inner(),
+            rx_desc.into_inner(),
+            tx_buf.into_inner(),
+            tx_desc.into_inner(),
+        )
+    }};
     ($rx_size:expr, $tx_size:expr) => {
         $crate::dma_buffers_chunk_size!($rx_size, $tx_size, $crate::dma::CHUNK_SIZE)
     };
@@ -422,6 +439,17 @@ macro_rules! dma_descriptors_chunk_size {
 #[cfg(feature = "unstable")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable")))]
 macro_rules! dma_buffers_impl {
+    // Before the `$chunk_size` arm: `burst = Size64` also parses as an expression.
+    ($size:expr, burst = $burst:ident) => {{
+        (
+            $crate::dma_burst_aligned_buffer!($burst, $size),
+            $crate::dma_descriptors_impl!(
+                $size,
+                $crate::dma::max_compatible_chunk_size(Some($crate::dma::BurstSize::$burst))
+            ),
+        )
+    }};
+
     ($rx_size:expr, $tx_size:expr, $chunk_size:expr) => {{
         let rx = $crate::dma_buffers_impl!($rx_size, $chunk_size);
         let tx = $crate::dma_buffers_impl!($tx_size, $chunk_size);
@@ -445,11 +473,50 @@ macro_rules! dma_buffers_impl {
     }};
 
     ($size:expr) => {
-        $crate::dma_buffers_impl!(
-            $size,
-            $crate::dma::BurstConfig::DEFAULT.max_compatible_chunk_size()
-        )
+        $crate::dma_buffers_impl!($size, $crate::dma::max_compatible_chunk_size(None))
     };
+}
+
+/// Declares a static buffer that is aligned to a burst size, and returns a `DmaAlignedMut` to it.
+#[doc(hidden)]
+#[macro_export]
+#[cfg(feature = "unstable")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable")))]
+macro_rules! dma_burst_aligned_buffer {
+    (Size4, $size:expr) => {
+        $crate::dma_burst_aligned_buffer!(@align 4, $size)
+    };
+    (Size8, $size:expr) => {
+        $crate::dma_burst_aligned_buffer!(@align 8, $size)
+    };
+    (Size16, $size:expr) => {
+        $crate::dma_burst_aligned_buffer!(@align 16, $size)
+    };
+    (Size32, $size:expr) => {
+        $crate::dma_burst_aligned_buffer!(@align 32, $size)
+    };
+    (Size64, $size:expr) => {
+        $crate::dma_burst_aligned_buffer!(@align 64, $size)
+    };
+    (Size128, $size:expr) => {
+        $crate::dma_burst_aligned_buffer!(@align 128, $size)
+    };
+    (@align $align:literal, $size:expr) => {{
+        #[repr(C, align($align))]
+        struct BurstAligned([u8; { $size }]);
+
+        #[allow(unused_braces)]
+        static mut BUFFER: $crate::dma::aligned::InternalMemory<BurstAligned> =
+            $crate::dma::aligned::InternalMemory::new(BurstAligned([0; $size]));
+
+        // SAFETY: The ConstStaticCell in the descriptor part ensures there will only be a single
+        // mutable reference to this buffer. `InternalMemory` places and aligns the buffer for
+        // DMA, and the burst alignment only adds to that.
+        unsafe {
+            let aligned = BUFFER.get_mut().into_inner();
+            $crate::dma::aligned::DmaAlignedMut::new_unchecked(&mut aligned.0).unsize()
+        }
+    }};
 }
 
 #[doc(hidden)]
@@ -504,6 +571,10 @@ macro_rules! dma_descriptor_count {
 /// Convenience macro to create a DmaRxBuf from buffer size. The buffer and
 /// descriptors are statically allocated and used to create the `DmaRxBuf`.
 ///
+/// With `burst = SizeN`, the macro creates the buffer with
+/// [`DmaRxBuf::new_with_min_burst`](crate::dma::DmaRxBuf::new_with_min_burst). See
+/// [`BurstSize`](crate::dma::BurstSize).
+///
 /// # Examples
 ///
 /// ```rust,no_run
@@ -511,12 +582,24 @@ macro_rules! dma_descriptor_count {
 /// use esp_hal::dma_rx_buffer;
 ///
 /// let rx_buf = dma_rx_buffer!(32000)?;
+///
+/// // A buffer with a minimum burst of 64 bytes.
+/// let rx_buf = dma_rx_buffer!(32000, burst = Size64)?;
 /// # {after_snippet}
 /// ```
 #[macro_export]
 #[cfg(feature = "unstable")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable")))]
 macro_rules! dma_rx_buffer {
+    ($rx_size:expr, burst = $burst:ident) => {{
+        let (rx_buffer, rx_descriptors) = $crate::dma_buffers_impl!($rx_size, burst = $burst);
+
+        $crate::dma::DmaRxBuf::new_with_min_burst(
+            rx_descriptors,
+            rx_buffer,
+            $crate::dma::BurstSize::$burst,
+        )
+    }};
     ($rx_size:expr) => {{
         let (rx_buffer, rx_descriptors) = $crate::dma_buffers_impl!($rx_size);
 
@@ -529,6 +612,10 @@ macro_rules! dma_rx_buffer {
 /// Convenience macro to create a DmaTxBuf from buffer size. The buffer and
 /// descriptors are statically allocated and used to create the `DmaTxBuf`.
 ///
+/// With `burst = SizeN`, the macro creates the buffer with
+/// [`DmaTxBuf::new_with_min_burst`](crate::dma::DmaTxBuf::new_with_min_burst). See
+/// [`BurstSize`](crate::dma::BurstSize).
+///
 /// # Examples
 ///
 /// ```rust,no_run
@@ -536,12 +623,24 @@ macro_rules! dma_rx_buffer {
 /// use esp_hal::dma_tx_buffer;
 ///
 /// let tx_buf = dma_tx_buffer!(32000)?;
+///
+/// // A buffer with a minimum burst of 64 bytes.
+/// let tx_buf = dma_tx_buffer!(32000, burst = Size64)?;
 /// # {after_snippet}
 /// ```
 #[macro_export]
 #[cfg(feature = "unstable")]
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable")))]
 macro_rules! dma_tx_buffer {
+    ($tx_size:expr, burst = $burst:ident) => {{
+        let (tx_buffer, tx_descriptors) = $crate::dma_buffers_impl!($tx_size, burst = $burst);
+
+        $crate::dma::DmaTxBuf::new_with_min_burst(
+            tx_descriptors,
+            tx_buffer,
+            $crate::dma::BurstSize::$burst,
+        )
+    }};
     ($tx_size:expr) => {{
         let (tx_buffer, tx_descriptors) = $crate::dma_buffers_impl!($tx_size);
 
@@ -677,54 +776,28 @@ impl From<DmaBufError> for DmaError {
     }
 }
 
-/// DMA Priorities.
-#[cfg(dma_max_priority_is_set)]
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A DMA configuration that the channel cannot apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum DmaPriority {
-    /// The lowest priority level (Priority 0).
-    Priority0  = 0,
-    /// Priority level 1.
-    Priority1  = 1,
-    /// Priority level 2.
-    Priority2  = 2,
-    /// Priority level 3.
-    Priority3  = 3,
-    /// Priority level 4.
-    Priority4  = 4,
-    /// Priority level 5.
-    Priority5  = 5,
-    /// Priority level 6.
-    #[cfg(any(dma_max_priority = "9", dma_max_priority = "15"))]
-    Priority6  = 6,
-    /// Priority level 7.
-    #[cfg(any(dma_max_priority = "9", dma_max_priority = "15"))]
-    Priority7  = 7,
-    /// Priority level 8.
-    #[cfg(any(dma_max_priority = "9", dma_max_priority = "15"))]
-    Priority8  = 8,
-    /// Priority level 9.
-    #[cfg(any(dma_max_priority = "9", dma_max_priority = "15"))]
-    Priority9  = 9,
-    /// Priority level 10.
-    #[cfg(dma_max_priority = "15")]
-    Priority10 = 10,
-    /// Priority level 11.
-    #[cfg(dma_max_priority = "15")]
-    Priority11 = 11,
-    /// Priority level 12.
-    #[cfg(dma_max_priority = "15")]
-    Priority12 = 12,
-    /// Priority level 13.
-    #[cfg(dma_max_priority = "15")]
-    Priority13 = 13,
-    /// Priority level 14.
-    #[cfg(dma_max_priority = "15")]
-    Priority14 = 14,
-    /// Priority level 15.
-    #[cfg(dma_max_priority = "15")]
-    Priority15 = 15,
+#[non_exhaustive]
+pub enum DmaConfigError {
+    /// The burst size is not usable on this device: `external_burst` is below 16 bytes while
+    /// flash encryption is enabled.
+    UnsupportedBurstSize,
 }
+
+impl core::fmt::Display for DmaConfigError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            DmaConfigError::UnsupportedBurstSize => write!(
+                f,
+                "The PSRAM burst must be at least 16 bytes while flash encryption is enabled"
+            ),
+        }
+    }
+}
+
+impl core::error::Error for DmaConfigError {}
 
 /// The owner bit of a DMA descriptor.
 #[derive(PartialEq, PartialOrd)]
@@ -943,29 +1016,30 @@ impl<'a> DescriptorSet<'a> {
     }
 }
 
-/// Blocks size for transfers to/from PSRAM.
+/// Encodes a PSRAM burst as an `ext_mem_bk_size` value: 0 for 16 bytes, 1 for 32 bytes and 2
+/// for 64 bytes.
+///
+/// `burst` is the log2 of the burst. Values below 16 bytes encode the 16-byte block.
 #[cfg(dma_ext_mem_configurable_block_size)]
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum DmaExtMemBKSize {
-    /// External memory block size of 16 bytes.
-    Size16 = 0,
-    /// External memory block size of 32 bytes.
-    Size32 = 1,
-    /// External memory block size of 64 bytes.
-    Size64 = 2,
+pub(crate) const fn ext_mem_block_size(burst: u8) -> u8 {
+    // The S2 EDMA only transfers the first 32 bytes of each 64-byte block, so the ESP32-S2 burst
+    // type has no 64-byte variant.
+    burst.saturating_sub(BurstSize::Size16 as u8)
 }
 
-#[cfg(dma_ext_mem_configurable_block_size)]
-impl From<ExternalBurstConfig> for DmaExtMemBKSize {
-    fn from(size: ExternalBurstConfig) -> Self {
-        match size {
-            ExternalBurstConfig::Size16 => DmaExtMemBKSize::Size16,
-            ExternalBurstConfig::Size32 => DmaExtMemBKSize::Size32,
-            // The S2 EDMA only transfers the first 32 bytes of each 64-byte block.
-            #[cfg(not(esp32s2))]
-            ExternalBurstConfig::Size64 => DmaExtMemBKSize::Size64,
-        }
+fn write_burst<CH: RegisterAccess>(channel: &CH, config: &CH::Config, preparation: &Preparation) {
+    let mut internal = config.internal_burst_log2();
+    let mut external = config.external_burst_log2();
+    if CH::NEEDS_ALIGNED_BURST {
+        let align = preparation.burst_align.map_or(0, |b| b as u8);
+        internal = internal.min(align);
+        external = external.min(align);
     }
+    let psram = cfg_select! {
+        dma_can_access_psram => preparation.accesses_psram,
+        _ => false,
+    };
+    channel.set_burst(internal, external, psram);
 }
 
 // DMA receive channel
@@ -980,6 +1054,7 @@ where
     pub(crate) _phantom: PhantomData<Dm>,
     pub(crate) _guard: Option<PeripheralGuard>,
     cpu_frequency_lock: Option<CpuFrequencyLock>,
+    config: CH::Config,
 }
 
 impl<CH> ChannelRx<Blocking, CH>
@@ -995,7 +1070,9 @@ where
         #[cfg(dma_supports_mem2mem)]
         rx_impl.set_mem2mem_mode(false);
 
+        let config = CH::Config::default();
         rx_impl.set_descr_burst_mode(true);
+        rx_impl.apply_config(&config);
 
         if let Some(interrupt) = rx_impl.peripheral_interrupt() {
             for cpu in Cpu::all() {
@@ -1009,6 +1086,7 @@ where
             _phantom: PhantomData,
             _guard,
             cpu_frequency_lock: None,
+            config,
         }
     }
 
@@ -1023,6 +1101,7 @@ where
             _phantom: PhantomData,
             _guard: self._guard,
             cpu_frequency_lock: self.cpu_frequency_lock,
+            config: self.config,
         }
     }
 
@@ -1054,6 +1133,7 @@ where
             _phantom: PhantomData,
             _guard: self._guard,
             cpu_frequency_lock: self.cpu_frequency_lock,
+            config: self.config,
         }
     }
 }
@@ -1063,10 +1143,12 @@ where
     Dm: DriverMode,
     CH: DmaRxChannel,
 {
-    /// Configures the channel.
-    #[cfg(dma_max_priority_is_set)]
-    pub fn set_priority(&mut self, priority: DmaPriority) {
-        self.rx_impl.set_priority(priority);
+    /// Applies the engine configuration to the channel.
+    pub(crate) fn apply_config(&mut self, config: &CH::Config) -> Result<(), DmaConfigError> {
+        config.validate()?;
+        self.rx_impl.apply_config(config);
+        self.config = *config;
+        Ok(())
     }
 
     fn do_prepare(&mut self, preparation: Preparation) -> Result<(), DmaError> {
@@ -1078,10 +1160,7 @@ where
             return Err(DmaError::UnsupportedMemoryRegion);
         }
 
-        #[cfg(dma_ext_mem_configurable_block_size)]
-        self.rx_impl
-            .set_ext_mem_block_size(preparation.burst_transfer.external_memory.into());
-        self.rx_impl.set_burst_mode(preparation.burst_transfer);
+        write_burst(&self.rx_impl, &self.config, &preparation);
         self.rx_impl.set_check_owner(preparation.check_owner);
 
         compiler_fence(core::sync::atomic::Ordering::SeqCst);
@@ -1140,6 +1219,7 @@ where
             .pending_in_interrupts()
             .contains(DmaRxInterrupt::DescriptorError)
         {
+            self.stop_transfer();
             Err(DmaError::DescriptorError)
         } else {
             Ok(())
@@ -1148,6 +1228,7 @@ where
 
     pub(crate) fn stop_transfer(&mut self) {
         self.rx_impl.stop();
+        self.rx_impl.reset();
         self.end_transfer();
     }
 
@@ -1186,6 +1267,22 @@ where
             .contains(DmaRxInterrupt::SuccessfulEof)
     }
 
+    /// Returns whether an EOF closed the last descriptor of the chain.
+    ///
+    /// The DMA stops and does not trigger [`DmaRxInterrupt::DescriptorEmpty`].
+    #[cfg_attr(not(i2s_driver_supported), expect(dead_code))]
+    pub(crate) fn has_eof_on_last_descriptor(&self) -> bool {
+        self.is_done() && self.last_eof_descriptor_ends_chain()
+    }
+
+    /// Must only be called after an EOF of the current transfer.
+    fn last_eof_descriptor_ends_chain(&self) -> bool {
+        let descriptor = self.rx_impl.last_dscr_address() as *const DmaDescriptor;
+        // SAFETY: after an EOF of the current transfer, the DMA has stored the address of one of
+        // the transfer's descriptors, which stay alive until the transfer ends.
+        unsafe { (*descriptor).next.is_null() }
+    }
+
     pub(crate) fn clear_interrupts(&self) {
         self.rx_impl.clear_all();
     }
@@ -1221,6 +1318,7 @@ where
     pub(crate) _phantom: PhantomData<Dm>,
     pub(crate) _guard: Option<PeripheralGuard>,
     cpu_frequency_lock: Option<CpuFrequencyLock>,
+    config: CH::Config,
 }
 
 impl<CH> ChannelTx<Blocking, CH>
@@ -1231,7 +1329,9 @@ where
     pub fn new(tx_impl: CH) -> Self {
         let _guard = tx_impl.enable();
 
+        let config = CH::Config::default();
         tx_impl.set_descr_burst_mode(true);
+        tx_impl.apply_config(&config);
 
         if let Some(interrupt) = tx_impl.peripheral_interrupt() {
             for cpu in Cpu::all() {
@@ -1244,6 +1344,7 @@ where
             _phantom: PhantomData,
             _guard,
             cpu_frequency_lock: None,
+            config,
         }
     }
 
@@ -1258,6 +1359,7 @@ where
             _phantom: PhantomData,
             _guard: self._guard,
             cpu_frequency_lock: self.cpu_frequency_lock,
+            config: self.config,
         }
     }
 
@@ -1289,6 +1391,7 @@ where
             _phantom: PhantomData,
             _guard: self._guard,
             cpu_frequency_lock: self.cpu_frequency_lock,
+            config: self.config,
         }
     }
 }
@@ -1314,10 +1417,12 @@ where
         self.set_peripheral(peripheral);
     }
 
-    /// Configures the channel priority.
-    #[cfg(dma_max_priority_is_set)]
-    pub fn set_priority(&mut self, priority: DmaPriority) {
-        self.tx_impl.set_priority(priority);
+    /// Applies the engine configuration to the channel.
+    pub(crate) fn apply_config(&mut self, config: &CH::Config) -> Result<(), DmaConfigError> {
+        config.validate()?;
+        self.tx_impl.apply_config(config);
+        self.config = *config;
+        Ok(())
     }
 
     fn do_prepare(&mut self, preparation: Preparation) -> Result<(), DmaError> {
@@ -1329,10 +1434,7 @@ where
             return Err(DmaError::UnsupportedMemoryRegion);
         }
 
-        #[cfg(dma_ext_mem_configurable_block_size)]
-        self.tx_impl
-            .set_ext_mem_block_size(preparation.burst_transfer.external_memory.into());
-        self.tx_impl.set_burst_mode(preparation.burst_transfer);
+        write_burst(&self.tx_impl, &self.config, &preparation);
         self.tx_impl.set_check_owner(preparation.check_owner);
         self.tx_impl
             .set_auto_write_back(preparation.auto_write_back);
@@ -1379,6 +1481,7 @@ where
             .pending_out_interrupts()
             .contains(DmaTxInterrupt::DescriptorError)
         {
+            self.stop_transfer();
             Err(DmaError::DescriptorError)
         } else {
             Ok(())
@@ -1387,6 +1490,7 @@ where
 
     pub(crate) fn stop_transfer(&mut self) {
         self.tx_impl.stop();
+        self.tx_impl.reset();
         self.end_transfer();
     }
 
@@ -1516,13 +1620,6 @@ where
         }
     }
 
-    /// Configures the channel priorities.
-    #[cfg(dma_max_priority_is_set)]
-    pub fn set_priority(&mut self, priority: DmaPriority) {
-        self.tx.set_priority(priority);
-        self.rx.set_priority(priority);
-    }
-
     /// Converts a blocking channel to an async channel.
     pub fn into_async(self) -> Channel<Async, CH> {
         Channel {
@@ -1547,6 +1644,12 @@ where
     pub(crate) fn connect(&mut self, peripheral: DmaPeripheral) {
         self.rx.connect(peripheral);
         self.tx.connect(peripheral);
+    }
+
+    /// Applies the engine configuration to both halves of the channel.
+    pub(crate) fn apply_config(&mut self, config: &CH::Config) -> Result<(), DmaConfigError> {
+        self.rx.apply_config(config)?;
+        self.tx.apply_config(config)
     }
 }
 
@@ -1677,6 +1780,7 @@ pub(crate) mod asynch {
         pub(crate) rx: &'a mut ChannelRx<Async, CH>,
         success_interrupts: EnumSet<DmaRxInterrupt>,
         failure_interrupts: EnumSet<DmaRxInterrupt>,
+        eof_on_last_descriptor: bool,
         _wake_lock: WakeLock,
     }
 
@@ -1693,6 +1797,7 @@ pub(crate) mod asynch {
                         | DmaRxInterrupt::DescriptorEmpty
                         | DmaRxInterrupt::ErrorEof
                 ),
+                eof_on_last_descriptor: false,
                 _wake_lock: WakeLock::new(),
             }
         }
@@ -1707,8 +1812,43 @@ pub(crate) mod asynch {
                 rx,
                 success_interrupts,
                 failure_interrupts,
+                eof_on_last_descriptor: false,
                 _wake_lock: WakeLock::new(),
             }
+        }
+
+        /// Creates a future that completes on [`DmaRxInterrupt::DescriptorEmpty`], or when an
+        /// EOF closes the last descriptor.
+        #[cfg_attr(not(i2s_driver_supported), expect(unused))]
+        pub fn new_until_end_of_chain(
+            rx: &'a mut ChannelRx<Async, CH>,
+            failure_interrupts: EnumSet<DmaRxInterrupt>,
+        ) -> Self {
+            Self {
+                rx,
+                success_interrupts: enum_set!(DmaRxInterrupt::DescriptorEmpty),
+                failure_interrupts,
+                eof_on_last_descriptor: true,
+                _wake_lock: WakeLock::new(),
+            }
+        }
+
+        fn listened_interrupts(&self) -> EnumSet<DmaRxInterrupt> {
+            let mut interrupts = self.success_interrupts | self.failure_interrupts;
+            if self.eof_on_last_descriptor {
+                interrupts |= DmaRxInterrupt::SuccessfulEof;
+            }
+            interrupts
+        }
+
+        fn has_eof_on_last_descriptor(&self, interrupts: EnumSet<DmaRxInterrupt>) -> bool {
+            if !self.eof_on_last_descriptor || !interrupts.contains(DmaRxInterrupt::SuccessfulEof) {
+                return false;
+            }
+            // Clear the EOF before reading its descriptor address: a later EOF raises the
+            // interrupt again instead of being lost.
+            self.rx.clear_in(DmaRxInterrupt::SuccessfulEof);
+            self.rx.last_eof_descriptor_ends_chain()
         }
     }
 
@@ -1725,7 +1865,9 @@ pub(crate) mod asynch {
             let interrupts = self.rx.pending_in_interrupts();
             let result = if !interrupts.is_disjoint(self.failure_interrupts) {
                 Err(DmaError::DescriptorError)
-            } else if !interrupts.is_disjoint(self.success_interrupts) {
+            } else if !interrupts.is_disjoint(self.success_interrupts)
+                || self.has_eof_on_last_descriptor(interrupts)
+            {
                 Ok(())
             } else {
                 // The interrupt may become pending before we register the waker and start
@@ -1733,8 +1875,7 @@ pub(crate) mod asynch {
                 // constraint we have is that the waker must be registered before we start
                 // listening.
                 self.rx.waker().register(cx.waker());
-                self.rx
-                    .listen_in(self.success_interrupts | self.failure_interrupts);
+                self.rx.listen_in(self.listened_interrupts());
 
                 return Poll::Pending;
             };
@@ -1750,8 +1891,7 @@ pub(crate) mod asynch {
         CH: DmaRxChannel,
     {
         fn drop(&mut self) {
-            self.rx
-                .unlisten_in(self.success_interrupts | self.failure_interrupts);
+            self.rx.unlisten_in(self.listened_interrupts());
         }
     }
 

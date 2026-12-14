@@ -88,12 +88,6 @@ const PRONUNCIATIONS: &[(&CStr, &[&CStr])] = &[
 /// How long the recording goes on after the tap that stops it.
 const RECORDING_TAIL: Duration = Duration::from_millis(300);
 
-// Full `.dram2_uninit` region for this chip.
-const DRAM2_UNINIT_SIZE: usize = {
-    let range: core::ops::Range<usize> = esp_metadata_generated::memory_range!("DRAM2_UNINIT");
-    range.end - range.start
-};
-
 #[esp_hal::main]
 async fn main(spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
@@ -102,7 +96,7 @@ async fn main(spawner: Spawner) -> ! {
     esp_log::init_uart!(peripherals);
 
     // Large buffers are allocated explicitly in PSRAM, everything else in internal RAM.
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: DRAM2_UNINIT_SIZE);
+    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
     esp_alloc::heap_allocator!(size: 96 * 1024);
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
 

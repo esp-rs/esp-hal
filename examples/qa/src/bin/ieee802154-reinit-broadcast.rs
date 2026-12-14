@@ -66,7 +66,7 @@ fn main() -> ! {
     let mut seq_number = 0u8;
     loop {
         {
-            let mut ieee802154 = Ieee802154::new(radio.reborrow());
+            let mut ieee802154 = Ieee802154::new(radio.reborrow()).unwrap();
 
             ieee802154.set_config(Config {
                 channel: 15,

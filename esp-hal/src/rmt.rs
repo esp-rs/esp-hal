@@ -1720,6 +1720,126 @@ impl<'a, Dm: DriverMode> RxChannel<'a, Dm> {
             }
         }
     }
+
+    /// Starts receiving one frame.
+    ///
+    /// Returns an [`RxReception`] that copies the codes out while the frame arrives, see
+    /// [`RxReception::poll`].
+    #[cfg_attr(
+        any(esp32, esp32s2),
+        doc = "",
+        doc = "A frame cannot be longer than the channel RAM on this chip.",
+        doc = ""
+    )]
+    #[cfg_attr(place_rmt_driver_in_ram, ram)]
+    #[instability::unstable]
+    pub fn start_receive(&mut self) -> RxReception<'_> {
+        let raw = self.raw;
+        raw.clear_rx_interrupts(EnumSet::all());
+        raw.start_receive(true, raw.memsize());
+
+        RxReception {
+            raw,
+            reader: RmtReader::new(),
+            guard: RxGuard::new(raw),
+            _channel: PhantomData,
+        }
+    }
+}
+
+/// Progress of an [`RxReception`], see [`RxReception::poll`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub enum RxProgress {
+    /// The reception continues, or it has ended and codes that did not fit into the buffer are
+    /// left. Contains the number of codes that the call copied.
+    Receiving(usize),
+
+    /// The reception has ended and all codes have been copied. Contains the number of codes that
+    /// the call copied.
+    Done(usize),
+}
+
+/// A reception in progress, see [`RxChannel::start_receive`].
+///
+/// Dropping it stops the reception.
+#[must_use = "dropping the reception stops it"]
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub struct RxReception<'c> {
+    raw: DynChannelAccess<Rx>,
+    reader: RmtReader,
+    guard: RxGuard,
+    _channel: PhantomData<&'c mut ()>,
+}
+
+impl RxReception<'_> {
+    /// Copies the codes received since the previous call into `buf`.
+    ///
+    /// Codes that do not fit into `buf` stay in the channel RAM, and the next call copies them.
+    /// Returns [`RxProgress::Done`] once the reception has ended and every code has been copied.
+    ///
+    /// The hardware makes a [`PulseCode`] available only when both of its pulses are complete.
+    /// Thus, the last pulse can be missing until the next edge on the input. The last code of a
+    /// frame contains the end marker.
+    #[cfg_attr(
+        rmt_has_rx_wrap,
+        doc = "",
+        doc = "While the reception runs, call this often enough that fewer codes arrive between two",
+        doc = "calls than the channel RAM holds ([`CHANNEL_RAM_SIZE`] codes per block). Otherwise the",
+        doc = "hardware overwrites codes before they are copied, and this function cannot detect it."
+    )]
+    /// # Errors
+    ///
+    /// - [`RxError::BufferTooSmall`] if `buf` is empty while codes are waiting. The codes stay in
+    ///   the channel RAM, and a call with space in `buf` copies them.
+    /// - [`RxError::Overrun`] if the reception failed. Every further call returns it.
+    #[cfg_attr(place_rmt_driver_in_ram, ram)]
+    #[instability::unstable]
+    pub fn poll(&mut self, buf: &mut [PulseCode]) -> Result<RxProgress, RxError> {
+        if let ReaderState::Error(err) = self.reader.state {
+            return Err(err);
+        }
+
+        let raw = self.raw;
+        if self.guard.is_active() {
+            match raw.get_rx_status() {
+                Some(event @ (Event::End | Event::Error)) => {
+                    // See `Reception::poll`.
+                    raw.stop_rx(false);
+                    raw.update();
+                    self.guard.set_completed();
+
+                    if event == Event::Error || !self.reader.end_is_valid(raw) {
+                        self.reader.state = ReaderState::Error(RxError::Overrun);
+                        return Err(RxError::Overrun);
+                    }
+                }
+                #[cfg(rmt_has_rx_wrap)]
+                Some(Event::Threshold) => raw.clear_rx_interrupts(Event::Threshold),
+                _ => {}
+            }
+        }
+
+        let (count, max_count) = self.reader.copy(buf, raw);
+        if count == 0 && max_count > 0 {
+            Err(RxError::BufferTooSmall)
+        } else if self.guard.is_active() || count < max_count {
+            Ok(RxProgress::Receiving(count))
+        } else {
+            Ok(RxProgress::Done(count))
+        }
+    }
+
+    /// Stops the reception, the same as dropping it.
+    ///
+    /// The reception stops immediately, before the idle threshold. Codes that were not copied by
+    /// [`Self::poll`] are lost.
+    #[inline]
+    #[instability::unstable]
+    pub fn stop(self) {}
 }
 
 impl<'a> RxChannel<'a, Async> {
@@ -1746,9 +1866,12 @@ impl<Dm: DriverMode> Drop for RxChannel<'_, Dm> {
 }
 
 // A reception in progress: reads the channel RAM and checks the result.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 struct Reception<'d> {
     raw: DynChannelAccess<Rx>,
     reader: RmtReader,
+    // `data[..reader.total]` holds the received codes.
     data: &'d mut [PulseCode],
     guard: RxGuard,
 }
@@ -1770,6 +1893,12 @@ impl<'d> Reception<'d> {
         }
     }
 
+    #[inline(always)]
+    fn read(&mut self, final_: bool) -> bool {
+        let mut rest = &mut self.data[self.reader.total..];
+        self.reader.read(&mut rest, self.raw, final_)
+    }
+
     // Reads the channel RAM if needed. Returns the result once the reception has ended.
     #[cfg_attr(place_rmt_driver_in_ram, ram)]
     fn poll(&mut self) -> Option<Result<usize, RxError>> {
@@ -1784,7 +1913,7 @@ impl<'d> Reception<'d> {
                 raw.update();
 
                 // `RmtReader::read()` returns immediately if the reader is already done.
-                if !self.reader.read(&mut self.data, raw, true) || event == Event::Error {
+                if !self.read(true) || event == Event::Error {
                     Err(RxError::Overrun)
                 } else if let ReaderState::Error(err) = self.reader.state {
                     Err(err)
@@ -1795,7 +1924,7 @@ impl<'d> Reception<'d> {
             #[cfg(rmt_has_rx_wrap)]
             Some(Event::Threshold) => {
                 raw.clear_rx_interrupts(Event::Threshold);
-                self.reader.read(&mut self.data, raw, false);
+                self.read(false);
                 return None;
             }
             _ => return None,
@@ -1903,6 +2032,10 @@ impl RxGuard {
     fn set_completed(&mut self) {
         self.raw = None;
         self._cpu_frequency_lock = None;
+    }
+
+    fn is_active(&self) -> bool {
+        self.raw.is_some()
     }
 }
 
@@ -2020,12 +2153,10 @@ impl DynChannelAccess<Rx> {
     }
 }
 
-// Obtain maximum value for a register field from the PAC's register spec.
-macro_rules! max_from_register_spec {
-    ($typ:ty, $reg:ident, $spec:ident, $w:ident) => {{
-        use crate::soc::pac::rmt::$reg as reg;
-        type Spec = reg::$spec;
-        const WIDTH: u8 = reg::$w::<Spec>::WIDTH;
+// Obtain the maximum value of a register field from its width in bits.
+macro_rules! max_from_width {
+    ($typ:ty, $width:literal) => {{
+        const WIDTH: u8 = $width;
 
         const _: () = if WIDTH as u32 > <$typ>::BITS {
             core::panic!("Unexpectedly large register WIDTH");
@@ -2063,31 +2194,9 @@ mod chip_specific {
     // Time to wait after a `conf_update`, see `DynChannelAccess::update`.
     static CONF_UPDATE_DELAY_US: AtomicU32 = AtomicU32::new(0);
 
-    cfg_select! {
-        esp32p4 => {
-            use crate::soc::pac::hp_sys_clkrst::peri_clk_ctrl22 as sclk_conf;
-            type Spec = sclk_conf::PERI_CLK_CTRL22_SPEC;
-            type DivNumW<'a> = sclk_conf::RMT_CLK_DIV_NUM_W<'a, Spec>;
-        }
-        esp32s31 => {
-            use crate::soc::pac::hp_sys_clkrst::rmt_ctrl0 as sclk_conf;
-            type Spec = sclk_conf::RMT_CTRL0_SPEC;
-            type DivNumW<'a> = sclk_conf::CLK_DIV_NUM_W<'a, Spec>;
-        }
-        soc_has_pcr => {
-            use crate::soc::pac::pcr::rmt_sclk_conf as sclk_conf;
-            type Spec = sclk_conf::RMT_SCLK_CONF_SPEC;
-            type DivNumW<'a> = sclk_conf::SCLK_DIV_NUM_W<'a, Spec>;
-        }
-        _ => {
-            use crate::soc::pac::rmt::sys_conf as sclk_conf;
-            type Spec = sclk_conf::SYS_CONF_SPEC;
-            type DivNumW<'a> = sclk_conf::SCLK_DIV_NUM_W<'a, Spec>;
-        }
-    }
-
-    // The SCLK divider is `div_num + 1` (the fractional part stays 0).
-    const MAX_DIVIDER: u32 = 1 << DivNumW::WIDTH;
+    // The SCLK divider is `div_num + 1` (the fractional part stays 0), and `div_num` is 8 bits
+    // wide on every chip.
+    const MAX_DIVIDER: u32 = 1 << 8;
 
     // Returns the integer group divider that gives the nearest clock period, and the actual
     // group clock frequency.
@@ -2287,8 +2396,7 @@ mod chip_specific {
 
     // documented in re-export below
     #[allow(missing_docs)]
-    pub const MAX_TX_LOOPCOUNT: u16 =
-        max_from_register_spec!(u16, ch_tx_lim, CH_TX_LIM_SPEC, TX_LOOP_NUM_W);
+    pub const MAX_TX_LOOPCOUNT: u16 = max_from_width!(u16, 10);
 
     impl DynChannelAccess<Tx> {
         #[inline(always)]
@@ -2487,7 +2595,7 @@ mod chip_specific {
                 32767
             }
             _ => {
-                max_from_register_spec!(u16, ch_rx_conf0, CH_RX_CONF0_SPEC, IDLE_THRES_W)
+                max_from_width!(u16, 15)
             }
         }
     };
@@ -2757,8 +2865,7 @@ mod chip_specific {
     // documented in re-export below
     #[allow(missing_docs)]
     #[cfg(rmt_has_tx_loop_count)]
-    pub const MAX_TX_LOOPCOUNT: u16 =
-        max_from_register_spec!(u16, ch_tx_lim, CH_TX_LIM_SPEC, TX_LOOP_NUM_W);
+    pub const MAX_TX_LOOPCOUNT: u16 = max_from_width!(u16, 10);
 
     impl DynChannelAccess<Tx> {
         #[cfg(rmt_has_tx_loop_count)]
@@ -2980,8 +3087,7 @@ mod chip_specific {
 
     // documented in re-export below
     #[allow(missing_docs)]
-    pub const MAX_RX_IDLE_THRESHOLD: u16 =
-        max_from_register_spec!(u16, chconf0, CHCONF0_SPEC, IDLE_THRES_W);
+    pub const MAX_RX_IDLE_THRESHOLD: u16 = max_from_width!(u16, 16);
 
     impl DynChannelAccess<Rx> {
         #[inline(always)]
@@ -3082,6 +3188,13 @@ mod chip_specific {
             if force {
                 if !rmt.chconf1(ch).read().rx_en().bit() {
                     // Don't lock up trying to stop rx when we didn't start in the first place
+                    return;
+                }
+
+                // With `rx_en` cleared, the receiver cannot start a frame. If it has not started
+                // one yet, it never raises `End` or `Error`.
+                rmt.chconf1(ch).modify(|_, w| w.rx_en().clear_bit());
+                if rmt.chstatus(ch).read().state().bits() == 0 {
                     return;
                 }
 

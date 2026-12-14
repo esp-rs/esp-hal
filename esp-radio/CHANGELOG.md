@@ -19,7 +19,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v1.0.0-rc.0] - 2026-12-09
+
+### Added
+
+- `bredr` feature: Bluetooth Classic (BR/EDR) on the ESP32 and ESP32-S31. `ble::Config::with_bredr_max_connections` starts the Bluetooth controller in dual mode. (#6974, #6995)
+- The `wifi` and `ieee802154` features can be enabled together. Only one of the two radios can run at a time. (#6990)
+- Individual Target Wake Time (iTWT) support for Wi-Fi 6 chips in the unstable `wifi::twt` module, with `WifiController` methods to set up, tear down, suspend and probe agreements and to wait for TWT wakeups. TWT-related Wi-Fi events carry event data, and TWT failures return the unstable `WifiError::Twt`. (#6982)
+- Unstable `WifiError::InUse`, returned by `WifiController::new` while Wi-Fi is already in use. Without the `unstable` feature, `WifiController::new` panics instead, which can only happen when a previous controller was leaked. (#6887, #7088)
+- `wifi::install_retention_memory`, `wifi::RetentionStorage` and `wifi::RetentionMemory`. On the ESP32-C3, ESP32-C5, ESP32-C6, ESP32-C61, ESP32-S3 and ESP32-S31, light sleep then powers the Wi-Fi MAC and baseband down while the station is in power save. (#6708, #6796)
+- `ble::install_retention_memory`, `ble::RetentionStorage` and `ble::RetentionMemory`. On the ESP32-C3, ESP32-C5, ESP32-C6, ESP32-C61, ESP32-H2, ESP32-H4, ESP32-S3 and ESP32-S31, light sleep then powers the BLE MAC and baseband down while the controller sleeps. (#6708, #6796)
+- `ControllerConfig` warns when `tx_queue_size` exceeds the number of TX buffers. (#6737)
+- `ESP_RADIO_CONFIG_WIFI_TX_RETRY` (enabled by default). Wi-Fi keeps a TX frame that the driver refuses for lack of memory and sends it again, instead of dropping it. The retry buffer is allocated on the heap while Wi-Fi is initialized. (#6721, #6800)
+- The chip can go into automatic light sleep while the Wi-Fi station uses a power save mode. (#6394, #6579)
+- `ble::Config::with_modem_sleep`, which turns on modem sleep in the BLE controller. (#6376)
+- With BLE modem sleep enabled, the chip can enter automatic light sleep while the controller sleeps. On the ESP32, this needs a 32 kHz crystal as `BLE_LP_CLK`. (#6378)
+- BLE modem sleep can use the RC oscillators as its low-power clock. (#6562)
+- Basic BLE and IEEE 802.15.4 support for the ESP32-H4. (#6500)
+- BLE support for the ESP32-S31, including BLE and Wi-Fi coexistence. (#6332)
+- Unstable `CountryInfo::with_ieee80211d_enabled` to disable IEEE 802.11d. (#6494)
+- `Ieee802154::sleep`, the opposite of `start_receive`: the radio stops receiving frames, and with `Config::modem_sleep` enabled it can power down the modem domain. (#6429)
+- `ESP_RADIO_CONFIG_WIFI_NAN_SYNC_ENABLE`, `ESP_RADIO_CONFIG_WIFI_FTM_ENABLE`, `ESP_RADIO_CONFIG_WIFI_FTM_INITIATOR_SUPPORT` and `ESP_RADIO_CONFIG_WIFI_FTM_RESPONDER_SUPPORT` config options. (#6418)
+- `ESP_RADIO_CONFIG_WIFI_SOFTAP_SUPPORT` config option (default `true`). Disabling it removes the access point API and saves about 30 KB of flash. (#6418)
+
+### Changed
+
+- Depend on the published `esp-wifi-sys-*` 0.4.0 crates. (#7063)
+- The Wi-Fi wake-ahead time is now the measured wakeup latency instead of a fixed 2 ms. (#7028)
+- `ieee802154::Error` is renamed to `Ieee802154Error` and is now `#[non_exhaustive]`. `Ieee802154::new` now returns `Result<Self, Ieee802154Error>`. (#6990)
+- BLE panics with an `out of memory` message instead of dropping a received ACL packet when the heap is full. (#6958)
+- On the ESP32-H4 and ESP32-S31, BLE panics instead of silently dropping an outgoing HCI packet when no buffer is available. (#6932)
+- `WifiController::new` returns `WifiError::InUse` instead of ignoring the init-only `ControllerConfig` settings while an ESP-NOW or sniffer instance from a dropped controller is alive. (#6887)
+- MSRV is now 1.100.0. (#6864)
+- The `num-derive`, `num-traits` and `portable_atomic_enum` dependencies are now only built with the `wifi` feature. (#6864)
+- The maximum Wi-Fi TX power now comes from the PHY init data (20 dBm), as in ESP-IDF. esp-radio no longer limits it to 5 dBm. (#6737)
+- `ControllerConfig` now defaults to `rx_queue_size` 32 and `tx_queue_size` 32, as in ESP-IDF. (#6737)
+- `ESP_RADIO_CONFIG_WIFI_MAX_BURST_SIZE` now defaults to 0, so smoltcp advertises the whole socket RX buffer as the TCP window. (#6737)
+- Wi-Fi and BLE driver tasks that do not ask for a specific core now run on the first core. (#6646)
+- `DisconnectReason::AlterativeChannelOccupied` is renamed to `AlternativeChannelOccupied`. (#6597)
+- The default `CountryInfo` is now `"01"` (world safe mode) with IEEE 802.11d enabled. (#6494)
+- `AccessPointInfo` moved from `wifi::ap` to `wifi::scan`. (#6462)
+- `PromiscuousPkt::data` and `PromiscuousPkt::len` no longer include the FCS, and are empty for miscellaneous and receive-error frames. (#6627)
+- The `Transport::write` implementations of `BleConnector` now return `BleConnectorError::Unknown` for synchronous and ISO packets, and for command or ACL packets that are too long. Before, they returned `Ok` without sending the requested packet. (#6448)
+- Wi-Fi holds a `CpuFrequencyLock` while the Wi-Fi blob holds its sleep lock, BLE holds one while the PHY is on, and IEEE 802.15.4 holds one while the radio is awake. (#6395, #6429)
+- Wi-Fi Aware (NAN) and FTM code from the Wi-Fi blobs is no longer linked by default, saving about 65 KB of flash on chips that support them. (#6418)
+- The beacon-offset sampling code from the Wi-Fi blobs is no longer linked. (#6418)
+- Wi-Fi does not hold a wake lock anymore. (#6394, #6579)
+- With BLE modem sleep enabled, BLE does not hold the radio wake lock anymore, except on the ESP32 without a 32 kHz crystal. (#6378)
+- `Ssid::as_bytes` is now public, so a scanned SSID that is not valid UTF-8 can be read as raw bytes for storage and later rebuilt with `Ssid::try_from(&[u8])`. (#6322)
+
+### Fixed
+
+- BLE panics with an `out of memory` message that names the buffer and the free heap, instead of `r_os_mbuf_append returned 2`, a null pointer access, or a bare allocation failure. (#6932)
+- `Sniffer` promiscuous mode stays enabled when `WifiController::set_config` changes the Wi-Fi mode, also when the change fails. (#6888)
+- A failed `WifiController::set_config` keeps Wi-Fi running in the previous mode while an ESP-NOW or sniffer instance is alive. (#6887)
+- An ACL packet that the BLE controller receives in more than one mbuf no longer causes `BleConnectorError::Unknown`. (#6799)
+- `ControllerConfig` no longer warns when the RX BA window equals the number of dynamic RX buffers or twice the number of static RX buffers. (#6792)
+- A frame sent while the station is not connected no longer reduces the number of frames that can be in flight. (#6721)
+- On multi-core chips, the BLE controller critical section no longer lets a second core enter while the first core holds it. (#6708)
+- ESP32-S31: Wi-Fi keeps its baseband clocks enabled while dozing. (#6611)
+- `Trng::try_new()` succeeds while the IEEE 802.15.4 driver is enabled. (#6598)
+- `WifiController::set_config` no longer restarts the access point and disconnects its stations when the access point configuration does not change. (#6531)
+- The Wi-Fi station can now find and connect to access points on 5 GHz channels 100-144 with the default configuration. (#6494)
+- Wi-Fi no longer starves during continuous BLE scanning when `coex` is enabled on the ESP32-C2, ESP32-C5, ESP32-C6 and ESP32-C61. (#6486)
+- `BleConnector` now sends outgoing ACL packets with 255 data bytes as one HCI packet. Before, such a packet was broken up, and some of its bytes could be sent as a different packet. (#6448)
+- `BleConnector` no longer panics when a received HCI packet is longer than the read buffer. The packet is dropped: `BleConnector::next` returns `BleConnectorError::Unknown`, and the `bt-hci` 0.9 `Transport::read` waits for the next packet. (#6448)
+- `BleConnector` now rejects received ACL, synchronous and ISO packets with bytes after their declared length in its `bt_hci_transport::Transport` implementation, as its `bt-hci` 0.9 `Transport` implementation does. (#6444)
+- BLE and IEEE 802.15.4 coexistence. (#6428)
+- Wi-Fi beacon timeouts in modem sleep on the ESP32-C6. (#6393)
+- The Wi-Fi driver now receives the calibrated RTC slow clock period instead of a hardcoded value. (#6380)
+- The BLE controller's low-power timer now uses the clock rate from the clock tree, instead of a hardcoded value that didn't match the configured clock on some chips. (#6376)
+- A missing BLE function in the NimBLE porting layer table, and interrupt safety in the BLE queue functions that need it. (#6375)
+
 ## [v1.0.0-beta.2] - 2026-09-16
+
+### Fixed
 
 - Fixed S31 builds (#6341)
 
@@ -546,4 +620,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v1.0.0-beta.0]: https://github.com/esp-rs/esp-hal/compare/esp-radio-v0.18.0...esp-radio-v1.0.0-beta.0
 [v1.0.0-beta.1]: https://github.com/esp-rs/esp-hal/compare/esp-radio-v1.0.0-beta.0...esp-radio-v1.0.0-beta.1
 [v1.0.0-beta.2]: https://github.com/esp-rs/esp-hal/compare/esp-radio-v1.0.0-beta.1...esp-radio-v1.0.0-beta.2
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-radio-v1.0.0-beta.2...HEAD
+[v1.0.0-rc.0]: https://github.com/esp-rs/esp-hal/compare/esp-radio-v1.0.0-beta.2...esp-radio-v1.0.0-rc.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-radio-v1.0.0-rc.0...HEAD

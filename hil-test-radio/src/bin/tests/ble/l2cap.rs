@@ -25,16 +25,15 @@ mod tests {
         let connector = BleConnector::new(p.BT, Default::default()).unwrap();
         let controller: ExternalController<_, 1> = ExternalController::new(connector);
 
-        let address = Address::random(crate::PERIPHERAL_ADDRESS);
         let mut resources: HostResources<DefaultPacketPool, 1, 2> = HostResources::new();
         let stack = trouble_host::new(controller, &mut resources)
-            .set_random_address(Address::random([0xff, 0x48, 0x49, 0x4c, 0x43, 0xff]))
+            .set_random_address(Address::random(hil_test::ble::CENTRAL_ADDRESS))
             .build();
         let mut central = stack.central();
         let runner = stack.runner();
 
         let _ = select(crate::ble_task(runner), async {
-            let conn = crate::connect(&mut central, address).await;
+            let conn = crate::connect(&mut central).await;
             // The support firmware rejects the channel until it is listening.
             let create_channel = async {
                 let mut attempts = 0;

@@ -28,7 +28,6 @@ has_swd_watchdog = true
 
 memory_map = { ranges = [
     { name = "dram", start = 0x3FC8_8000, end = 0x3FD0_0000 },
-    { name = "dram2_uninit", start = 0x3FCD_B700, end = 0x3FCE_D710 },
     { name = "irom", start = 0x4200_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x3C00_0000, end = 0x3E00_0000 },
 ] }
@@ -493,6 +492,7 @@ support_status = { status = "partial", issue = 6781 }
 [device.usb_otg]
 support_status = { status = "partial", issue = 6785 }
 fifo_depth_words = 256
+tx_fifo_count = 5
 
 [device.usb_serial_jtag]
 support_status = { status = "partial", issue = 6787 }
@@ -503,6 +503,7 @@ phy_pads = ["USB_FS"]
 support_status = { status = "partial", issue = 6758 }
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "xtensa"
 extmem_origin = 0x3C000000
 octal_spi = true
 has_timing_tuning = true
@@ -531,3 +532,4 @@ controller = "btdm"
 [device.phy]
 combo_module = true
 backed_up_digital_register_count = 21
+hw_freq_hop = true

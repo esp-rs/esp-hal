@@ -18,7 +18,6 @@ esp-backtrace = { path = "../../esp-backtrace", features = [
 ] }
 esp-bootloader-esp-idf = { path = "../../esp-bootloader-esp-idf" }
 esp-hal = { path = "../../esp-hal", features = ["log-04", "unstable"] }
-esp-metadata-generated = { path = "../../esp-metadata-generated" }
 esp-log = { path = "../../esp-log", features = ["log-04"] }
 esp-rtos = { path = "../../esp-rtos", features = ["embassy", "log-04"] }
 esp-sr = { git = "https://github.com/SergioGasquez/esp-sr", rev = "e56a9c6" }
@@ -32,7 +31,6 @@ esp32s31 = [
     "esp-backtrace/esp32s31",
     "esp-bootloader-esp-idf/esp32s31",
     "esp-hal/esp32s31",
-    "esp-metadata-generated/esp32s31",
     "esp-rtos/esp32s31",
     "esp-sr/esp32s31",
 ]

@@ -3,7 +3,8 @@
 //! ## Overview
 //!
 //! Driver for the SDMMC/SDIO host controller (`SDHOST`). The controller exposes
-//! up to two independent card slots that share a single transfer engine.
+//! up to two card slots that share a single transfer engine. Each slot is a
+//! peripheral singleton (`SDMMC_SLOT0`, `SDMMC_SLOT1`).
 //!
 //! Blocking engine operations return [`BlockingError`]; [`BlockingError::Busy`]
 //! if another slot or an async transfer holds the engine. Async ops await the
@@ -13,9 +14,9 @@
 //! ## Configuration
 //!
 //! [`SdHostController::new`] takes a [`Config`] for the shared module clock.
-//! Each slot is obtained via [`SdHostController::slot`] with a [`SlotConfig`],
-//! then wired with `with_clk`, `with_cmd`, `with_data*`, and optional
-//! card-detect / write-protect pins.
+//! [`SdHostController::slot`] takes a slot singleton and a [`SlotConfig`].
+//! `with_clk`, `with_cmd` and `with_data*` connect the slot pins. Card-detect
+//! and write-protect pins are optional.
 //!
 //! ## Usage
 //!
@@ -265,8 +266,6 @@ impl core::fmt::Display for Error {
 pub enum ConfigError {
     /// Module-clock divider is outside `2..=16`.
     InvalidModuleDivider,
-    /// The slot is already in use.
-    SlotInUse,
     /// The clock or command pin was not connected.
     MissingClkOrCmd,
     /// Data line 0 was not connected.
@@ -281,7 +280,6 @@ impl core::fmt::Display for ConfigError {
             ConfigError::InvalidModuleDivider => {
                 write!(f, "Module-clock divider is outside 2..=16")
             }
-            ConfigError::SlotInUse => write!(f, "The slot is already in use"),
             ConfigError::MissingClkOrCmd => write!(f, "The clock or command pin was not connected"),
             ConfigError::NoData0 => write!(f, "Data line 0 was not connected"),
         }
@@ -1031,8 +1029,8 @@ struct SlotState {
     pins: UnsafeCell<SlotPins>,
 }
 
-// `pins` is only touched while building a slot (never by the ISR); the slot
-// value owns its `State`, mirroring the SPI driver.
+// `pins` is only touched while building or dropping a slot (never by the ISR);
+// the slot value owns its `State`, mirroring the SPI driver.
 #[cfg(sdmmc_has_gpio_matrix)]
 unsafe impl Sync for SlotState {}
 
@@ -1056,10 +1054,21 @@ fn slot_state(id: SlotId) -> &'static SlotState {
     &SLOT_STATE[id.index() as usize]
 }
 
-/// Exclusive access to a slot's pin guards (builder-time only).
+/// Exclusive access to a slot's pin guards (builder-time and drop only).
 #[cfg(sdmmc_has_gpio_matrix)]
 fn slot_pins(id: SlotId) -> &'static mut SlotPins {
     unsafe { slot_state(id).pins.as_mut_unchecked() }
+}
+
+/// Drops the pin guards of a slot when the slot is dropped.
+#[cfg(sdmmc_has_gpio_matrix)]
+struct SlotPinsGuard(SlotId);
+
+#[cfg(sdmmc_has_gpio_matrix)]
+impl Drop for SlotPinsGuard {
+    fn drop(&mut self) {
+        *slot_pins(self.0) = SlotPins::new();
+    }
 }
 
 /// Immutable per-slot routing: SDIO card-interrupt bit plus the input/output
@@ -1168,8 +1177,38 @@ for_each_sdmmc! {
                     _ => ::core::unreachable!(),
                 }
             }
+
+            crate::any_peripheral! {
+                /// Any SDMMC slot.
+                pub peripheral AnySdmmcSlot<'d> {
+                    $(
+                        [<Slot $idx>](crate::peripherals::[<SDMMC_SLOT $idx>]<'d>),
+                    )*
+                }
+            }
+
+            $(
+                impl SlotInstance<$idx> for crate::peripherals::[<SDMMC_SLOT $idx>]<'_> {
+                    fn into_any<'a>(self) -> AnySdmmcSlot<'a>
+                    where
+                        Self: 'a,
+                    {
+                        any::Degrade::degrade(self)
+                    }
+                }
+            )*
         }
     };
+}
+
+/// A slot singleton. `S` is the slot index (`SDMMC_SLOT0` is `0`).
+#[doc(hidden)]
+pub trait SlotInstance<const S: u8>: crate::private::Sealed {
+    /// Erases the singleton and shortens its lifetime to `'a`.
+    #[doc(hidden)]
+    fn into_any<'a>(self) -> AnySdmmcSlot<'a>
+    where
+        Self: 'a;
 }
 
 /// Static routing data for a slot.
@@ -1291,7 +1330,6 @@ fn on_interrupt() {
 pub struct SdHostController<'d> {
     _peri: SDHOST<'d>,
     _guard: PeripheralGuard,
-    taken: [AtomicBool; SLOT_COUNT],
 }
 
 impl<'d> SdHostController<'d> {
@@ -1304,7 +1342,6 @@ impl<'d> SdHostController<'d> {
         let this = Self {
             _peri: peri,
             _guard: guard,
-            taken: [const { AtomicBool::new(false) }; SLOT_COUNT],
         };
 
         // Module clock first, then the DesignWare reset, then quiesce
@@ -1347,30 +1384,23 @@ impl<'d> SdHostController<'d> {
         });
     }
 
-    /// Returns a builder for the given slot in blocking mode.
+    /// Creates a new blocking slot.
     ///
-    /// Both slots can be taken (once each); the shared engine serializes their
-    /// transactions. Requesting the same slot twice returns
-    /// [`ConfigError::SlotInUse`]. Blocking engine ops return
-    /// [`BlockingError::Busy`] on contention.
-    ///
-    /// The returned slot borrows the controller, so the controller cannot be
-    /// dropped while any of its slots are alive.
-    pub fn slot<const S: u8>(
-        &self,
+    /// `slot` is a slot singleton (`SDMMC_SLOT0` or `SDMMC_SLOT1`). The slot
+    /// holds that singleton until drop. After the drop, `reborrow` on the
+    /// singleton creates the slot again.
+    pub fn slot<'a, const S: u8>(
+        &'a self,
+        slot: impl SlotInstance<S> + 'a,
         config: SlotConfig,
-    ) -> Result<Slot<'_, S, Blocking>, ConfigError> {
-        const { ::core::assert!(S < 2, "SDMMC has only slots 0 and 1") };
-        let idx = S as usize;
-        if self.taken[idx].swap(true, Ordering::Relaxed) {
-            return Err(ConfigError::SlotInUse);
-        }
+    ) -> Slot<'a, S, Blocking> {
         #[cfg(sdmmc_delay_phase_num_is_set)]
         SETTINGS.with(|s| {
+            let idx = S as usize;
             s.slots[idx].input_delay_phase = config.input_delay_phase;
             s.slots[idx].dirty = true;
         });
-        Ok(Slot {
+        Slot {
             config,
             data_pins: 0,
             clk_connected: false,
@@ -1378,9 +1408,12 @@ impl<'d> SdHostController<'d> {
             cd_connected: false,
             wp_connected: false,
             _guard: PeripheralGuard::new(Peripheral::SdioHost),
+            #[cfg(sdmmc_has_gpio_matrix)]
+            _pins: SlotPinsGuard(slot_id(S)),
+            _token: slot.into_any(),
             power: None,
             _pd: PhantomData,
-        })
+        }
     }
 }
 
@@ -1535,6 +1568,10 @@ for_each_iomux_function! {
 }
 
 /// A configured card slot, generic over the slot index and driver mode.
+#[cfg_attr(
+    sdmmc_has_gpio_matrix,
+    doc = "\n\nWhen the slot is dropped, the controller stops driving the pins that the slot uses through the GPIO matrix. The pins stay configured as outputs."
+)]
 pub struct Slot<'d, const S: u8, Dm: DriverMode> {
     config: SlotConfig,
     data_pins: u8,
@@ -1543,6 +1580,9 @@ pub struct Slot<'d, const S: u8, Dm: DriverMode> {
     cd_connected: bool,
     wp_connected: bool,
     _guard: PeripheralGuard,
+    #[cfg(sdmmc_has_gpio_matrix)]
+    _pins: SlotPinsGuard,
+    _token: AnySdmmcSlot<'d>,
     power: Option<interconnect::OutputSignal<'d>>,
     _pd: PhantomData<(&'d mut (), Dm)>,
 }
@@ -1784,6 +1824,9 @@ impl<'d, const S: u8> Slot<'d, S, Blocking> {
             clk_connected: self.clk_connected,
             cmd_connected: self.cmd_connected,
             _guard: self._guard,
+            #[cfg(sdmmc_has_gpio_matrix)]
+            _pins: self._pins,
+            _token: self._token,
             power: self.power,
             cd_connected: self.cd_connected,
             wp_connected: self.wp_connected,
@@ -1807,6 +1850,9 @@ impl<'d, const S: u8> Slot<'d, S, Async> {
             clk_connected: self.clk_connected,
             cmd_connected: self.cmd_connected,
             _guard: self._guard,
+            #[cfg(sdmmc_has_gpio_matrix)]
+            _pins: self._pins,
+            _token: self._token,
             power: self.power,
             cd_connected: self.cd_connected,
             wp_connected: self.wp_connected,

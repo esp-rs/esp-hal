@@ -24,6 +24,12 @@ esp32c3 = [
     "esp-bootloader-esp-idf/esp32c3",
     "esp-hal/esp32c3",
 ]
+esp32c5 = [
+    "esp-log/esp32c5",
+    "esp-backtrace/esp32c5",
+    "esp-bootloader-esp-idf/esp32c5",
+    "esp-hal/esp32c5",
+]
 esp32c6 = [
     "esp-log/esp32c6",
     "esp-backtrace/esp32c6",
@@ -42,6 +48,12 @@ esp32h4 = [
     "esp-bootloader-esp-idf/esp32h4",
     "esp-hal/esp32h4",
 ]
+esp32p4 = [
+    "esp-log/esp32p4",
+    "esp-backtrace/esp32p4",
+    "esp-bootloader-esp-idf/esp32p4",
+    "esp-hal/esp32p4",
+]
 esp32s2 = [
     "esp-log/esp32s2",
     "esp-backtrace/esp32s2",
@@ -53,6 +65,12 @@ esp32s3 = [
     "esp-backtrace/esp32s3",
     "esp-bootloader-esp-idf/esp32s3",
     "esp-hal/esp32s3",
+]
+esp32s31 = [
+    "esp-log/esp32s31",
+    "esp-backtrace/esp32s31",
+    "esp-bootloader-esp-idf/esp32s31",
+    "esp-hal/esp32s31",
 ]
 
 [profile.release]

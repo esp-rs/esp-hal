@@ -118,7 +118,7 @@ fn main() -> ! {
     {{ reserved_gpio_code }}
 
     //%if option("alloc")
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: {{ str(chip.dram2_uninit_size) }});
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
     //%endif alloc
 
     loop {

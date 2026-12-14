@@ -86,16 +86,17 @@ async fn main(_spawner: Spawner) {
     let slot_config = SlotConfig::default();
     cfg_select! {
         feature = "esp32s3" => {
-            let slot = controller
-                .slot::<1>(slot_config.with_input_delay_phase(INPUT_DELAY_PHASE))
-                .unwrap();
+            let slot = controller.slot(
+                peripherals.SDMMC_SLOT1,
+                slot_config.with_input_delay_phase(INPUT_DELAY_PHASE),
+            );
             let slot = slot
                 .with_clk(peripherals.GPIO39)
                 .with_cmd(peripherals.GPIO38)
                 .with_data0(peripherals.GPIO40);
         }
         feature = "esp32s31" => {
-            let slot = controller.slot::<0>(slot_config).unwrap();
+            let slot = controller.slot(peripherals.SDMMC_SLOT0, slot_config);
             let slot = slot
                 .with_clk(peripherals.GPIO24)
                 .with_cmd(peripherals.GPIO25)
@@ -105,7 +106,7 @@ async fn main(_spawner: Spawner) {
                 .with_data3(peripherals.GPIO23);
         }
         feature = "esp32" => {
-            let slot = controller.slot::<1>(slot_config).unwrap();
+            let slot = controller.slot(peripherals.SDMMC_SLOT1, slot_config);
             let slot = slot
                 .with_clk(peripherals.GPIO14)
                 .with_cmd(peripherals.GPIO15)
@@ -115,9 +116,10 @@ async fn main(_spawner: Spawner) {
                 .with_data3(peripherals.GPIO13);
         }
         feature = "esp32p4" => {
-            let slot = controller
-                .slot::<0>(slot_config.with_input_delay_phase(INPUT_DELAY_PHASE))
-                .unwrap();
+            let slot = controller.slot(
+                peripherals.SDMMC_SLOT0,
+                slot_config.with_input_delay_phase(INPUT_DELAY_PHASE),
+            );
             let slot = slot
                 .with_clk(peripherals.GPIO43)
                 .with_cmd(peripherals.GPIO44)

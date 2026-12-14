@@ -3,7 +3,7 @@ system_clocks = { clock_tree = [
     { name = "XTAL_CLK",    type = "source",  output = "40_000_000", always_on = true },
     { name = "CPLL_CLK",    type = "derived", from = "XTAL_CLK", values = "360, 400", output = "VALUE * 1_000_000" },
     { name = "SPLL_CLK",    type = "derived", from = "XTAL_CLK", output = "480 * 1_000_000" },
-    { name = "MPLL_CLK",    type = "derived", from = "XTAL_CLK", values = "320, 400, 500", output = "VALUE * 1_000_000" },
+    { name = "MPLL_CLK",    type = "derived", from = "XTAL_CLK", values = "320, 400, 500", output = "VALUE * 1_000_000", early_init = "code_in_psram" },
     { name = "RC_FAST_CLK", type = "source",                     output = "20_000_000", adjustable = "10_000_000..=30_000_000" },
 
     # Low-speed clocks
@@ -100,7 +100,7 @@ system_clocks = { clock_tree = [
         ] },
     ] },
     { group = "PSRAM", clocks = [
-        { name = "FUNCTION_CLOCK", type = "mux", variants = [
+        { name = "FUNCTION_CLOCK", type = "mux", early_init = "code_in_psram", variants = [
             { name = "XTAL", outputs = "XTAL_CLK", default = true },
             { name = "MPLL", outputs = "MPLL_CLK" },
             { name = "SPLL", outputs = "SPLL_CLK" },
@@ -235,6 +235,9 @@ system_clocks = { clock_tree = [
             { name = "PLL_F25M", outputs = "PLL_F25M" },
         ] },
     ] },
+], update_groups = [
+    # The root clock selection applies at once. The old source stays on until the dividers change.
+    { name = "BUS_CLOCK_UPDATE", nodes = ["CPU_ROOT_CLK", "CPU_CLK", "MEM_CLK", "SYS_CLK", "APB_CLK"] },
 ] }
 
 peripheral_clocks = { templates = [
@@ -259,6 +262,9 @@ peripheral_clocks = { templates = [
     # Reusable reset building blocks. Reset bit name is supplied via {{rst_field}} if not default.
     { name = "default_rst_template",    value = "{{rst_en_template}}" },
     { name = "rst_en_template",         value = "{{control}}::regs().hp_rst_en{{rst_group}}().modify(|_, w| w.rst_en_{{rst_field}}().bit(reset));" },
+    { name = "crypto_clk_template",     value = "{{control}}::regs().peri_clk_ctrl25().modify(|_, w| w.crypto_{{peripheral}}_clk_en().bit(enable));" },
+    { name = "crypto_rst_template",     value = "{{control}}::regs().hp_rst_en2().modify(|_, w| { if !reset { w.rst_en_crypto().clear_bit(){{crypto_parent_rst}}; } w.rst_en_{{rst_field}}().bit(reset) });" },
+    { name = "crypto_parent_rst",       value = "" },
     { name = "no_rst",                  value = "let _ = reset;" },
     { name = "rst_field",               value = "{{peripheral}}" },
     { name = "control",                 value = "crate::peripherals::HP_SYS_CLKRST" },
@@ -306,14 +312,14 @@ peripheral_clocks = { templates = [
     { name = "Emac",  template_params = { clk_en_template = "{{sys_clk_template}}", rst_template = "{{no_rst}}" } },
     { name = "SdioHost", template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "sdmmc", rst_template = "crate::peripherals::LP_AON_CLKRST::regs().lp_aonclkrst_hp_sdmmc_emac_rst_ctrl().modify(|_, w| w.lp_aonclkrst_rst_en_sdmmc().bit(reset));" } },
     { name = "Uhci0", template_params = { clk_en_template = "{{sys_apb_clk_template}}", peripheral = "uhci", rst_group = "1" } },
-    # Crypto -- shared crypto_sys_clk_en bit; each peripheral has its own reset bit.
-    { name = "Aes",   template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Sha",   template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Rsa",   template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Ecc",   template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Ecdsa", template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Hmac",  template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
-    { name = "Ds",    template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "crypto", rst_group = "2" } },
+    # Crypto -- CRYPTO_CLK drives the shared crypto_sys_clk_en. Parent and sibling resets hold the peripheral.
+    { name = "Aes",   template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".rst_en_ds().clear_bit()" } },
+    { name = "Sha",   template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".rst_en_ds().clear_bit().rst_en_hmac().clear_bit().rst_en_ecdsa().clear_bit()" } },
+    { name = "Rsa",   template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".rst_en_ds().clear_bit().rst_en_ecdsa().clear_bit()" } },
+    { name = "Ecc",   template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}", crypto_parent_rst = ".rst_en_ecdsa().clear_bit()" } },
+    { name = "Ecdsa", template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}" } },
+    { name = "Hmac",  template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}" } },
+    { name = "Ds",    template_params = { clk_en_template = "{{crypto_clk_template}}", rst_template = "{{crypto_rst_template}}" } },
     # DMA
     { name = "AhbGdma", template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "ahb_pdma", rst_group = "1", rst_field = "ahb_pdma" } },
     { name = "AxiGdma", template_params = { clk_en_template = "{{sys_clk_template}}", clk_field = "axi_pdma", rst_group = "1", rst_field = "axi_pdma" } },
@@ -331,6 +337,8 @@ peripheral_clocks = { templates = [
     { name = "ApbSarAdc", template_params = { clk_en_template = "{{apb_clk_template}} {{control}}::regs().peri_clk_ctrl23().modify(|_, w| w.adc_clk_en().bit(enable));", clk_field = "adc", rst_group = "2", rst_field = "adc" } },
     # Parallel IO -- reset asserts the parlio block plus its rx/tx subreset bits in one write.
     { name = "ParlIo", template_params = { clk_en_template = "{{sys_apb_clk_template}}", clk_field = "parlio", rst_template = "{{control}}::regs().hp_rst_en2().modify(|_, w| w.rst_en_parlio().bit(reset).rst_en_parlio_rx().bit(reset).rst_en_parlio_tx().bit(reset));" } },
+    { name = "ParlIoRx", template_params = { rst_group = "2", rst_field = "parlio_rx" } },
+    { name = "ParlIoTx", template_params = { rst_group = "2", rst_field = "parlio_tx" } },
     # LCD/CAM -- APB clock gate in SOC_CLK_CTRL3; reset in HP_RST_EN2.
     { name = "LcdCam", template_params = { clk_en_template = "{{control}}::regs().soc_clk_ctrl3().modify(|_, w| w.lcdcam_apb_clk_en().bit(enable));", rst_group = "2", rst_field = "lcdcam" } },
     # MIPI-DSI -- sys_clk in SOC_CLK_CTRL1; bridge reset in HP_RST_EN0.

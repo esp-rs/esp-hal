@@ -268,7 +268,7 @@ mod indexed {
 
     #[inline(always)]
     fn spi0() -> &'static pac::spi0::RegisterBlock {
-        unsafe { &*pac::SPI0::ptr() }
+        pac::SPI0::regs()
     }
 
     pub(super) fn mmu_page_size() -> u32 {
@@ -374,7 +374,7 @@ mod table {
 
     #[inline(always)]
     fn mmu_table() -> &'static pac::mmu_table::RegisterBlock {
-        unsafe { &*pac::MMU_TABLE::ptr() }
+        pac::MMU_TABLE::regs()
     }
 
     #[inline(always)]
@@ -416,7 +416,7 @@ mod table {
     /// The ESP32 looks the entry up before it turns the cache off: the bounds check of the
     /// lookup can call into flash, which is not reachable with the cache off.
     #[inline(always)]
-    pub(super) fn entry(entry_id: u32) -> &'static pac::mmu_table::ENTRY {
+    pub(super) fn entry(entry_id: u32) -> pac::mmu_table::ENTRY {
         mmu_table().entry(entry_id as usize)
     }
 
@@ -424,7 +424,7 @@ mod table {
     // hang. Inlining them into the caller in RAM keeps them reachable.
     #[cfg(not(esp32s2))]
     #[inline(always)]
-    pub(super) fn write_entry(entry: &pac::mmu_table::ENTRY, page_paddr: u32) {
+    pub(super) fn write_entry(entry: pac::mmu_table::ENTRY, page_paddr: u32) {
         let page = flash_page_number(page_paddr) as u16;
         entry.write(|w| {
             cfg_select! {
@@ -439,7 +439,7 @@ mod table {
     }
 
     #[inline(always)]
-    pub(super) fn invalidate_entry(entry: &pac::mmu_table::ENTRY) {
+    pub(super) fn invalidate_entry(entry: pac::mmu_table::ENTRY) {
         entry.write(|w| w.invalid().set_bit());
     }
 
@@ -497,7 +497,7 @@ mod esp32_cache {
 
     #[inline(always)]
     fn dport() -> &'static pac::dport::RegisterBlock {
-        unsafe { &*pac::DPORT::ptr() }
+        pac::DPORT::regs()
     }
 
     /// Turn off the cache of both cores.
@@ -565,7 +565,7 @@ mod esp32_cache {
 
     /// Map `page_paddr` into `entry` and make the new mapping visible.
     #[ram]
-    pub(super) fn map_entry(entry: &pac::mmu_table::ENTRY, page_paddr: u32) {
+    pub(super) fn map_entry(entry: pac::mmu_table::ENTRY, page_paddr: u32) {
         let on = cache_off();
         write_entry(entry, page_paddr);
         flush(on);
@@ -574,7 +574,7 @@ mod esp32_cache {
 
     /// Drop the lines of a temporary mapping and invalidate its entry, if we own it.
     #[ram]
-    pub(super) fn unmap_entry(owned_entry: Option<&pac::mmu_table::ENTRY>) {
+    pub(super) fn unmap_entry(owned_entry: Option<pac::mmu_table::ENTRY>) {
         let on = cache_off();
         if let Some(entry) = owned_entry {
             invalidate_entry(entry);

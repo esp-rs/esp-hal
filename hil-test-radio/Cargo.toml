@@ -61,7 +61,7 @@ esp-rtos           = { path = "../esp-rtos", optional = true }
 esp-radio          = { path = "../esp-radio", optional = true }
 esp-radio-rtos-driver = { path = "../esp-radio-rtos-driver", optional = true }
 static_cell        = { version = "2.1.0" }
-semihosting        = { version = "0.1", features = ["stdio", "panic-handler"] }
+semihosting        = { version = "0.1", features = ["stdio"] }
 embedded-test      = { version = "0.7.1", default-features = false, features = ["embassy-010", "external-executor", "semihosting"] }
 
 # radio HIL deps

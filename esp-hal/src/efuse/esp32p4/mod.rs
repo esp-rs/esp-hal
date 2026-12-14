@@ -53,7 +53,10 @@ pub fn rtc_calib_version() -> u8 {
 
 /// Returns the major hardware revision.
 pub(crate) fn major_chip_version() -> u8 {
-    super::read_field_le(WAFER_VERSION_MAJOR)
+    // WAFER_VERSION_MAJOR_HI and WAFER_VERSION_MAJOR_LO are not adjacent.
+    // See <https://github.com/espressif/esp-idf/blob/e4df0c12f70/components/hal/esp32p4/include/hal/efuse_ll.h#L81-L84>.
+    (super::read_field_le::<u8>(WAFER_VERSION_MAJOR_HI) << 2)
+        | super::read_field_le::<u8>(WAFER_VERSION_MAJOR_LO)
 }
 
 /// Returns the minor hardware revision.

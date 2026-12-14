@@ -12,6 +12,7 @@ use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer};
 use esp_alloc;
 use esp_backtrace as _;
+use esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
 use esp_hal::{
     dma::DmaRxStreamBuf,
     i2s::master::{Channels, DataFormat, I2s, TdmConfig},
@@ -28,7 +29,6 @@ use esp_radio::wifi::{
     WifiController,
     sta::StationConfig,
 };
-use qa_test::DRAM2_UNINIT_SIZE;
 use static_cell::StaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -140,7 +140,7 @@ async fn main(spawner: Spawner) {
     esp_log::init_uart!(peripherals);
 
     // Provide a heap for components that allocate (esp-rtos/esp-radio, etc.)
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: DRAM2_UNINIT_SIZE);
+    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
 
     // Preempt scheduler (WiFi)
     let timg0 = TimerGroup::new(peripherals.TIMG0);

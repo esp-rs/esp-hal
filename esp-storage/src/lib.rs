@@ -18,6 +18,9 @@
 //!
 //! </section>
 //!
+//! With the `code-in-psram` esp-hal option, this crate can start a flash operation while
+//! [`esp_hal::flash::Flash`] runs one. Do not use both in the same program.
+//!
 //! For higher-level functionality which works with partitions defined in the partition table, see
 //! `esp-bootloader-esp-idf`.
 //!

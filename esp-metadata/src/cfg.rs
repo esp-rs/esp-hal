@@ -9,6 +9,7 @@ pub(crate) mod i2s;
 pub(crate) mod interrupt;
 pub(crate) mod lp_io;
 pub(crate) mod pcnt;
+pub(crate) mod psram;
 pub(crate) mod rmt;
 pub(crate) mod rsa;
 pub(crate) mod sdm;
@@ -33,6 +34,7 @@ pub(crate) use i2s::*;
 pub(crate) use interrupt::*;
 pub(crate) use lp_io::*;
 pub(crate) use pcnt::*;
+pub(crate) use psram::*;
 pub(crate) use rmt::*;
 pub(crate) use sdm::*;
 pub(crate) use sdmmc::*;
@@ -182,6 +184,10 @@ pub(crate) struct SupportItem {
 
 fn default_cpu_pmp_granularity() -> Option<u32> {
     Some(4)
+}
+
+fn default_temp_sensor_minus40_to_20c_offset() -> u32 {
+    200
 }
 
 /// Define driver configuration structs, and a PeriConfig struct
@@ -675,6 +681,7 @@ driver_configs![
             name: "USB OTG FS",
             properties: {
                 fifo_depth_words: u32,
+                tx_fifo_count: u32,
             }
         },
         UsbOtgHsProperties {
@@ -682,6 +689,7 @@ driver_configs![
             name: "USB OTG HS",
             properties: {
                 fifo_depth_words: u32,
+                tx_fifo_count: u32,
             }
         },
         UsbSerialJtagProperties {
@@ -705,6 +713,9 @@ driver_configs![
                 /// controller uses the PHY.
                 #[serde(default)]
                 requires_fast_cpu: bool,
+                /// Whether the controller supports Bluetooth Classic (BR/EDR) next to BLE.
+                #[serde(default)]
+                bredr: bool,
             }
         },
         WifiProperties {
@@ -780,6 +791,10 @@ driver_configs![
                 combo_module: bool,
                 #[serde(default)]
                 backed_up_digital_register_count: Option<u32>,
+                /// The PHY hops frequency in hardware, and its clock must stay on until a hop is
+                /// done.
+                #[serde(default)]
+                hw_freq_hop: bool,
             }
         },
     ]
@@ -897,6 +912,11 @@ driver_configs![
             name: "Analog Voltage Comparator",
             properties: {}
         },
+        BodProperties {
+            driver: bod,
+            name: "Brownout detector",
+            properties: {}
+        },
         DacProperties {
             driver: dac,
             name: "DAC",
@@ -923,6 +943,9 @@ driver_configs![
                 /// The sensor needs this time at every clock frequency.
                 #[serde(default)]
                 min_stabilization_time_us: u32,
+                /// DAC offset of the -40 °C to 20 °C range, in hundredths of a DAC step.
+                #[serde(default = "default_temp_sensor_minus40_to_20c_offset")]
+                minus40_to_20c_offset: u32,
             }
         },
         TouchProperties {
@@ -1202,10 +1225,17 @@ driver_configs![
             driver: psram,
             name: "PSRAM",
             properties: {
+                driver: PsramDriver,
                 #[serde(default)]
                 octal_spi: bool,
                 #[serde(default)]
                 hex_spi: bool,
+                /// The chip supports the `code-in-psram` esp-config option.
+                #[serde(default)]
+                supports_code_in_psram: bool,
+                /// PSRAM has its own MMU and address window, apart from flash.
+                #[serde(default)]
+                separate_window: bool,
                 /// The MSPI can tune the flash and PSRAM input timing.
                 #[serde(default)]
                 has_timing_tuning: bool,

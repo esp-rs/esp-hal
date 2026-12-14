@@ -7,16 +7,16 @@ publish = false
 [dependencies]
 embassy-executor = "0.10.0"
 embassy-time = "0.5"
-embassy-usb = { version = "0.6.0", default-features = false }
-embassy-net = { version = "0.9", default-features = false, features = [
-    "proto-ipv4",
-    "proto-ipv6",
+embassy-usb = { version = "0.7.0", default-features = false, features = ["device"] }
+embassy-net = { version = "0.9.1", default-features = false, features = [
+    "ipv4",
     "medium-ethernet",
     "tcp",
-    "udp",
-    "dns",
-    "dhcpv4",
+    "tcp-listener",
+    "dhcpv4-server",
+    "log",
 ] }
+embedded-io-async = "0.7"
 esp-backtrace = { path = "../../../esp-backtrace", features = [
     "panic-handler",
     "log-04",
@@ -25,10 +25,6 @@ esp-bootloader-esp-idf = { path = "../../../esp-bootloader-esp-idf" }
 esp-hal = { path = "../../../esp-hal", features = ["log-04", "unstable"] }
 esp-rtos = { path = "../../../esp-rtos", features = ["embassy", "log-04"] }
 esp-log = { path = "../../../esp-log", features = ["log-04"] }
-edge-dhcp = "0.8.0"
-edge-nal = "0.7.0"
-edge-nal-embassy = "0.9.0"
-picoserve = { version = "0.19", default-features = false, features = ["embassy"] }
 static_cell = "2.1.0"
 log = "0.4"
 
@@ -67,3 +63,9 @@ debug            = true
 debug-assertions = true
 lto              = "fat"
 codegen-units    = 1
+
+[patch.crates-io]
+embassy-net         = { git = "https://github.com/embassy-rs/embassy", rev = "5b9fb268e6ca989ca1698063a970134f4b7a9a4c" }
+embassy-sync        = { git = "https://github.com/embassy-rs/embassy", rev = "5b9fb268e6ca989ca1698063a970134f4b7a9a4c" }
+embassy-time        = { git = "https://github.com/embassy-rs/embassy", rev = "5b9fb268e6ca989ca1698063a970134f4b7a9a4c" }
+embassy-time-driver = { git = "https://github.com/embassy-rs/embassy", rev = "5b9fb268e6ca989ca1698063a970134f4b7a9a4c" }

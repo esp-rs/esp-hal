@@ -63,15 +63,15 @@ pub(crate) static mut CPU_CLOCK: u32 = LP_FAST_CLK_HZ;
 /// Wake up the HP core
 pub fn wake_hp_core() {
     #[cfg(esp32c6)]
-    unsafe { &*esp32c6_lp::PMU::PTR }
+    esp32c6_lp::PMU::regs()
         .hp_lp_cpu_comm()
         .write(|w| w.lp_trigger_hp().set_bit());
     #[cfg(esp32s2)]
-    unsafe { &*esp32s2_ulp::RTC_CNTL::PTR }
+    esp32s2_ulp::RTC_CNTL::regs()
         .state0()
         .write(|w| w.rtc_sw_cpu_int().set_bit());
     #[cfg(esp32s3)]
-    unsafe { &*esp32s3_ulp::RTC_CNTL::PTR }
+    esp32s3_ulp::RTC_CNTL::regs()
         .rtc_state0()
         .write(|w| w.rtc_sw_cpu_int().set_bit());
 }
@@ -153,7 +153,7 @@ unsafe extern "C" fn lp_core_startup() -> ! {
         }
 
         #[cfg(esp32c6)]
-        if (*pac::LP_CLKRST::PTR)
+        if pac::LP_CLKRST::regs()
             .lp_clk_conf()
             .read()
             .fast_clk_sel()
@@ -172,7 +172,7 @@ unsafe extern "C" fn lp_core_startup() -> ! {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn ulp_riscv_rescue_from_monitor() {
     // Rescue RISC-V core from monitor state.
-    unsafe { &*pac::RTC_CNTL::PTR }
+    pac::RTC_CNTL::regs()
         .cocpu_ctrl()
         .modify(|_, w| w.cocpu_done().clear_bit().cocpu_shut_reset_en().clear_bit());
 }
@@ -182,13 +182,11 @@ unsafe extern "C" fn ulp_riscv_rescue_from_monitor() {
 fn ulp_riscv_halt() -> ! {
     #[cfg(any(esp32s2, esp32s3))]
     {
-        unsafe { &*pac::RTC_CNTL::PTR }
-            .cocpu_ctrl()
-            .modify(|_, w| unsafe {
-                w.cocpu_shut_2_clk_dis().bits(0x3F);
-                w.cocpu_done().set_bit();
-                w.cocpu_shut_reset_en().set_bit()
-            });
+        pac::RTC_CNTL::regs().cocpu_ctrl().modify(|_, w| unsafe {
+            w.cocpu_shut_2_clk_dis().bits(0x3F);
+            w.cocpu_done().set_bit();
+            w.cocpu_shut_reset_en().set_bit()
+        });
     }
 
     // All chips will enter a no-op loop, when halting.

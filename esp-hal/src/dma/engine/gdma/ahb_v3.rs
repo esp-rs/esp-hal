@@ -1,5 +1,4 @@
 use super::*;
-use crate::RegisterToggle;
 
 cfg_select! {
     esp32s31 => {
@@ -10,19 +9,29 @@ cfg_select! {
     }
 }
 
+// `*_data_burst_mode_sel`: 0 single, 1 INCR4 (16 B), 2 INCR8 (32 B), 3 INCR16 (64 B).
+// The field selects the burst for internal memory and for PSRAM. There is no enable bit.
+const fn data_burst_mode(internal: u8, external: u8, psram: bool) -> u8 {
+    let burst = if psram { external } else { internal };
+    // The 8-byte step does not exist: 4 B is mode 0, 16 B is mode 1.
+    burst.saturating_sub(BurstSize::Size8 as u8)
+}
+
 impl AhbGdmaTxChannel<'_> {
     #[inline(always)]
-    pub(super) fn ch(&self) -> &gdma_pac::ch::CH {
+    pub(super) fn ch(&self) -> gdma_pac::ch::CH {
         DMA::regs().ch(self.0.info.channel as usize)
     }
 
     #[inline(always)]
-    pub(super) fn int(&self) -> &gdma_pac::out_int_ch::OUT_INT_CH {
+    pub(super) fn int(&self) -> gdma_pac::out_int_ch::OUT_INT_CH {
         DMA::regs().out_int_ch(self.0.info.channel as usize)
     }
 }
 
 impl RegisterAccess for AhbGdmaTxChannel<'_> {
+    type Config = AhbGdmaConfig;
+
     #[allow(private_interfaces)]
     fn enable(&self) -> Option<PeripheralGuard> {
         Some(PeripheralGuard::new_with(
@@ -35,8 +44,11 @@ impl RegisterAccess for AhbGdmaTxChannel<'_> {
         self.ch().out_conf0().toggle(|w, bit| w.out_rst().bit(bit));
     }
 
-    fn set_burst_mode(&self, _burst_mode: BurstConfig) {
-        // Burst mode is always enabled
+    fn set_burst(&self, internal: u8, external: u8, psram: bool) {
+        self.ch().out_conf0().modify(|_, w| unsafe {
+            w.out_data_burst_mode_sel()
+                .bits(data_burst_mode(internal, external, psram))
+        });
     }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
@@ -45,10 +57,10 @@ impl RegisterAccess for AhbGdmaTxChannel<'_> {
             .modify(|_, w| w.outdscr_burst_en().bit(burst_mode));
     }
 
-    fn set_priority(&self, priority: DmaPriority) {
+    fn apply_config(&self, config: &AhbGdmaConfig) {
         self.ch()
             .out_pri()
-            .write(|w| unsafe { w.tx_pri().bits(priority as u8) });
+            .write(|w| unsafe { w.tx_pri().bits(config.priority() as u8) });
     }
 
     fn set_peripheral(&self, peripheral: u8) {
@@ -213,17 +225,19 @@ impl InterruptAccess<DmaTxInterrupt> for AhbGdmaTxChannel<'_> {
 
 impl AhbGdmaRxChannel<'_> {
     #[inline(always)]
-    fn ch(&self) -> &gdma_pac::ch::CH {
+    fn ch(&self) -> gdma_pac::ch::CH {
         DMA::regs().ch(self.0.info.channel as usize)
     }
 
     #[inline(always)]
-    fn int(&self) -> &gdma_pac::in_int_ch::IN_INT_CH {
+    fn int(&self) -> gdma_pac::in_int_ch::IN_INT_CH {
         DMA::regs().in_int_ch(self.0.info.channel as usize)
     }
 }
 
 impl RegisterAccess for AhbGdmaRxChannel<'_> {
+    type Config = AhbGdmaConfig;
+
     #[allow(private_interfaces)]
     fn enable(&self) -> Option<PeripheralGuard> {
         Some(PeripheralGuard::new_with(
@@ -236,8 +250,11 @@ impl RegisterAccess for AhbGdmaRxChannel<'_> {
         self.ch().in_conf0().toggle(|w, bit| w.in_rst().bit(bit));
     }
 
-    fn set_burst_mode(&self, _burst_mode: BurstConfig) {
-        // Burst mode is always enabled
+    fn set_burst(&self, internal: u8, external: u8, psram: bool) {
+        self.ch().in_conf0().modify(|_, w| unsafe {
+            w.in_data_burst_mode_sel()
+                .bits(data_burst_mode(internal, external, psram))
+        });
     }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
@@ -246,10 +263,10 @@ impl RegisterAccess for AhbGdmaRxChannel<'_> {
             .modify(|_, w| w.indscr_burst_en().bit(burst_mode));
     }
 
-    fn set_priority(&self, priority: DmaPriority) {
+    fn apply_config(&self, config: &AhbGdmaConfig) {
         self.ch()
             .in_pri()
-            .write(|w| unsafe { w.rx_pri().bits(priority as u8) });
+            .write(|w| unsafe { w.rx_pri().bits(config.priority() as u8) });
     }
 
     fn set_peripheral(&self, peripheral: u8) {
@@ -304,6 +321,14 @@ impl RxRegisterAccess for AhbGdmaRxChannel<'_> {
         self.ch()
             .in_conf0()
             .modify(|_, w| w.mem_trans_en().bit(value));
+    }
+
+    fn last_dscr_address(&self) -> usize {
+        self.ch()
+            .in_suc_eof_des_addr()
+            .read()
+            .in_suc_eof_des_addr()
+            .bits() as _
     }
 
     fn async_handler(&self) -> Option<InterruptHandler> {

@@ -163,6 +163,23 @@ struct PhyState {
     #[cfg(esp32)]
     /// Callback to update the MAC time.
     mac_time_update_cb: Option<MacTimeUpdateCb>,
+
+    /// Hooks of a radio driver around the RF of the calibrated PHY.
+    rf_hooks: Option<RfHooks>,
+}
+
+/// Hooks of a radio driver that turn the RF of a calibrated PHY on and off instead of the PHY
+/// library.
+///
+/// A radio driver installs them with [set_rf_hooks], for example when the hardware can turn the RF
+/// on by itself.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfHooks {
+    /// Turns the RF on. Returns `false` if the PHY library must wake the PHY up instead.
+    pub turn_on: fn() -> bool,
+    /// Turns the RF off. Returns `false` if the PHY library must turn it off instead.
+    pub turn_off: fn() -> bool,
 }
 
 impl PhyState {
@@ -173,6 +190,7 @@ impl PhyState {
             calibration_data: None,
             calibrated: false,
             calibration_result: 0,
+            rf_hooks: None,
 
             #[cfg(phy_backed_up_digital_register_count_is_set)]
             phy_digital_register_backup: None,
@@ -237,13 +255,18 @@ impl PhyState {
             sys::include::esp_phy_calibration_mode_t_PHY_RF_CAL_FULL
         };
         let init_data = &phy_init_data::PHY_INIT_DATA_DEFAULT;
-        unsafe {
-            self.calibration_result = sys::include::register_chipv7_phy(
-                init_data,
-                self.calibration_data() as *mut PhyCalibrationData as *mut _,
-                calibration_mode,
-            );
-        }
+        let calibration_data = self.calibration_data() as *mut PhyCalibrationData as *mut _;
+
+        // The ESP32 and ESP32-S2 PHY libraries do not call `phy_i2c_enter_critical`, so the whole
+        // calibration holds the lock.
+        self.calibration_result = cfg_select! {
+            any(esp32, esp32s2) => common_adapter::with_regi2c_lock(|| unsafe {
+                sys::include::register_chipv7_phy(init_data, calibration_data, calibration_mode)
+            }),
+            _ => unsafe {
+                sys::include::register_chipv7_phy(init_data, calibration_data, calibration_mode)
+            },
+        };
         self.calibrated = true;
     }
 
@@ -289,8 +312,10 @@ impl PhyState {
             }
             phy_clocks::with_calibration_clocks(|| {
                 if self.calibrated {
-                    unsafe {
-                        sys::include::phy_wakeup_init();
+                    if !self.rf_hooks.is_some_and(|hooks| (hooks.turn_on)()) {
+                        unsafe {
+                            sys::include::phy_wakeup_init();
+                        }
                     }
                     #[cfg(phy_backed_up_digital_register_count_is_set)]
                     self.restore_digital_regs();
@@ -323,13 +348,12 @@ impl PhyState {
         if self.ref_count == 0 {
             #[cfg(phy_backed_up_digital_register_count_is_set)]
             self.backup_digital_regs();
+            if !self.rf_hooks.is_some_and(|hooks| (hooks.turn_off)()) {
+                power_down_rf();
+            }
+            #[cfg(phy_hw_freq_hop)]
             unsafe {
-                // Disable PHY and RF.
-                sys::include::phy_close_rf();
-
-                // Power down PHY temperature sensor.
-                #[cfg(not(esp32))]
-                sys::include::phy_xpd_tsens();
+                sys::include::phy_wait_freq_hw_hop_done();
             }
             #[cfg(esp32)]
             {
@@ -340,6 +364,31 @@ impl PhyState {
             // after we record the value. This shouldn't be too bad though.
         }
     }
+}
+
+/// Disables the PHY and the RF, and powers down the PHY temperature sensor.
+fn power_down_rf() {
+    unsafe {
+        sys::include::phy_close_rf();
+        #[cfg(not(esp32))]
+        sys::include::phy_xpd_tsens();
+    }
+}
+
+/// Powers down the RF before a deep sleep, if a radio still uses the PHY.
+///
+/// esp-hal calls this at deep-sleep entry, because the sleep configuration does not power down the
+/// RF. The reference count stays as it is, because the wake resets the chip.
+///
+/// See <https://github.com/espressif/esp-idf/blob/ad20ded62a2d67a26e501fdc1905f43ba7ad6c81/components/esp_phy/src/phy_init.c#L887-L896>.
+#[cfg(soc_has_wifi)]
+#[unsafe(no_mangle)]
+extern "C" fn __esp_phy_deep_sleep_prepare() {
+    PHY_STATE.with(|phy_state| {
+        if phy_state.ref_count > 0 {
+            power_down_rf();
+        }
+    });
 }
 
 fn is_reset_from_deepsleep() -> bool {
@@ -466,6 +515,14 @@ pub fn enable_phy_clock<'d>() -> PhyClockGuard<'d> {
 #[cfg(esp32)]
 pub fn set_mac_time_update_cb(mac_time_update_cb: MacTimeUpdateCb) {
     PHY_STATE.with(|phy_state| phy_state.mac_time_update_cb = Some(mac_time_update_cb));
+}
+
+/// Installs or removes the [RfHooks].
+///
+/// The hooks run inside the lock of the PHY state, so they must not enable or disable the PHY.
+#[doc(hidden)]
+pub fn set_rf_hooks(rf_hooks: Option<RfHooks>) {
+    PHY_STATE.with(|phy_state| phy_state.rf_hooks = rf_hooks);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

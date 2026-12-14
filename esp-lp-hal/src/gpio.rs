@@ -105,13 +105,9 @@ impl<const PIN: u8> Flex<PIN> {
     /// Get the current pin input level.
     pub fn level(&self) -> Level {
         cfg_select! {
-            esp32c6 => ((unsafe { &*LpIo::PTR }.in_().read().bits() >> PIN) & 0x1 != 0).into(),
-            esp32s2 => ((unsafe { &*LpIo::PTR }.in_().read().gpio_in_next().bits() >> PIN) & 0x1
-                != 0)
-                .into(),
-            esp32s3 => {
-                ((unsafe { &*LpIo::PTR }.in_().read().next().bits() >> PIN) & 0x1 != 0).into()
-            }
+            esp32c6 => ((LpIo::regs().in_().read().bits() >> PIN) & 0x1 != 0).into(),
+            esp32s2 => ((LpIo::regs().in_().read().gpio_in_next().bits() >> PIN) & 0x1 != 0).into(),
+            esp32s3 => ((LpIo::regs().in_().read().next().bits() >> PIN) & 0x1 != 0).into(),
             _ => {}
         }
     }
@@ -121,11 +117,11 @@ impl<const PIN: u8> Flex<PIN> {
     /// Set the output level.
     pub fn set_level(&mut self, level: Level) {
         if level == Level::High {
-            unsafe { &*LpIo::PTR }
+            LpIo::regs()
                 .out_w1ts()
                 .write(|w| unsafe { w.out_data_w1ts().bits(1 << PIN) });
         } else {
-            unsafe { &*LpIo::PTR }
+            LpIo::regs()
                 .out_w1tc()
                 .write(|w| unsafe { w.out_data_w1tc().bits(1 << PIN) });
         }
@@ -134,13 +130,11 @@ impl<const PIN: u8> Flex<PIN> {
     /// What level output is set to
     pub fn output_level(&self) -> Level {
         cfg_select! {
-            esp32c6 => ((unsafe { &*LpIo::PTR }.out().read().bits() >> PIN) & 0x1 != 0).into(),
-            esp32s2 => ((unsafe { &*LpIo::PTR }.out().read().gpio_out_data().bits() >> PIN) & 0x1
-                != 0)
-                .into(),
-            esp32s3 => {
-                ((unsafe { &*LpIo::PTR }.out().read().data().bits() >> PIN) & 0x1 != 0).into()
+            esp32c6 => ((LpIo::regs().out().read().bits() >> PIN) & 0x1 != 0).into(),
+            esp32s2 => {
+                ((LpIo::regs().out().read().gpio_out_data().bits() >> PIN) & 0x1 != 0).into()
             }
+            esp32s3 => ((LpIo::regs().out().read().data().bits() >> PIN) & 0x1 != 0).into(),
             _ => {}
         }
     }

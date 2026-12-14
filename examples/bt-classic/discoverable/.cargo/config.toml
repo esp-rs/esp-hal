@@ -1,0 +1,27 @@
+[target.'cfg(target_arch = "riscv32")']
+runner    = "espflash flash --monitor"
+rustflags = [
+  "-C", "link-arg=-Tlinkall.x",
+  "-C", "force-frame-pointers",
+]
+
+[target.'cfg(target_arch = "xtensa")']
+runner    = "espflash flash --monitor"
+rustflags = [
+  # GNU LD
+  "-C", "link-arg=-Wl,-Tlinkall.x",
+  "-C", "link-arg=-nostartfiles",
+
+  # LLD
+  # "-C", "link-arg=-Tlinkall.x",
+  # "-C", "linker=rust-lld",
+]
+
+[env]
+# Not "info": esp-log writes each line to the UART with interrupts masked
+# (about 10 ms per line at 115200 baud), and a log line while a BR/EDR link
+# comes up starves the controller until the link times out.
+ESP_LOG = "warn"
+
+[unstable]
+build-std = ["core", "alloc"]

@@ -797,6 +797,8 @@ pub struct Ethernet<'d, DM: DriverMode, P: Phy> {
     /// consumed during setup, so the driver keeps only this hook.
     apply_speed: fn(Speed),
     duplex: Duplex,
+    /// The buffer from the `xarxa` stack that the next received frame is copied into.
+    xarxa_rx_buf: Option<xarxa_driver::DriverBuf>,
     _mode: PhantomData<DM>,
 }
 
@@ -876,6 +878,7 @@ impl<'d, P: Phy> Ethernet<'d, Blocking, P> {
             max_speed: self.max_speed,
             apply_speed: self.apply_speed,
             duplex: self.duplex,
+            xarxa_rx_buf: self.xarxa_rx_buf,
             _clock_guard: self._clock_guard,
             _cpu_frequency_lock: self._cpu_frequency_lock,
             _eth: self._eth,
@@ -1021,6 +1024,7 @@ impl<'d, P: Phy> Ethernet<'d, Async, P> {
             max_speed: self.max_speed,
             apply_speed: self.apply_speed,
             duplex: self.duplex,
+            xarxa_rx_buf: self.xarxa_rx_buf,
             _clock_guard: self._clock_guard,
             _cpu_frequency_lock: self._cpu_frequency_lock,
             _eth: self._eth,
@@ -1083,6 +1087,7 @@ fn init_common<'d, P: Phy, const RX: usize, const TX: usize>(
         max_speed,
         apply_speed,
         duplex: Duplex::Full,
+        xarxa_rx_buf: None,
         _clock_guard: clock_guard,
         _cpu_frequency_lock: CpuFrequencyLock::new(),
         _eth: eth,

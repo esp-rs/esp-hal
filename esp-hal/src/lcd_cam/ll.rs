@@ -45,35 +45,20 @@ pub(super) fn set_data_bit_delay(regs: &pac::lcd_cam::RegisterBlock, mode: u8) {
         _ => regs.lcd_dly_mode_cfg2(),
     };
 
-    dout_0_15.write(|w| unsafe {
-        w.dout0_mode().bits(mode);
-        w.dout1_mode().bits(mode);
-        w.dout2_mode().bits(mode);
-        w.dout3_mode().bits(mode);
-        w.dout4_mode().bits(mode);
-        w.dout5_mode().bits(mode);
-        w.dout6_mode().bits(mode);
-        w.dout7_mode().bits(mode);
-        w.dout8_mode().bits(mode);
-        w.dout9_mode().bits(mode);
-        w.dout10_mode().bits(mode);
-        w.dout11_mode().bits(mode);
-        w.dout12_mode().bits(mode);
-        w.dout13_mode().bits(mode);
-        w.dout14_mode().bits(mode);
-        w.dout15_mode().bits(mode)
+    dout_0_15.write(|w| {
+        for n in 0..16 {
+            unsafe { w.dout_mode(n).bits(mode) };
+        }
+        w
     });
 
+    // `dout_mode(0)` is DOUT16_MODE in this register.
     #[cfg(rgb_display_output_lines = "24")]
-    regs.lcd_dly_mode_cfg1().modify(|_, w| unsafe {
-        w.dout16_mode().bits(mode);
-        w.dout17_mode().bits(mode);
-        w.dout18_mode().bits(mode);
-        w.dout19_mode().bits(mode);
-        w.dout20_mode().bits(mode);
-        w.dout21_mode().bits(mode);
-        w.dout22_mode().bits(mode);
-        w.dout23_mode().bits(mode)
+    regs.lcd_dly_mode_cfg1().modify(|_, w| {
+        for n in 0..8 {
+            unsafe { w.dout_mode(n).bits(mode) };
+        }
+        w
     });
 }
 

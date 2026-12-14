@@ -15,11 +15,13 @@ use enumset::EnumSet;
 use procmacros::ram;
 
 use super::*;
+#[cfg(dma_can_access_psram)]
+use crate::{dma::ManualWritebackBuffer, soc::is_slice_in_psram};
 use crate::{
-    RegisterToggle,
     dma::{
         CHUNK_SIZE,
         Channel,
+        DmaConfigError,
         DmaDescriptor,
         DmaEligiblePeripheral,
         DmaRxBuf,
@@ -39,8 +41,6 @@ use crate::{
     soc::is_slice_in_dram,
     spi::{DmaError, master::low_level::SpiClockGuard},
 };
-#[cfg(dma_can_access_psram)]
-use crate::{dma::ManualWritebackBuffer, soc::is_slice_in_psram};
 
 const MAX_DMA_SIZE: usize = 32736;
 
@@ -388,7 +388,17 @@ impl<'d> SpiDma<'d, Async> {
 
                 self.0.state.waker.register(cx.waker());
                 self.0.enable_listen(Self::DONE_EVENTS, true);
-                Poll::Pending
+
+                // On some chips the interrupt enable bit and the interrupt status bit are in the
+                // same register. If the transfer ends while we enable the interrupt, the
+                // read-modify-write clears the status bit, and the peripheral does not request an
+                // interrupt. Check the peripheral again to detect this case.
+                if self.0.busy() {
+                    Poll::Pending
+                } else {
+                    self.0.clear_interrupts(Self::DONE_EVENTS);
+                    Poll::Ready(())
+                }
             }
         }
         impl Drop for Fut {
@@ -1066,14 +1076,6 @@ where
             return Err(Error::MaxDmaTransferSizeExceeded);
         }
 
-        self.dma_driver()
-            .state
-            .rx_transfer_in_progress
-            .set(bytes_to_read > 0);
-        self.dma_driver()
-            .state
-            .tx_transfer_in_progress
-            .set(bytes_to_write > 0);
         unsafe {
             self.dma_driver().start_transfer_dma(
                 full_duplex,
@@ -1082,8 +1084,17 @@ where
                 rx_buffer,
                 tx_buffer,
                 &mut self.channel,
-            )
+            )?;
         }
+        self.dma_driver()
+            .state
+            .rx_transfer_in_progress
+            .set(bytes_to_read > 0);
+        self.dma_driver()
+            .state
+            .tx_transfer_in_progress
+            .set(bytes_to_write > 0);
+        Ok(())
     }
 
     /// # Safety
@@ -1443,6 +1454,16 @@ aligned, otherwise the driver requires copying the entire buffer."
     #[instability::unstable]
     pub fn apply_config(&mut self, config: &Config) -> Result<(), ConfigError> {
         self.driver().apply_config(config)
+    }
+
+    /// Applies a DMA configuration to both halves of the DMA channel.
+    ///
+    /// # Errors
+    ///
+    /// [`DmaConfigError`] when the channel cannot apply the configuration.
+    #[instability::unstable]
+    pub fn apply_dma_config(&mut self, config: &DmaConfig) -> Result<(), DmaConfigError> {
+        self.channel.apply_config(config)
     }
 
     fn transfer_buffers_dma(
@@ -1892,12 +1913,23 @@ impl DmaDriver {
 
         self.enable_dma();
 
+        if rx_len > 0
+            && let Err(error) = unsafe { channel.rx.prepare_transfer(rx_buffer) }
+        {
+            self.disable_dma();
+            return Err(error.into());
+        }
+        if tx_len > 0
+            && let Err(error) = unsafe { channel.tx.prepare_transfer(tx_buffer) }
+        {
+            self.disable_dma();
+            return Err(error.into());
+        }
+
         if rx_len > 0 {
-            unsafe {
-                channel
-                    .rx
-                    .prepare_transfer(rx_buffer)
-                    .and_then(|_| channel.rx.start_transfer())?;
+            if let Err(error) = channel.rx.start_transfer() {
+                self.disable_dma();
+                return Err(error.into());
             }
         } else {
             #[cfg(spi_master_version = "1")]
@@ -1914,13 +1946,14 @@ impl DmaDriver {
                 }
             }
         }
-        if tx_len > 0 {
-            unsafe {
-                channel
-                    .tx
-                    .prepare_transfer(tx_buffer)
-                    .and_then(|_| channel.tx.start_transfer())?;
+        if tx_len > 0
+            && let Err(error) = channel.tx.start_transfer()
+        {
+            if rx_len > 0 {
+                channel.rx.stop_transfer();
             }
+            self.disable_dma();
+            return Err(error.into());
         }
 
         #[cfg(not(any(spi_master_version = "1", spi_master_version = "2")))]
@@ -2097,5 +2130,7 @@ with_spi_master_dma_engine! {
 
         // Proxy type so that the type-erased DMA channel can be named in the driver, regardless of the DMA engine.
         type SpiMasterErased<'d> = crate::dma::$any_channel<'d>;
+
+        crate::dma::driver_dma_config!($engine);
     };
 }

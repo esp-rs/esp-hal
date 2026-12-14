@@ -212,6 +212,11 @@ bitfield::bitfield! {
     pub bool, slp_logic_xpd  , set_slp_logic_xpd  : 17;
     pub bool, xpd            , set_xpd            : 18;
     pub u8,   slp_mem_dbias  , set_slp_mem_dbias  : 22, 19;
+    /// Powers the flash LDO channel VO1.
+    ///
+    /// The field is bit 3 of [`Self::slp_mem_dbias`].
+    /// See <https://github.com/espressif/esp-idf/blob/e4df0c12f70daf0a7958e586e223c519fa9a1576/components/esp_hal_pmu/esp32p4/include/hal/pmu_ll.h#L235-L239>.
+    pub bool, xpd_0p1a       , set_xpd_0p1a       : 22;
     pub u8,   slp_logic_dbias, set_slp_logic_dbias: 26, 23;
     pub u8,   dbias          , set_dbias          : 31, 27;
 }
@@ -409,11 +414,14 @@ fn pmu_hp_system_init() {
         w.hp_sleep_pd_cur().bit(true);
         w.sleep().bit(true)
     });
+    let mut hp_sleep_regulator0 = HpAnalogRegulator0::default();
+    hp_sleep_regulator0.set_xpd_0p1a(true);
+    let slp_mem_dbias = hp_sleep_regulator0.slp_mem_dbias();
     pmu.hp_sleep_hp_regulator0().modify(|_, w| unsafe {
         w.hp_sleep_hp_regulator_slp_mem_xpd().bit(false);
         w.hp_sleep_hp_regulator_slp_logic_xpd().bit(false);
         w.hp_sleep_hp_regulator_xpd().bit(true);
-        w.hp_sleep_hp_regulator_slp_mem_dbias().bits(1);
+        w.hp_sleep_hp_regulator_slp_mem_dbias().bits(slp_mem_dbias);
         w.hp_sleep_hp_regulator_slp_logic_dbias().bits(0)
     });
     pmu.hp_sleep_backup().write(|w| unsafe { w.bits(0) });

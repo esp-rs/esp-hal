@@ -12,7 +12,8 @@
 >   (`read`, `write`, `erase`, `read_encrypted`, `write_encrypted`). This driver is unstable (requires the `unstable` feature of `esp-hal`).
 >   It works on `u32` word buffers in DRAM at 4-byte-aligned offsets, does not erase before writing, and does not implement `embedded-storage` traits.
 > - `FlashRegion`, `EncryptedFlashRegion` and `AutoFlashRegion` from [esp-bootloader-esp-idf](https://docs.espressif.com/projects/rust/esp-bootloader-esp-idf/latest/)
->   for byte-oriented, partition-scoped access, including encrypted partitions.
+>   for byte-oriented, partition-scoped access, including encrypted partitions. These need the `unstable-hal` feature of
+>   `esp-bootloader-esp-idf` and the `unstable` feature of `esp-hal`.
 >   With the `embedded-storage` feature, `FlashRegion` implements `ReadNorFlash`, `NorFlash` and `MultiwriteNorFlash`.
 >   For the read-modify-write behavior of the `Storage` trait, wrap it in `embedded_storage::nor_flash::RmwMultiwriteNorFlashStorage`.
 >

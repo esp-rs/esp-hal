@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v0.12.0] - 2026-12-07
+
+### Added
+
+- `ESP_ALLOC_CONFIG_TLSF_MAX_ALLOCATION` to set the largest allocation of the TLSF heap. (#6812)
+- Initial H4 support (#6297)
+- `ESP_ALLOC_CONFIG_MAX_REGIONS` esp-config option to configure the maximum number of heap regions (the default remains 3). (#6256)
+
+### Changed
+
+- MSRV is now 1.100.0. (#6864)
+
 ## [v0.11.0] - 2026-08-25
 
 ### Added
@@ -128,4 +140,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.9.0]: https://github.com/esp-rs/esp-hal/compare/esp-alloc-v0.8.0...esp-alloc-v0.9.0
 [v0.10.0]: https://github.com/esp-rs/esp-hal/compare/esp-alloc-v0.9.0...esp-alloc-v0.10.0
 [v0.11.0]: https://github.com/esp-rs/esp-hal/compare/esp-alloc-v0.10.0...esp-alloc-v0.11.0
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-alloc-v0.11.0...HEAD
+[v0.12.0]: https://github.com/esp-rs/esp-hal/compare/esp-alloc-v0.11.0...esp-alloc-v0.12.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-alloc-v0.12.0...HEAD

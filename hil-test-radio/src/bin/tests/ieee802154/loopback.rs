@@ -87,7 +87,7 @@ mod tests {
         let timg0 = TimerGroup::new(timg0);
         esp_rtos::start(timg0.timer0);
 
-        let mut ieee802154 = Ieee802154::new(radio);
+        let mut ieee802154 = Ieee802154::new(radio).unwrap();
         ieee802154.set_config(dut_config());
         ieee802154.start_receive();
         ieee802154
@@ -315,7 +315,7 @@ mod tests {
         let mut radio = p.IEEE802154;
 
         for delay_us in (0..2000u64).step_by(50) {
-            let mut ieee802154 = Ieee802154::new(radio.reborrow());
+            let mut ieee802154 = Ieee802154::new(radio.reborrow()).unwrap();
             // Without `rx_when_idle`, the end of the transmission puts the radio to sleep, which
             // gives the PHY reference back with `modem_sleep`.
             ieee802154.set_config(Config {
@@ -330,7 +330,7 @@ mod tests {
             drop(ieee802154);
         }
 
-        let mut ieee802154 = Ieee802154::new(radio.reborrow());
+        let mut ieee802154 = Ieee802154::new(radio.reborrow()).unwrap();
         ieee802154.set_config(dut_config());
         ieee802154.start_receive();
         assert!(

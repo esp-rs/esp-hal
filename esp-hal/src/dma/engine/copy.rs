@@ -2,12 +2,11 @@ use enumset::EnumSet;
 use portable_atomic::{AtomicBool, Ordering};
 
 use crate::{
-    RegisterToggle,
     asynch::AtomicWaker,
     dma::{
-        BurstConfig,
         DmaChannel,
-        DmaExtMemBKSize,
+        DmaConfigError,
+        DmaEngineConfig,
         DmaRxChannel,
         DmaRxInterrupt,
         DmaTxChannel,
@@ -22,6 +21,30 @@ use crate::{
     peripherals::{DMA_COPY, Interrupt},
     system::{Peripheral, PeripheralGuard},
 };
+
+/// Configuration of the ESP32-S2 copy DMA channel.
+///
+/// This channel has no options.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+pub struct CopyDmaConfig {}
+
+impl crate::private::Sealed for CopyDmaConfig {}
+
+impl DmaEngineConfig for CopyDmaConfig {
+    fn internal_burst_log2(&self) -> u8 {
+        0
+    }
+
+    fn external_burst_log2(&self) -> u8 {
+        0
+    }
+
+    fn validate(&self) -> Result<(), DmaConfigError> {
+        Ok(())
+    }
+}
 
 /// Immutable per-channel metadata.
 #[doc(hidden)]
@@ -82,6 +105,8 @@ impl crate::private::Sealed for CopyDmaTxChannel<'_> {}
 impl DmaTxChannel for CopyDmaTxChannel<'_> {}
 
 impl RegisterAccess for CopyDmaTxChannel<'_> {
+    type Config = CopyDmaConfig;
+
     #[allow(private_interfaces)]
     fn enable(&self) -> Option<PeripheralGuard> {
         Some(PeripheralGuard::new(Peripheral::CopyDma))
@@ -91,7 +116,9 @@ impl RegisterAccess for CopyDmaTxChannel<'_> {
         self.regs().conf().toggle(|w, bit| w.out_rst().bit(bit));
     }
 
-    fn set_burst_mode(&self, _burst_mode: BurstConfig) {}
+    fn set_burst(&self, _internal: u8, _external: u8, _psram: bool) {}
+
+    fn apply_config(&self, _config: &CopyDmaConfig) {}
 
     fn set_descr_burst_mode(&self, _burst_mode: bool) {}
 
@@ -123,11 +150,6 @@ impl RegisterAccess for CopyDmaTxChannel<'_> {
         if check_owner == Some(true) {
             panic!("Copy DMA does not support checking descriptor ownership");
         }
-    }
-
-    #[cfg(dma_ext_mem_configurable_block_size)]
-    fn set_ext_mem_block_size(&self, _size: DmaExtMemBKSize) {
-        // not supported
     }
 
     #[cfg(dma_can_access_psram)]
@@ -254,6 +276,8 @@ impl InterruptAccess<DmaTxInterrupt> for CopyDmaTxChannel<'_> {
 }
 
 impl RegisterAccess for CopyDmaRxChannel<'_> {
+    type Config = CopyDmaConfig;
+
     #[allow(private_interfaces)]
     fn enable(&self) -> Option<PeripheralGuard> {
         Some(PeripheralGuard::new(Peripheral::CopyDma))
@@ -263,7 +287,9 @@ impl RegisterAccess for CopyDmaRxChannel<'_> {
         self.regs().conf().toggle(|w, bit| w.in_rst().bit(bit));
     }
 
-    fn set_burst_mode(&self, _burst_mode: BurstConfig) {}
+    fn set_burst(&self, _internal: u8, _external: u8, _psram: bool) {}
+
+    fn apply_config(&self, _config: &CopyDmaConfig) {}
 
     fn set_descr_burst_mode(&self, _burst_mode: bool) {}
 
@@ -297,11 +323,6 @@ impl RegisterAccess for CopyDmaRxChannel<'_> {
         }
     }
 
-    #[cfg(dma_ext_mem_configurable_block_size)]
-    fn set_ext_mem_block_size(&self, _size: DmaExtMemBKSize) {
-        // not supported
-    }
-
     #[cfg(dma_can_access_psram)]
     fn can_access_psram(&self) -> bool {
         false
@@ -315,6 +336,14 @@ impl RegisterAccess for CopyDmaRxChannel<'_> {
 impl RxRegisterAccess for CopyDmaRxChannel<'_> {
     #[cfg(dma_supports_mem2mem)]
     fn set_mem2mem_mode(&self, _value: bool) {}
+
+    fn last_dscr_address(&self) -> usize {
+        self.regs()
+            .in_eof_des_addr()
+            .read()
+            .in_suc_eof_des_addr()
+            .bits() as usize
+    }
 
     fn peripheral_interrupt(&self) -> Option<Interrupt> {
         None

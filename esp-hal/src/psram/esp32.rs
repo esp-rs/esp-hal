@@ -654,7 +654,7 @@ pub(crate) mod utils {
             });
 
             // ENABLE SPI0 CS1 TO PSRAM(CS0--FLASH; CS1--SRAM)
-            spi.pin().modify(|_, w| w.cs1_dis().clear_bit());
+            spi.pin().modify(|_, w| w.cs_dis(1).clear_bit());
         }
     }
 
@@ -843,8 +843,8 @@ pub(crate) mod utils {
     fn psram_cmd_recv_start_spi1(rx_data: &mut [u32], cmd_mode: PsramCmdMode) {
         // get cs1
         SPI1::regs().pin().modify(|_, w| {
-            w.cs1_dis().clear_bit();
-            w.cs0_dis().set_bit()
+            w.cs_dis(1).clear_bit();
+            w.cs_dis(0).set_bit()
         });
 
         let mode_backup: u32 = (SPI1::regs().user().read().bits() >> SPI_FWRITE_DUAL_S) & 0xf;
@@ -907,8 +907,8 @@ pub(crate) mod utils {
 
         // return cs to cs0
         SPI1::regs().pin().modify(|_, w| {
-            w.cs1_dis().set_bit();
-            w.cs0_dis().clear_bit()
+            w.cs_dis(1).set_bit();
+            w.cs_dis(0).clear_bit()
         });
 
         // Read data out

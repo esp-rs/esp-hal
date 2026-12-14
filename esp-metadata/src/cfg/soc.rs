@@ -21,6 +21,7 @@ use crate::{
         ClockTreeNodeType,
         ConfiguresExpression,
         DependencyGraph,
+        EarlyInit,
         Function,
         ManagementProperties,
         SourceFrequencySignature,
@@ -135,6 +136,76 @@ pub struct SystemClocks {
     /// Clock template groups.
     #[serde(default)]
     template_groups: Vec<ClockGroup>,
+
+    /// Sets of nodes whose changes the hardware applies together.
+    #[serde(default)]
+    update_groups: Vec<UpdateGroup>,
+}
+
+/// Clock nodes whose register writes take effect together, when the HAL triggers the update.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateGroup {
+    name: String,
+    nodes: Vec<String>,
+}
+
+fn update_group_type_name(group: &str) -> Ident {
+    format_ident!("{}", group.from_case(Case::Constant).to_case(Case::Pascal))
+}
+
+fn update_group_open_fn_name(group: &str) -> Ident {
+    format_ident!("{}", group.from_case(Case::Constant).to_case(Case::Snake))
+}
+
+fn update_group_exit_fn_name(group: &str) -> Ident {
+    format_ident!(
+        "{}_exit_impl",
+        group.from_case(Case::Constant).to_case(Case::Snake)
+    )
+}
+
+// One group is one contiguous span of the configuration order, and one opener runs it.
+fn group_config_steps(steps: Vec<(Option<String>, TokenStream)>) -> Result<Vec<TokenStream>> {
+    let mut last = HashMap::new();
+    for (idx, (group, _)) in steps.iter().enumerate() {
+        if let Some(group) = group {
+            last.insert(group.clone(), idx);
+        }
+    }
+
+    let mut grouped = vec![];
+    let mut steps = steps.into_iter().enumerate();
+    while let Some((idx, (group, step))) = steps.next() {
+        let Some(group) = group else {
+            grouped.push(step);
+            continue;
+        };
+        let mut span = vec![step];
+        for (_, (other, step)) in steps.by_ref().take(last[&group] - idx) {
+            match other {
+                Some(other) if other == group => span.push(step),
+                Some(other) => anyhow::bail!(
+                    "The update groups `{group}` and `{other}` overlap in the configuration order"
+                ),
+                // A step outside the group calls `configure_*` with `clocks`.
+                None => span.push(quote! {
+                    {
+                        let clocks = &mut *group.clocks;
+                        #step
+                    }
+                }),
+            }
+        }
+        let open_fn = update_group_open_fn_name(&group);
+        grouped.push(quote! {
+            clocks.#open_fn(|group| {
+                #(#span)*
+            });
+        });
+    }
+
+    Ok(grouped)
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -243,10 +314,37 @@ pub(crate) struct ClockTreeNodeInstance {
     /// (e.g. `CLK` → `ParlIoClkConfig`), otherwise the template node name.
     config_type_stem: String,
 
+    /// The update group this node belongs to, in CONSTANT_CASE.
+    update_group: Option<String>,
+
     properties: ManagementProperties,
 }
 
+enum ApplyTarget {
+    Used,
+    Unused,
+}
+
 impl ClockTreeNodeInstance {
+    fn update_group_type(&self) -> Option<Ident> {
+        self.update_group.as_deref().map(update_group_type_name)
+    }
+
+    fn update_group_release_field(&self) -> Ident {
+        format_ident!("{}_release", self.properties.name)
+    }
+
+    fn config_apply_target(&self, names: ApplyTarget) -> TokenStream {
+        let (group_name, clocks_name) = match names {
+            ApplyTarget::Used => (format_ident!("group"), format_ident!("clocks")),
+            ApplyTarget::Unused => (format_ident!("_group"), format_ident!("_clocks")),
+        };
+        match self.update_group_type() {
+            Some(ty) => quote! { #group_name: &mut #ty<'_> },
+            None => quote! { #clocks_name: &mut ClockTree },
+        }
+    }
+
     /// Returns which clock nodes' configurations are affected when this node is configured.
     // TODO: pass instance to apply template naming scheme to returned clocks
     // (e.g. FUNCTION_CLOCK -> UART0_FUNCTION_CLOCK)
@@ -349,6 +447,152 @@ impl ClockTreeNodeInstance {
 
     fn wake_locking(&self) -> bool {
         self.node.wake_locking()
+    }
+
+    fn early_init(&self) -> bool {
+        self.node.early_init().is_set()
+    }
+
+    /// Returns the node's `cfg` attribute and its `early_init` attribute, for each early function.
+    fn early_cfg_attrs(&self) -> TokenStream {
+        let node_cfg = self.rustc_cfg_attr();
+        let early_cfg = self.node.early_init().cfg_attr();
+        quote! { #node_cfg #early_cfg }
+    }
+
+    fn early_request_fn_name(&self) -> Ident {
+        format_ident!("{}_early", self.request_fn_name())
+    }
+
+    /// The HAL function that the `early_init` functions call instead of `configure_<node>_impl`.
+    fn early_configure_impl_name(&self) -> Ident {
+        format_ident!("{}_early_impl", self.config_apply_function_name())
+    }
+
+    /// The HAL function that the `early_init` functions call instead of `enable_<node>_impl`.
+    fn early_enable_impl_name(&self) -> Ident {
+        format_ident!("{}_early_impl", self.enable_fn_name())
+    }
+
+    /// Returns whether a request of the node calls the HAL's enable function.
+    fn requests_enable(&self) -> bool {
+        self.properties.refcount_accessor().is_some() || self.properties.has_enable()
+    }
+
+    /// Generates stubs of the HAL functions that the `early_init` functions call.
+    fn early_hal_functions(&self) -> Vec<TokenStream> {
+        let receiver = self.properties.receiver();
+        let mut functions = vec![];
+        if self.is_configurable() {
+            let ty_name = self.config_type_name();
+            let configure = self.early_configure_impl_name();
+            functions.push(quote! {
+                fn #configure(#(#receiver,)* _clocks: &mut ClockTree, _config: #ty_name) {
+                    todo!()
+                }
+            });
+        }
+        if self.requests_enable() {
+            let enable = self.early_enable_impl_name();
+            functions.push(quote! {
+                fn #enable(#(#receiver,)* _clocks: &mut ClockTree) {
+                    todo!()
+                }
+            });
+        }
+        functions
+    }
+
+    /// Returns the statement with which the `early_init` node `user` starts this node as its
+    /// source. Returns `None` if the node cannot start early. An always-on source without an enable
+    /// needs no statement.
+    fn early_request_call(&self, user: &ClockTreeNodeInstance) -> Result<Option<TokenStream>> {
+        if self.early_init() && self.node.has_early_request() {
+            let (early_init, user_early_init) = (self.node.early_init(), user.node.early_init());
+            anyhow::ensure!(
+                early_init.covers(&user_early_init),
+                "Clock node `{}` has `early_init = {user_early_init}`, so its source `{}` must have the same `early_init`, not `{early_init}`",
+                user.name_str(),
+                self.name_str()
+            );
+            let request_fn_name = self.early_request_fn_name();
+            Ok(Some(quote! { #request_fn_name(clocks); }))
+        } else if self.properties.always_on()
+            && !self.properties.has_enable()
+            && self.properties.refcount_accessor().is_none()
+        {
+            Ok(Some(quote! {}))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Returns an expression for the node's frequency that calls no function, if there is one.
+    fn early_frequency_expr(&self, tree: &ProcessedClockData) -> Option<TokenStream> {
+        if self.properties.receiver.is_some() {
+            return None;
+        }
+        if self.is_configurable() {
+            let cache_name = self.freq_cache_static_name();
+            return (self.early_init() && !self.skips_frequency_cache(tree))
+                .then(|| quote! { #cache_name.load(::core::sync::atomic::Ordering::Acquire) });
+        }
+        let frequency = self.node_frequency_impl(tree, &[]);
+        let constant = frequency
+            .to_string()
+            .replace('_', "")
+            .parse::<u64>()
+            .is_ok();
+        constant.then_some(frequency)
+    }
+
+    /// Returns the body of an early request. It counts the user, and on the first one starts the
+    /// `sources` and enables the node.
+    fn early_request_body(&self, sources: TokenStream) -> TokenStream {
+        let enable_early_impl = self.early_enable_impl_name();
+        let receiver = self.properties.receiver();
+        let refcount_accessor = self.properties.refcount_accessor();
+        let enable = if self.requests_enable() {
+            quote! { #(#receiver.)* #enable_early_impl(clocks); }
+        } else {
+            quote! {}
+        };
+        match refcount_accessor {
+            Some(refcount) => quote! {
+                let first = #refcount == 0;
+                #refcount = #refcount.saturating_add(1);
+                if first {
+                    #sources
+                    #enable
+                }
+            },
+            None => quote! {
+                #sources
+                #enable
+            },
+        }
+    }
+
+    /// Returns `request_<node>_early`, which requests the node as `request_<node>` does, for
+    /// another `early_init` node.
+    fn early_request_function(&self, sources: TokenStream) -> TokenStream {
+        let request_fn_name = self.early_request_fn_name();
+        let receiver = self.properties.receiver();
+        let body = self.early_request_body(sources);
+        let doc = format!(
+            " Requests `{}` before `main`, as `{}` does. See `ClockTree::unlocked`.",
+            self.name_str(),
+            self.request_fn_name()
+        );
+        let cfg_attrs = self.early_cfg_attrs();
+        quote! {
+            #cfg_attrs
+            #[doc = #doc]
+            #[inline(always)]
+            pub(crate) fn #request_fn_name(#(#receiver,)* clocks: &mut ClockTree) {
+                #body
+            }
+        }
     }
 
     fn input_clocks(&self, tree: &ProcessedClockData) -> Vec<String> {
@@ -714,6 +958,8 @@ impl ClockTreeNodeInstance {
                 implementation: source_frequency_impl,
             },
 
+            early_init: quote! {},
+
             frequency: Function {
                 _name: frequency_function_name.to_string(),
                 implementation: if self.is_configurable() && self.skips_frequency_cache(tree) {
@@ -751,6 +997,7 @@ impl ClockTreeNodeInstance {
                             #frequency_function_impl
                         }
 
+                        #[inline(always)]
                         pub fn #frequency_function_name(#(#receiver)*) -> u32 {
                             #cache_load
                         }
@@ -780,6 +1027,7 @@ impl ClockTreeNodeInstance {
                             #frequency_function_impl
                         }
 
+                        #[inline(always)]
                         pub fn #frequency_function_name() -> u32 {
                             #static_name.load(::core::sync::atomic::Ordering::Acquire)
                         }
@@ -796,6 +1044,7 @@ impl ClockTreeNodeInstance {
                     }
                 } else {
                     quote! {
+                        #[inline(always)]
                         pub fn #frequency_function_name(#(#receiver)*) -> u32 {
                             #frequency_function_impl
                         }
@@ -826,9 +1075,10 @@ impl ClockTreeNodeInstance {
         let apply_fn_name = self.config_apply_function_name();
         let hal_impl = format_ident!("{}_impl", apply_fn_name);
         let receiver = self.properties.receiver();
+        let target = self.config_apply_target(ApplyTarget::Unused);
 
         quote! {
-            fn #hal_impl(#(#receiver,)* _clocks: &mut ClockTree, _old_config: Option<#ty_name>, _new_config: #ty_name) {
+            fn #hal_impl(#(#receiver,)* #target, _old_config: Option<#ty_name>, _new_config: #ty_name) {
                 todo!()
             }
         }
@@ -1000,7 +1250,18 @@ impl SystemClocks {
                 ));
             }
 
-            let node_funcs = clock_item.node_functions(tree);
+            let mut node_funcs = clock_item.node_functions(tree);
+            if clock_item.early_init() {
+                anyhow::ensure!(
+                    !clock_item.properties.always_on() && !clock_item.wake_locking(),
+                    "Clock node `{}`: `early_init` is not supported with `always_on` or `wake_locking`",
+                    clock_item.name_str()
+                );
+                node_funcs.early_init = clock_item.node.early_init_functions(clock_item, tree)?;
+                node_funcs
+                    .hal_functions
+                    .extend(clock_item.early_hal_functions());
+            }
             if !node_funcs.hal_functions.is_empty() && is_first_instance {
                 let mut doclines = vec![];
                 let header = if clock_item.group_template.is_empty() {
@@ -1069,14 +1330,22 @@ impl SystemClocks {
                     pub #name: Option<#config_type_name>,
                 });
 
+                let target = if clock_item.update_group.is_some() {
+                    quote! { group }
+                } else {
+                    quote! { clocks }
+                };
                 system_config_steps.insert(
                     clock_item.name_str(),
-                    quote! {
-                        #cfg_attr
-                        if let Some(config) = self.#name {
-                            #config_apply_function_name(clocks, config);
-                        }
-                    },
+                    (
+                        clock_item.update_group.clone(),
+                        quote! {
+                            #cfg_attr
+                            if let Some(config) = self.#name {
+                                #config_apply_function_name(#target, config);
+                            }
+                        },
+                    ),
                 );
             }
         }
@@ -1084,7 +1353,147 @@ impl SystemClocks {
         let system_config_steps = tree
             .dependency_graph
             .iter()
-            .map(|node| system_config_steps.get(&node));
+            .filter_map(|node| system_config_steps.remove(&node))
+            .collect::<Vec<_>>();
+        let system_config_steps = group_config_steps(system_config_steps)?;
+
+        let mut update_group_defs = vec![];
+        for group in self.update_groups.iter() {
+            let ty = update_group_type_name(&group.name);
+            let open_fn = update_group_open_fn_name(&group.name);
+            let exit_fn = update_group_exit_fn_name(&group.name);
+
+            let mut release_fields = vec![];
+            let mut release_field_inits = vec![];
+            let mut releases = vec![];
+            for name in group.nodes.iter() {
+                let node = tree.try_get_node(name).unwrap();
+                let Some(release) =
+                    node.node
+                        .update_group_release(node, tree, quote! { old_selector })?
+                else {
+                    continue;
+                };
+                let field = node.update_group_release_field();
+                let config_ty = node.config_type_name();
+                let cfg_attr = node.rustc_cfg_attr();
+                release_fields.push(quote! {
+                    #cfg_attr
+                    #field: Option<#config_ty>,
+                });
+                release_field_inits.push(quote! {
+                    #cfg_attr
+                    #field: None,
+                });
+                releases.push(quote! {
+                    #cfg_attr
+                    if let Some(old_selector) = self.#field {
+                        #release
+                    }
+                });
+            }
+
+            let ty_doc = format!(
+                " Proof that the code runs inside `ClockTree::{open_fn}`, for the nodes of the `{}` update group.",
+                group.name
+            );
+            let open_doc = format!(
+                " Runs `f` with a [`{ty}`], then applies its changes to the `{}` update group with one update.",
+                group.name
+            );
+            let exit_header = format!(" // {} update group", group.name);
+            let exit_stub = quote! {
+                fn #exit_fn(_group: &mut #ty<'_>) {
+                    todo!()
+                }
+            }
+            .to_string();
+            provided_function_doclines
+                .entry(None)
+                .or_default()
+                .extend_from_slice(&[quote! {
+                    #[doc = ""]
+                    #[doc = #exit_header]
+                    #[doc = ""]
+                    #[doc = #exit_stub]
+                    #[doc = ""]
+                }]);
+
+            update_group_defs.push(quote! {
+                #[doc = #ty_doc]
+                pub struct #ty<'a> {
+                    clocks: &'a mut ClockTree,
+                    #(#release_fields)*
+                }
+
+                impl #ty<'_> {
+                    // Kept out of the generic opener and never inlined: some openers run from RAM,
+                    // and each inlined copy of the exit and the releases would land there.
+                    #[inline(never)]
+                    fn finish(mut self) {
+                        #exit_fn(&mut self);
+                        let clocks = &mut *self.clocks;
+                        #(#releases)*
+                    }
+                }
+
+                impl ClockTree {
+                    #[doc = #open_doc]
+                    ///
+                    /// The multiplexers of the group keep the sources they used before `f` until
+                    /// the update applies.
+                    ///
+                    /// The update runs when `f` returns `()` or `true`.
+                    /// `f` must return `false` only when it changed nothing.
+                    /// On `false`, the old sources stay requested.
+                    pub fn #open_fn<R: UpdateGroupResult>(
+                        &mut self,
+                        f: impl FnOnce(&mut #ty<'_>) -> R,
+                    ) -> R {
+                        let mut group = #ty {
+                            clocks: self,
+                            #(#release_field_inits)*
+                        };
+                        let result = f(&mut group);
+                        // Without the update, the hardware may still run from the old sources, so
+                        // they stay requested.
+                        if result.needs_update() {
+                            group.finish();
+                        }
+                        result
+                    }
+                }
+            });
+        }
+
+        if !update_group_defs.is_empty() {
+            update_group_defs.push(quote! {
+                /// Return type of an update group closure.
+                pub trait UpdateGroupResult: update_group_result::Sealed {
+                    /// Returns whether the update runs.
+                    fn needs_update(&self) -> bool;
+                }
+
+                impl UpdateGroupResult for () {
+                    fn needs_update(&self) -> bool {
+                        true
+                    }
+                }
+
+                impl UpdateGroupResult for bool {
+                    fn needs_update(&self) -> bool {
+                        *self
+                    }
+                }
+
+                mod update_group_result {
+                    pub trait Sealed {}
+
+                    impl Sealed for () {}
+                    impl Sealed for bool {}
+                }
+            });
+        }
 
         let clock_tree_node_impls = clock_tree_node_impls
             .into_iter()
@@ -1442,6 +1851,39 @@ impl SystemClocks {
             }
         });
 
+        let mut early_cfgs: Vec<EarlyInit> = vec![];
+        for early_init in tree.clock_tree.values().map(|node| node.node.early_init()) {
+            if early_init.is_set() && !early_cfgs.contains(&early_init) {
+                early_cfgs.push(early_init);
+            }
+        }
+        let unlocked_cfg = match early_cfgs.as_slice() {
+            [] => None,
+            cfgs if cfgs.contains(&EarlyInit::Bool(true)) => Some(quote! {}),
+            [cfg] => Some(cfg.cfg_attr()),
+            cfgs => {
+                let cfgs = cfgs.iter().filter_map(|cfg| match cfg {
+                    EarlyInit::Cfg(cfg) => Some(format_ident!("{}", cfg)),
+                    EarlyInit::Bool(_) => None,
+                });
+                Some(quote! { #[cfg(any(#(#cfgs),*))] })
+            }
+        };
+        let unlocked = unlocked_cfg.map(|cfg_attr| {
+            quote! {
+                /// Returns the clock tree without taking the lock, for the early-init functions.
+                ///
+                /// # Safety
+                ///
+                /// The safety rules of `esp_sync::NonReentrantMutex::as_mut_unchecked` apply.
+                #cfg_attr
+                #[inline(always)]
+                pub(crate) unsafe fn unlocked() -> &'static mut ClockTree {
+                    unsafe { CLOCK_TREE.as_mut_unchecked() }
+                }
+            }
+        });
+
         Ok(quote! {
             #[macro_export]
             /// ESP-HAL must provide implementation for the following functions:
@@ -1464,6 +1906,8 @@ impl SystemClocks {
                             CLOCK_TREE.with(f)
                         }
 
+                        #unlocked
+
                         #(
                             #[doc = #clock_tree_node_state_getter_doclines]
                             pub fn #clock_tree_state_funcs(&self) -> #clock_tree_state_func_return_types {
@@ -1483,6 +1927,8 @@ impl SystemClocks {
                     #clock_sources
 
                     #(#clock_tree_node_impls)*
+
+                    #(#update_group_defs)*
 
                     /// Clock tree configuration.
                     ///
@@ -1823,6 +2269,7 @@ impl DeviceClocks {
                     group_instance: String::new(),
                     group_template: String::new(),
                     config_type_stem: name.clone(),
+                    update_group: None,
                     properties: ManagementProperties {
                         name: format_ident!(
                             "{}",
@@ -1878,6 +2325,7 @@ impl DeviceClocks {
                     group_instance: peri_name.clone(),
                     group_template: group_name.clone(),
                     config_type_stem: resolved.config_type_stem.clone(),
+                    update_group: None,
                     properties: ManagementProperties {
                         name: format_ident!(
                             "{}",
@@ -1896,6 +2344,52 @@ impl DeviceClocks {
                 };
 
                 clock_tree.insert(node.name.clone(), RefCell::new(node));
+            }
+        }
+
+        for group in self.system_clocks.update_groups.iter() {
+            for name in group.nodes.iter() {
+                let mut node = clock_tree
+                    .get(name)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Update group `{}`: no clock node `{name}`", group.name)
+                    })?
+                    .borrow_mut();
+                anyhow::ensure!(
+                    node.group_template.is_empty(),
+                    "Update group `{}`: `{name}` belongs to a template group",
+                    group.name
+                );
+                anyhow::ensure!(
+                    node.is_configurable(),
+                    "Update group `{}`: `{name}` is not configurable",
+                    group.name
+                );
+                anyhow::ensure!(
+                    !node.early_init() && !node.node.has_configures(),
+                    "Update group `{}`: `{name}` has `early_init` or `configures`",
+                    group.name
+                );
+                if let Some(other) = node.update_group.replace(group.name.clone()) {
+                    anyhow::bail!(
+                        "`{name}` is in the update groups `{other}` and `{}`",
+                        group.name
+                    );
+                }
+            }
+        }
+        for node in clock_tree.values() {
+            let node = node.borrow();
+            for affected in node.affected_nodes() {
+                if let Some(group) = clock_tree
+                    .get(affected)
+                    .and_then(|n| n.borrow().update_group.clone())
+                {
+                    anyhow::bail!(
+                        "`{}` configures `{affected}`, which is in the update group `{group}`",
+                        node.name_str()
+                    );
+                }
             }
         }
 

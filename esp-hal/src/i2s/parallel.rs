@@ -98,9 +98,15 @@ use crate::{
     Async,
     Blocking,
     DriverMode,
-    RegisterToggle,
     clock::dividers::FractionalDivider,
-    dma::{ChannelTx, DmaEligiblePeripheral, DmaError, DmaTxBuffer, asynch::DmaTxFuture},
+    dma::{
+        ChannelTx,
+        DmaConfigError,
+        DmaEligiblePeripheral,
+        DmaError,
+        DmaTxBuffer,
+        asynch::DmaTxFuture,
+    },
     gpio::{
         OutputConfig,
         OutputSignal,
@@ -356,7 +362,7 @@ impl<'d> I2sParallel<'d, Blocking> {
             tx_channel: channel,
             _guard: guard,
             _clk_guard: clk_guard,
-            sample_period_cycles: sample_period_cycles(frequency),
+            sample_period_cycles: crate::i2s::master::sample_period_cycles(frequency),
         }
     }
 
@@ -457,6 +463,16 @@ where
             i2s: ManuallyDrop::new(self),
             buf_view: ManuallyDrop::new(data.into_view()),
         })
+    }
+
+    /// Applies a DMA configuration to the TX half of the DMA channel.
+    ///
+    /// # Errors
+    ///
+    /// [`DmaConfigError`] when the channel cannot apply the configuration.
+    #[instability::unstable]
+    pub fn apply_dma_config(&mut self, config: &DmaConfig) -> Result<(), DmaConfigError> {
+        self.tx_channel.apply_config(config)
     }
 }
 
@@ -607,13 +623,6 @@ pub struct I2sClockDividers {
     pub numerator: u32,
 }
 
-/// The sample period in CPU cycles, rounded up.
-fn sample_period_cycles(sample_rate: Rate) -> u32 {
-    crate::clock::cpu_clock()
-        .as_hz()
-        .div_ceil(sample_rate.as_hz())
-}
-
 fn calculate_clock(
     sample_rate: Rate,
     data_bits: u8,
@@ -752,7 +761,7 @@ pub trait PrivateInstance: crate::private::Sealed {
 
         // Initialize I2S dev
         self.rx_reset();
-        self.tx_reset(sample_period_cycles(frequency));
+        self.tx_reset(crate::i2s::master::sample_period_cycles(frequency));
         self.rx_fifo_reset();
         self.tx_fifo_reset();
         self.rx_dma_reset();
@@ -808,7 +817,7 @@ pub trait PrivateInstance: crate::private::Sealed {
 
 impl PrivateInstance for I2S0<'_> {
     fn regs(&self) -> &RegisterBlock {
-        unsafe { &*I2S0::PTR.cast::<RegisterBlock>() }
+        unsafe { &*core::ptr::from_ref(I2S0::regs()).cast::<RegisterBlock>() }
     }
 
     fn peripheral(&self) -> crate::system::Peripheral {
@@ -868,7 +877,7 @@ impl PrivateInstance for I2S0<'_> {
 
 impl PrivateInstance for I2S1<'_> {
     fn regs(&self) -> &RegisterBlock {
-        unsafe { &*I2S1::PTR.cast::<RegisterBlock>() }
+        unsafe { &*core::ptr::from_ref(I2S1::regs()).cast::<RegisterBlock>() }
     }
 
     fn peripheral(&self) -> crate::system::Peripheral {
@@ -974,6 +983,8 @@ with_i2s_dma_engine! {
                 impl<'d> I2sParallelDmaChannel<'d, $peri> for $ch {}
             }
         }
+
+        crate::dma::driver_dma_config!($engine);
     };
 }
 

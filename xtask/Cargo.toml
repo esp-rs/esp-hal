@@ -55,6 +55,10 @@ schemars         = { version = "1", features = ["derive"], optional = true }
 tokio            = { version = "1", features = ["rt"], optional = true }
 xtask-mcp-macros = { path = "../xtask-mcp-macros", optional = true }
 
+# The radio HIL runner stops probe-rs with SIGTERM.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 pretty_assertions = "1.2.0"
 tempfile = "3"

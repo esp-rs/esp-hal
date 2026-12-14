@@ -28,32 +28,18 @@
 //! registers for both the `PRO CPU` and `APP CPU`. The implementation uses the
 //! `gpio` peripheral to access the appropriate registers.
 
-#[rustfmt::skip]
+// Each SAR_TOUCH_OUTn / SAR_TOUCH_THRESn register holds two touch pads, and the arrays start at
+// SAR_TOUCH_OUT1 / SAR_TOUCH_THRES1.
 macro_rules! touch_out_reg {
-    ($regs:expr, 0) => { $regs.sar_touch_out1() };
-    ($regs:expr, 1) => { $regs.sar_touch_out1() };
-    ($regs:expr, 2) => { $regs.sar_touch_out2() };
-    ($regs:expr, 3) => { $regs.sar_touch_out2() };
-    ($regs:expr, 4) => { $regs.sar_touch_out3() };
-    ($regs:expr, 5) => { $regs.sar_touch_out3() };
-    ($regs:expr, 6) => { $regs.sar_touch_out4() };
-    ($regs:expr, 7) => { $regs.sar_touch_out4() };
-    ($regs:expr, 8) => { $regs.sar_touch_out5() };
-    ($regs:expr, 9) => { $regs.sar_touch_out5() };
+    ($regs:expr, $touch_num:tt) => {
+        $regs.sar_touch_out($touch_num / 2)
+    };
 }
 
-#[rustfmt::skip]
 macro_rules! touch_thres_reg {
-    ($regs:expr, 0) => { $regs.sar_touch_thres1() };
-    ($regs:expr, 1) => { $regs.sar_touch_thres1() };
-    ($regs:expr, 2) => { $regs.sar_touch_thres2() };
-    ($regs:expr, 3) => { $regs.sar_touch_thres2() };
-    ($regs:expr, 4) => { $regs.sar_touch_thres3() };
-    ($regs:expr, 5) => { $regs.sar_touch_thres3() };
-    ($regs:expr, 6) => { $regs.sar_touch_thres4() };
-    ($regs:expr, 7) => { $regs.sar_touch_thres4() };
-    ($regs:expr, 8) => { $regs.sar_touch_thres5() };
-    ($regs:expr, 9) => { $regs.sar_touch_thres5() };
+    ($regs:expr, $touch_num:tt) => {
+        $regs.sar_touch_thres($touch_num / 2)
+    };
 }
 
 #[rustfmt::skip]

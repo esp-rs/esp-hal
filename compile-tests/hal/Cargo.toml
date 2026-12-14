@@ -7,13 +7,13 @@ publish = false
 # Pins track the current lines. bump_crate_version rewrites this file only;
 # ble_*/wifi_* stay on the minor they were frozen at.
 [dependencies]
-esp-hal = { version = "1.2" }
-esp-backtrace = { version = "0.20", features = [
+esp-hal = { version = "1.3" }
+esp-backtrace = { version = "0.21", features = [
     "panic-handler",
     "println",
 ] }
-esp-bootloader-esp-idf = { version = "0.6" }
-esp-println = { version = "0.18" }
+esp-bootloader-esp-idf = { version = "0.7" }
+esp-println = { version = "0.19" }
 
 [profile.release]
 debug            = true

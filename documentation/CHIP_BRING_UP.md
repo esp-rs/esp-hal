@@ -47,12 +47,22 @@ generated from its configuration. See `esp-bootloader-esp-idf/ld/README.md`.
 
 ### `memory.x`
 
-First, determine the source of truth for memory mappings. For example, using `esp32c6` as a reference, you will see the following definition:
+`memory.x` does not hardcode the start of the DRAM and the bounds of the memory that the
+bootloader uses. The build script of `esp-bootloader-esp-idf` fills them in:
+
+- `${DRAM_START}` is the start of the `dram` range in the chip's `soc.toml` in `esp-metadata`.
+- `${RECLAIMED_MEMORY_START}` and `${RECLAIMED_MEMORY_END}` come from `reclaimed_memory()` in
+  `esp-bootloader-esp-idf/build.rs`. Add your chip there.
+
+For example, `esp32c6` uses these definitions:
 ```
-RAM : ORIGIN = 0x40800000 , LENGTH = 0x6E610
+RAM : ORIGIN = ${DRAM_START}, LENGTH = ${RECLAIMED_MEMORY_START} - ${DRAM_START}
+dram2_seg ( RW ) : ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 ```
 
-In `ESP-IDF` (preferably `master` or the `latest` release), search for `6E610` — it is unique enough to find relevant matches. The search will lead to:
+For `esp32c6`, `${DRAM_START}` is `0x40800000` and `${RECLAIMED_MEMORY_START}` is `0x4086E610`, so the
+length of `RAM` is `0x6E610`. In `ESP-IDF` (preferably `master` or the `latest` release), search for
+`6E610`. It is unique enough to find relevant matches. The search will lead to:
 
 - `components/bootloader/subproject/main/ld/esp32c6/bootloader.ld.in`
 - `components/esp_system/ld/esp32c6/memory.ld.in`
@@ -67,12 +77,12 @@ Inside `memory.ld.in`, you will find:
 #define FLASH_SEG_OFFSET      (CONFIG_SECURE_TEE_IROM_SIZE + CONFIG_SECURE_TEE_DROM_SIZE)
 #endif // CONFIG_SECURE_ENABLE_TEE
 
-#define SRAM_SEG_START       0x4086E610  /* 2nd stage bootloader iram_loader_seg start address */
+#define SRAM_SEG_END       0x4086E610  /* 2nd stage bootloader iram_loader_seg start address */
 #define SRAM_SEG_SIZE      SRAM_SEG_END - SRAM_SEG_START
 ```
 
-Here, `SRAM_SEG_START` corresponds to our `ORIGIN`, and `LENGTH` is `SRAM_SEG_END` - `SRAM_SEG_START`.
-Now look up the corresponding definitions for your new chip.
+Here, `SRAM_SEG_START` corresponds to `${DRAM_START}`, and `SRAM_SEG_END` is the start of the
+reclaimed memory. Now look up the corresponding definitions for your new chip.
 
 As an example, in `memory.ld.in` for C5:
 
@@ -89,14 +99,14 @@ As an example, in `memory.ld.in` for C5:
 ```
 
 This means:
-- `ORIGIN = 0x40800000`
-- `LENGTH = 0x4084E5A0 - 0x40800000 = 0x4E5A0`
+- The `dram` range in `soc.toml` starts at `0x40800000`.
+- The reclaimed memory starts at `0x4084E5A0`.
 
-To verify correctness, search for the `bootloader_iram_loader_seg_start ==` assertion. It should match ORIGIN + LENGTH.
+To verify correctness, search for the `bootloader_iram_loader_seg_start ==` assertion. It should match the start of the reclaimed memory.
 
-Next, update the `dram2_seg` length formula. You need the value of `SOC_ROM_STACK_START` from ESP-IDF. For C5, this value is `0x4085e5a0`. The final definition becomes:
-```
-    dram2_seg ( RW )       : ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x4085e5a0 - (ORIGIN(RAM) + LENGTH(RAM))
+The reclaimed memory ends at `SOC_ROM_STACK_START` from ESP-IDF. For C5, this value is `0x4085e5a0`. The entry in `reclaimed_memory()` becomes:
+```rust
+Chip::Esp32c5 => 0x4084_E5A0..0x4085_E5A0,
 ```
 
 ---
@@ -178,10 +188,9 @@ symbols = [
 # [device.soc]
   
 memory_map = { ranges = [
-{ name = "dram", start = <FILL_FROM_MEMORY.X>, end = <FILL_FROM_MEMORY.X> },
-# start should be `iram_loader_seg_start` counted from https://github.com/espressif/esp-idf/blob/d66ebb8/components/bootloader/subproject/main/ld/esp32c5/bootloader.ld#L32 or ORIGIN + LENGTH of RAM from memory.x. 
-# End is `SOC_ROM_STACK_START` from `IDF` or lookup for `PRO CPU stack` address range in bootloader.ld.in for the given chip
-{ name = "dram2_uninit", start = 0, end = 1 }, # TODO
+# `SOC_DRAM_LOW` and `SOC_DRAM_HIGH` from `components/soc/<CHIP>/include/soc/soc.h` in ESP-IDF.
+# `memory.x` uses `start` as `${DRAM_START}`.
+{ name = "dram", start = <SOC_DRAM_LOW>, end = <SOC_DRAM_HIGH> },
 ] }
 
   

@@ -21,6 +21,7 @@ mod tests {
         let (field, mask, sign_bit) = cfg_select! {
             esp32s31 => (esp_hal::efuse::SYS_DATA_PART1_4, 0x3ff, 9),
             esp32p4 => (esp_hal::efuse::TEMPERATURE_SENSOR, 0x3ff, 9),
+            esp32h4 => (esp_hal::efuse::TEMP_CALIB, 0x3ff, 9),
             any(esp32c5, esp32c61) => (esp_hal::efuse::TEMPERATURE_SENSOR, 0xffff, 8),
             _ => (esp_hal::efuse::TEMP_CALIB, 0xffff, 8),
         };

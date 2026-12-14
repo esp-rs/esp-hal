@@ -36,8 +36,6 @@ has_apb_frequency_reduction = true
 
 memory_map = { ranges = [
     { name = "dram", start = 0x4080_0000, end = 0x4086_0000 },
-    # start address from correct bootloader commit: https://github.com/espressif/esp-idf/blob/d66ebb8/components/bootloader/subproject/main/ld/esp32c5/bootloader.ld#L32
-    { name = "dram2_uninit", start = 0x4084_E5A0, end = 0x4085_E5A0 },
     { name = "irom", start = 0x4200_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x4200_0000, end = 0x4400_0000 },
 ] }
@@ -111,7 +109,7 @@ peripherals = [
     { name = "SHA", interrupts = { peri = "SHA" } },
     { name = "SLC" },
     # { name = "SLCHOST" }, TODO: add PAC manually later
-    { name = "SPI0" },
+    { name = "SPI0", clock_group = "MSPI" },
     { name = "SPI1" },
     { name = "SPI2", interrupts = { peri = "SPI2" }, stable = true, clock_group = "SPI" },
     { name = "SYSTEM", pac = "PCR" },
@@ -371,8 +369,8 @@ support_status = "partial"
 channel_count = 4
 
 [device.lp_uart]
-support_status = { status = "not_supported", issue = 5155 }
-ram_size = 32
+support_status = { status = "partial", issue = 6745 }
+ram_size = 16
 
 [device.lp_i2c_master]
 support_status = { status = "partial", issue = 6766 }
@@ -408,6 +406,7 @@ requires_fast_cpu = true
 [device.phy]
 support_status = "partial"
 combo_module = false
+hw_freq_hop = true
 
 # ## Miscellaneous
 [device.systimer]
@@ -469,6 +468,7 @@ cpu_retention = "software"
 modem_retention = "regdma"
 regdma_list_count = 5
 regdma_link_configurable = true
+modem_state_reject_bit = 16
 cpu_retention_frame = "clic"
 supports_top_power_down = true
 
@@ -476,7 +476,7 @@ supports_top_power_down = true
 support_status = { status = "not_supported", issue = 5167 }
 
 [device.hmac]
-support_status = { status = "not_supported", issue = 5166 }
+support_status = { status = "partial", issue = 6759 }
 
 [device.ecdsa]
 support_status = { status = "not_supported", issue = 5444 }
@@ -509,6 +509,7 @@ support_status = { status = "partial", issue = 6758 }
 
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "quad"
 extmem_origin = 0x42000000
 has_timing_tuning = true
 

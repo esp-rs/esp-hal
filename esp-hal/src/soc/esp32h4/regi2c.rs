@@ -73,7 +73,11 @@ define_regi2c! {
         }
     }
     master: REGI2C_BBTOP(0x67, 0) {}
-    master: REGI2C_PERIF(0x69, 0) {}
+    master: REGI2C_PERIF(0x69, 0) {
+        reg: I2C_SAR_REG6(6) {
+            field: I2C_SARADC_TSENS_DAC(3..0)
+        }
+    }
     master: REGI2C_DCDC(0x6d, 0) {
         reg: I2C_DCDC_REG1(1) {
             field: I2C_DCDC_XPD_TRX(7..7)
