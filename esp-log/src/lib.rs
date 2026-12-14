@@ -32,7 +32,8 @@
 //!
 //! With the `log-04` feature, [`init`] filters records at build time from the `ESP_LOG`
 //! environment variable, similar to `RUST_LOG` (no regular expressions), for example
-//! `warn,my_crate::foo=info,my_crate::foo::bar=debug`. Without `ESP_LOG` nothing is logged.
+//! `warn,my_crate::foo=info,my_crate::foo::bar=debug`. Without `ESP_LOG` the level is `info`;
+//! `ESP_LOG=off` disables logging.
 //! [`init_with_level`] ignores `ESP_LOG` and uses a single maximum level instead.
 //!
 //! ## Panics
