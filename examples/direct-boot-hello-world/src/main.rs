@@ -5,8 +5,8 @@
 //!
 //! After a few seconds the chip enters deep sleep and wakes up again, so every other boot is a
 //! deep-sleep wakeup. Initialized RTC fast memory statics are loaded from flash after any other
-//! reset, and keep their values over deep sleep. esp-hal has no sleep support for the ESP32-H21
-//! yet, so that chip stays awake.
+//! reset, and keep their values over deep sleep. Chips without deep sleep support in esp-hal stay
+//! awake.
 
 //% CHIP_FILTER: !esp32 && !esp32s2
 
@@ -19,7 +19,7 @@ use core::{
 };
 
 use esp_backtrace as _;
-#[cfg(not(feature = "esp32h21"))]
+#[cfg(feature = "deep-sleep")]
 use esp_hal::rtc_cntl::sleep::{LowPower, RtcSleepConfig};
 use esp_hal::{
     handler,
@@ -130,12 +130,12 @@ fn main() -> ! {
         while now.elapsed() < Duration::from_millis(5000) {}
     }
 
-    #[cfg(feature = "esp32h21")]
+    #[cfg(not(feature = "deep-sleep"))]
     loop {
         core::hint::spin_loop();
     }
 
-    #[cfg(not(feature = "esp32h21"))]
+    #[cfg(feature = "deep-sleep")]
     {
         log::info!("Entering deep sleep for 5 seconds");
         let mut lpwr = LowPower::new(peripherals.LPWR);

@@ -544,6 +544,9 @@ macro_rules! property {
     ("rom.has_recovery_bootloader") => {
         false
     };
+    ("rom.configures_pma") => {
+        true
+    };
     ("soc.cpu_has_branch_predictor") => {
         true
     };

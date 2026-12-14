@@ -12,7 +12,6 @@ use core::arch::asm;
 
 const EN: u32 = 1 << 0;
 const X: u32 = 1 << 2;
-#[cfg(not(esp32h21))]
 const W: u32 = 1 << 3;
 const R: u32 = 1 << 4;
 const L: u32 = 1 << 29;
@@ -20,11 +19,11 @@ const TOR: u32 = 0x4000_0000;
 const NAPOT: u32 = 0xC000_0000;
 
 const NONE: u32 = L | EN;
-#[cfg(any(esp32c5, esp32h21, esp32h4, esp32s31))]
+#[allow(unused)]
 const RX: u32 = L | EN | R | X;
-#[cfg(esp32s31)]
+#[allow(unused)]
 const RW: u32 = L | EN | R | W;
-#[cfg(not(esp32h21))]
+#[allow(unused)]
 const RWX: u32 = L | EN | R | W | X;
 
 const fn tor(addr: u32) -> u32 {

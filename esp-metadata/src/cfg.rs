@@ -1276,6 +1276,9 @@ driver_configs![
                 /// bootloader fails to load. ESP-IDF: `SOC_RECOVERY_BOOTLOADER_SUPPORTED`.
                 #[serde(default)]
                 has_recovery_bootloader: bool,
+                /// The ROM leaves PMA entries enabled, which a 2nd-stage bootloader must replace.
+                #[serde(default)]
+                configures_pma: bool,
             }
         },
         SocProperties {

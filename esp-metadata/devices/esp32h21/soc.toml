@@ -22,6 +22,9 @@ support_status = "not_supported"
 has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
+configures_pma = true
+
+bootloader_offset = 0x0
 
 [device.soc]
 cpu_has_csr_pc = true
@@ -146,9 +149,7 @@ wdt_has_conf_update = true
 [device.adc]
 support_status = "not_supported"
 controller = "digital"
-# The TRM documents four channels (GPIO1..=GPIO4). esp-idf's adc_channel.h also maps a fifth
-# channel to GPIO5.
-channel_count = 4
+channel_count = 5
 pcr_clock = true
 pcr_sar_clk_div = true
 line_calibration = true
@@ -230,10 +231,6 @@ supports_enhanced_security = true
 [device.gpio]
 support_status = { status = "partial", issue = 6758 }
 # {include gpio.toml}
-
-[device.lp_io]
-support_status = "not_supported"
-version = "esp32h2"
 
 [device.dedicated_gpio]
 version = "riscv_v1"
@@ -367,9 +364,7 @@ ext1_version = 2
 wakeup_sources = {
     Ext1 = 1,
     Gpio = 2,
-    WifiBeacon = 3,
     Timer = 4,
-    Wifi = 5,
     Uart0 = 6,
     Uart1 = 7,
     Bt = 10,

@@ -184,6 +184,18 @@ macro_rules! property {
     ("rom.no_libgcc") => {
         false
     };
+    ("rom.bootloader_offset") => {
+        0
+    };
+    ("rom.bootloader_offset", str) => {
+        stringify!(0)
+    };
+    ("rom.has_recovery_bootloader") => {
+        false
+    };
+    ("rom.configures_pma") => {
+        true
+    };
     ("soc.cpu_has_branch_predictor") => {
         false
     };
@@ -3338,6 +3350,7 @@ macro_rules! for_each_analog_function {
         _for_each_inner_analog_function!((ADC1_CH1, GPIO2));
         _for_each_inner_analog_function!((ADC1_CH2, GPIO3));
         _for_each_inner_analog_function!((ADC1_CH3, GPIO4));
+        _for_each_inner_analog_function!((ADC1_CH4, GPIO5));
         _for_each_inner_analog_function!((ZCD0, GPIO6));
         _for_each_inner_analog_function!((ZCD1, GPIO7));
         _for_each_inner_analog_function!((XTAL_32K_N, GPIO10));
@@ -3348,14 +3361,15 @@ macro_rules! for_each_analog_function {
         _for_each_inner_analog_function!(((ADC1_CH1, ADCn_CHm, 1, 1), GPIO2));
         _for_each_inner_analog_function!(((ADC1_CH2, ADCn_CHm, 1, 2), GPIO3));
         _for_each_inner_analog_function!(((ADC1_CH3, ADCn_CHm, 1, 3), GPIO4));
+        _for_each_inner_analog_function!(((ADC1_CH4, ADCn_CHm, 1, 4), GPIO5));
         _for_each_inner_analog_function!(((ZCD0, ZCDn, 0), GPIO6));
         _for_each_inner_analog_function!(((ZCD1, ZCDn, 1), GPIO7));
         _for_each_inner_analog_function!((all(ADC1_CH0, GPIO1), (ADC1_CH1, GPIO2),
-        (ADC1_CH2, GPIO3), (ADC1_CH3, GPIO4), (ZCD0, GPIO6), (ZCD1, GPIO7), (XTAL_32K_N,
-        GPIO10), (XTAL_32K_P, GPIO11), (USJ_DM, GPIO17), (USJ_DP, GPIO18)));
-        _for_each_inner_analog_function!((ADCn_CHm((ADC1_CH0, ADCn_CHm, 1, 0), GPIO1),
-        ((ADC1_CH1, ADCn_CHm, 1, 1), GPIO2), ((ADC1_CH2, ADCn_CHm, 1, 2), GPIO3),
-        ((ADC1_CH3, ADCn_CHm, 1, 3), GPIO4)));
+        (ADC1_CH2, GPIO3), (ADC1_CH3, GPIO4), (ADC1_CH4, GPIO5), (ZCD0, GPIO6), (ZCD1,
+        GPIO7), (XTAL_32K_N, GPIO10), (XTAL_32K_P, GPIO11), (USJ_DM, GPIO17), (USJ_DP,
+        GPIO18))); _for_each_inner_analog_function!((ADCn_CHm((ADC1_CH0, ADCn_CHm, 1, 0),
+        GPIO1), ((ADC1_CH1, ADCn_CHm, 1, 1), GPIO2), ((ADC1_CH2, ADCn_CHm, 1, 2), GPIO3),
+        ((ADC1_CH3, ADCn_CHm, 1, 3), GPIO4), ((ADC1_CH4, ADCn_CHm, 1, 4), GPIO5)));
         _for_each_inner_analog_function!((ZCDn((ZCD0, ZCDn, 0), GPIO6), ((ZCD1, ZCDn, 1),
         GPIO7)));
     };
@@ -3538,6 +3552,9 @@ macro_rules! gpio_for_signal {
     };
     (ADC1_CH3 $(, $_fallback:literal)?) => {
         "GPIO4"
+    };
+    (ADC1_CH4 $(, $_fallback:literal)?) => {
+        "GPIO5"
     };
     (LP_GPIO0 $(, $_fallback:literal)?) => {
         "GPIO5"

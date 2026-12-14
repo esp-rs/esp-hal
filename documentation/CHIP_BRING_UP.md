@@ -241,7 +241,7 @@ In `rtc_cntl/mod.rs`, ensure watchdog-related functionality (`feed()`, `wakeup_c
 
 Add the chip feature to `esp-alloc`, `esp-backtrace`, `esp-bootloader-esp-idf`, `esp-log`, `esp-println`, `esp-rom-sys`, `esp-rtos`, `esp-storage` and `esp-sync`. In most of them a feature is enough. Chip-specific code is in `esp-println` (`src/lib.rs`), `esp-storage` (`src/mmu.rs`) and `esp-rom-sys` (`src/rom/mod.rs`). Verify these values against ESP-IDF.
 
-`esp-bootloader-direct-boot` is optional. Copy its feature and `ld/<chip>/` from the reference chip. If the ROM leaves PMA entries enabled (see ESP-IDF's `cpu_region_protect.c`), add the chip to `rom_pma` in `build.rs` and to `src/riscv/pma.rs`. Otherwise the chip hangs at the first `#[ram]` function.
+`esp-bootloader-direct-boot` is optional. Copy its feature and `ld/<chip>/` from the reference chip. If the ROM leaves PMA entries enabled (see ESP-IDF's `cpu_region_protect.c`), set `configures_pma = true` in the chip's `[device.rom]` metadata and add the chip to `src/riscv/pma.rs`. Otherwise the chip hangs at the first `#[ram]` function.
 
 ## Examples And Tests
 
