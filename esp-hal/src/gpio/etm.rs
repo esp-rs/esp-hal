@@ -24,7 +24,6 @@
 //! ```rust, no_run
 //! # {before_snippet}
 //! # use esp_hal::gpio::etm::Channels;
-//! # use esp_hal::etm::Etm;
 //! # use esp_hal::gpio::etm::InputConfig;
 //! # use esp_hal::gpio::etm::OutputConfig;
 //! # use esp_hal::gpio::Pull;
