@@ -24,7 +24,7 @@ const PARK_TIMEOUT: Duration = Duration::from_secs(30);
 const APP_OFFSET: &str = "0x10000";
 const APP_HEADER_LENGTH: &str = "0x1000";
 
-/// Runs the serial test `name` on `chip` `repeat` times. Skips it if no UART bridge has the chip.
+/// Runs the serial test `name` on `chip` `repeat` times.
 ///
 /// `elf` builds the test only once a bridge is found.
 pub fn run_test(
@@ -35,26 +35,16 @@ pub fn run_test(
 ) -> Result<()> {
     log::info!("Running serial test '{name}' for '{chip}'");
     let result = crate::detect::uart_port_of(chip).and_then(|port| {
-        let Some(port) = port else {
-            return Ok(false);
-        };
         let elf = elf()?;
         let result = (0..repeat).try_for_each(|_| run(&elf, chip, &port));
         park(chip, &port);
-        result.map(|()| true)
+        result
     });
-    match result {
-        Ok(true) => log::info!("Serial test '{name}' passed"),
-        Ok(false) => log::warn!(
-            "Serial test '{name}' skipped, no UART bridge has the {chip}. Connect its UART port, \
-             or set ESPFLASH_PORT."
-        ),
-        Err(error) => {
-            log::error!("Serial test '{name}' failed: {error:#}");
-            return Err(error);
-        }
+    match &result {
+        Ok(()) => log::info!("Serial test '{name}' passed"),
+        Err(error) => log::error!("Serial test '{name}' failed: {error:#}"),
     }
-    Ok(())
+    result
 }
 
 /// Flashes and starts the test, prints its log, and returns its result.

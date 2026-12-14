@@ -241,7 +241,7 @@ fn main() -> ! {
 
 xtask runs the serial tests after the probe-rs tests, with espflash 4.5 or newer on `PATH` (4.7 for
 the ESP32-C61, ESP32-H4 and ESP32-S31). It uses the UART bridge in `ESPFLASH_PORT`, else the one
-that has the chip, and skips the test if there is none. After each test, xtask erases the app, so
+that has the chip, and fails the test if there is none. After each test, xtask erases the app, so
 that the chip is awake for the next probe-rs test.
 
 Ctrl+C does not stop espflash. Outside Linux, stop an espflash that outlives xtask yourself.

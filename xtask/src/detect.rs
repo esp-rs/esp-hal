@@ -35,9 +35,9 @@ pub fn rescan_with_espflash() -> Result<Option<Chip>> {
     pick_connected(identify(espflash_ports()))
 }
 
-/// Returns `ESPFLASH_PORT`, else the UART bridge that has `chip`, and sets `ESPFLASH_PORT` to it.
-/// Fails without espflash, or if `ESPFLASH_PORT` is a USB-Serial-JTAG port.
-pub fn uart_port_of(chip: Chip) -> Result<Option<String>> {
+/// Returns `ESPFLASH_PORT`, else the UART bridge that has `chip`. Fails without espflash, if
+/// `ESPFLASH_PORT` is a USB-Serial-JTAG port, or if not exactly one UART bridge has `chip`.
+pub fn uart_port_of(chip: Chip) -> Result<String> {
     let ports = list_ports().context("The serial tests need espflash")?;
     if let Ok(port) = std::env::var("ESPFLASH_PORT")
         && !port.is_empty()
@@ -55,7 +55,7 @@ pub fn uart_port_of(chip: Chip) -> Result<Option<String>> {
                  ESPFLASH_PORT to the UART bridge of the {chip}."
             );
         }
-        return Ok(Some(port));
+        return Ok(port);
     }
 
     let bridges = ports
@@ -72,12 +72,14 @@ pub fn uart_port_of(chip: Chip) -> Result<Option<String>> {
         Some(ConnectedDevice {
             via: Connection::Serial(port),
             ..
-        }) => Ok(Some(port)),
+        }) => Ok(port),
         Some(_) => unreachable!("espflash only finds serial ports"),
         None if found > 1 => {
             anyhow::bail!("{found} UART bridges have a {chip}. Set ESPFLASH_PORT to one of them.")
         }
-        None => Ok(None),
+        None => anyhow::bail!(
+            "No UART bridge has the {chip}. Connect its UART port, or set ESPFLASH_PORT."
+        ),
     }
 }
 
