@@ -1398,6 +1398,21 @@ mod lp_timekeeping {
             "RTC only advanced by {:?}",
             rtc_duration
         );
+
+        // Each gap spans several RTC ticks on every chip, so each read must be newer than the
+        // previous one. The varying gap moves the read across the slow-clock period.
+        let mut seed = 1u32;
+        let mut previous = rtc.time_since_power_up();
+        for _ in 0..2000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let gap = Duration::from_micros(50 + (seed >> 28) as u64);
+            let start = Instant::now();
+            while start.elapsed() < gap {}
+
+            let now = rtc.time_since_power_up();
+            assert!(now > previous, "stale RTC read: {:?}", now);
+            previous = now;
+        }
     }
 }
 
