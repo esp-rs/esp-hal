@@ -64,6 +64,18 @@ pub(crate) fn minor_chip_version() -> u8 {
     super::read_field_le(WAFER_VERSION_MINOR)
 }
 
+/// Returns the `RECOVERY_BOOTLOADER_FLASH_SECTOR` eFuse value, which is split into six fields.
+///
+/// See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/hal/esp32p4/include/hal/efuse_ll.h#L117-L126>.
+pub(crate) fn recovery_bootloader_sector() -> u16 {
+    (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_11_11) << 11)
+        | (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_8_10) << 8)
+        | (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_7_7) << 7)
+        | (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_3_6) << 3)
+        | (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_2_2) << 2)
+        | super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_0_1)
+}
+
 #[derive(Debug, Clone, Copy, strum::FromRepr)]
 #[repr(u32)]
 pub(crate) enum EfuseBlock {

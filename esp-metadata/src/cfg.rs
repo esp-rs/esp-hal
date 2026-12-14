@@ -1261,6 +1261,13 @@ driver_configs![
                 has_md5_mbedtls: bool,
                 #[serde(default)]
                 no_libgcc: bool,
+                /// Flash offset of the 2nd-stage bootloader that the ROM loads.
+                /// ESP-IDF: `ESP_ROM_BOOTLOADER_OFFSET_FLASH`.
+                bootloader_offset: u32,
+                /// The ROM loads the recovery bootloader at the offset in eFuse when the primary
+                /// bootloader fails to load. ESP-IDF: `SOC_RECOVERY_BOOTLOADER_SUPPORTED`.
+                #[serde(default)]
+                has_recovery_bootloader: bool,
             }
         },
         SocProperties {

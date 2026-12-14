@@ -320,6 +320,21 @@ pub fn chip_revision() -> ChipRevision {
     }
 }
 
+/// Returns the flash offset of the recovery bootloader.
+///
+/// The ROM loads the recovery bootloader when the primary bootloader does not load. Returns `None`
+/// when the `RECOVERY_BOOTLOADER_FLASH_SECTOR` eFuse disables the recovery bootloader.
+///
+/// See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/hal/efuse_hal.c#L61-L74>.
+#[cfg(rom_has_recovery_bootloader)]
+#[instability::unstable]
+pub fn recovery_bootloader_offset() -> Option<u32> {
+    const FLASH_SECTOR_SIZE: u32 = 0x1000;
+    // 0 and 0xFFF (all 12 bits set) disable the recovery bootloader.
+    let sector = u32::from(recovery_bootloader_sector());
+    (sector != 0 && sector != 0xFFF).then_some(sector * FLASH_SECTOR_SIZE)
+}
+
 #[doc_replace]
 /// Represents the hardware revision.
 ///

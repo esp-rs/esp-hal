@@ -23,6 +23,8 @@ has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
 
+bootloader_offset = 0x1000
+
 [device.soc]
 multi_core_enabled = true
 

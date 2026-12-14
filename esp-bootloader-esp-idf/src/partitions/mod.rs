@@ -10,7 +10,7 @@
 /// Maximum length of a partition table.
 pub const PARTITION_TABLE_MAX_LEN: usize = 0xC00;
 
-const PARTITION_TABLE_OFFSET: u32 =
+pub(crate) const PARTITION_TABLE_OFFSET: u32 =
     esp_config::esp_config_int!(u32, "ESP_BOOTLOADER_ESP_IDF_CONFIG_PARTITION_TABLE_OFFSET");
 
 const RAW_ENTRY_LEN: usize = 32;
@@ -23,6 +23,8 @@ mod region;
 mod table;
 mod types;
 
+#[cfg(recovery_bootloader)]
+pub(crate) use self::image::verify_bootloader_image;
 pub use self::{
     entry::PartitionEntry,
     region::{AutoFlashRegion, EncryptedFlashRegion, FlashRegion},
