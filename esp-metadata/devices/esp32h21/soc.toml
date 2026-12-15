@@ -428,6 +428,7 @@ phy_pads = ["USJ"]
 
 [device.etm]
 support_status = "not_supported"
+channel_count = 50
 
 [device.io_mux]
 support_status = "not_supported"
