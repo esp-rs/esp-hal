@@ -6,15 +6,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let chip = Chip::from_cargo_feature()?;
     chip.define_cfgs();
 
-    // The ROM of these chips leaves PMA entries enabled that the 2nd-stage bootloader replaces.
-    println!("cargo::rustc-check-cfg=cfg(rom_pma)");
-    if matches!(
-        chip,
-        Chip::Esp32c5 | Chip::Esp32c61 | Chip::Esp32h4 | Chip::Esp32p4 | Chip::Esp32s31
-    ) {
-        println!("cargo::rustc-cfg=rom_pma");
-    }
-
     emit_linker_scripts(chip)
 }
 

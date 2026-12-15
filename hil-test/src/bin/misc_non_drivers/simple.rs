@@ -156,6 +156,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(flash_driver_supported)]
     fn test_crc_rom_function(ctx: Context) {
         hil_test::init_logger!(ctx.p);
         let crc = esp_bootloader_esp_idf::Crc32ForTesting::new();
