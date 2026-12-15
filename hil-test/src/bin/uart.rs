@@ -167,7 +167,7 @@ mod tests {
         let fastest_clock_source = cfg_select! {
             esp32c2 => ClockSource::PllF40m,
             any(esp32c5, esp32c6, esp32c61, esp32p4, esp32s31) => ClockSource::PllF80m,
-            any(esp32h2, esp32h4) => ClockSource::PllF48m,
+            any(esp32h2, esp32h21, esp32h4) => ClockSource::PllF48m,
             _ => ClockSource::Apb,
         };
 
@@ -1551,17 +1551,42 @@ mod lp_uart {
 
         // A write to a full TX FIFO stalls the CPU bus. At 9600 baud, one byte takes about 1 ms.
         uart.change_baud(&Config::default().with_baudrate(9600));
-        let start = Instant::now();
-        let written = uart.write(MESSAGE).unwrap();
-        let elapsed = start.elapsed();
+        // The first pass fills the instruction cache, so only the second one is timed.
+        let mut elapsed = Duration::ZERO;
+        for _ in 0..2 {
+            let start = Instant::now();
+            let written = uart.write(MESSAGE).unwrap();
+            elapsed = start.elapsed();
+            uart.flush().unwrap();
+            let mut received = [0; MESSAGE.len()];
+            assert_eq!(uart.read(&mut received).unwrap(), written);
+            assert_eq!(&received[..written], &MESSAGE[..written]);
+        }
         assert!(
             elapsed < Duration::from_micros(500),
             "write took {:?}",
             elapsed
         );
-        uart.flush().unwrap();
-        let mut received = [0; MESSAGE.len()];
-        assert_eq!(uart.read(&mut received).unwrap(), written);
-        assert_eq!(&received[..written], &MESSAGE[..written]);
+    }
+
+    #[test]
+    fn baud_rate_sets_frame_time(p: Peripherals) {
+        let config = Config::default().with_baudrate(9600);
+        let mut uart = LpUart::new(p.LP_UART, config, p.GPIO5, p.GPIO4);
+
+        // 16 frames of 10 bits at 9600 baud take 16.7 ms. The first pass fills the instruction
+        // cache, so only the second one is timed.
+        let mut elapsed = Duration::ZERO;
+        for _ in 0..2 {
+            let start = Instant::now();
+            assert_eq!(uart.write(&[0x55; 16]).unwrap(), 16);
+            uart.flush().unwrap();
+            elapsed = start.elapsed();
+        }
+        assert!(
+            elapsed > Duration::from_millis(16) && elapsed < Duration::from_millis(18),
+            "16 bytes took {:?}",
+            elapsed
+        );
     }
 }

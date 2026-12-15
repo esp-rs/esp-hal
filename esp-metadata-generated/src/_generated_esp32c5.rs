@@ -529,6 +529,9 @@ macro_rules! property {
     ("sleep.regdma_list_count") => {
         5
     };
+    ("sleep.modem_state_reject_bit") => {
+        16
+    };
     ("sleep.idle_frequency_scaling") => {
         true
     };
@@ -615,6 +618,18 @@ macro_rules! property {
     };
     ("rom.no_libgcc") => {
         false
+    };
+    ("rom.bootloader_offset") => {
+        8192
+    };
+    ("rom.bootloader_offset", str) => {
+        stringify!(8192)
+    };
+    ("rom.has_recovery_bootloader") => {
+        true
+    };
+    ("rom.configures_pma") => {
+        true
     };
     ("soc.cpu_has_branch_predictor") => {
         true

@@ -5,7 +5,7 @@
 //! without using a stack, sets up the stack, runs [`early_init`] (which loads RTC memory) and
 //! continues with `_start` of riscv-rt.
 
-#[cfg(rom_pma)]
+#[cfg(rom_configures_pma)]
 mod pma;
 
 // The ROM leaves the L2 cache split it booted with. The RAM sections are linked for the split
@@ -83,7 +83,7 @@ extern "C" fn early_init() {
     #[cfg(esp32p4)]
     cache::sync_copied_sections();
 
-    #[cfg(rom_pma)]
+    #[cfg(rom_configures_pma)]
     pma::configure();
 }
 

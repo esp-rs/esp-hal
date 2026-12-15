@@ -371,6 +371,15 @@ of the package that contains the test or example, not the default features of it
 //% DEFAULT-FEATURES: false
 ```
 
+### `//% SERIAL-TEST`
+
+Set to `true` to run a HIL test with espflash over UART instead of probe-rs, and to enable the
+`serial-test` feature of `hil-test`. See [Serial tests](../hil-test/README.md#serial-tests).
+
+```
+//% SERIAL-TEST: true
+```
+
 ### Working with multiple metadata configurations
 
 Processing a file will create one configuration, or however many names (that is, the list of

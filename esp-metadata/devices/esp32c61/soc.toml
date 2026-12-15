@@ -21,6 +21,10 @@ support_status = { status = "partial", issue = 6757 }
 has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
+configures_pma = true
+
+bootloader_offset       = 0x0
+has_recovery_bootloader = true
 
 [device.soc]
 cpu_has_branch_predictor = true
@@ -219,6 +223,7 @@ support_status = { status = "not_supported", issue = 5418 }
 
 [device.etm]
 support_status = { status = "not_supported", issue = 5419 }
+channel_count = 50
 
 [device.lp_timer]
 
@@ -247,6 +252,7 @@ wakeup_sources = {
 cpu_retention = "software"
 modem_retention = "regdma"
 regdma_list_count = 4
+modem_state_reject_bit = 16
 cpu_retention_frame = "clic"
 supports_top_power_down = true
 

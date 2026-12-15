@@ -1,7 +1,7 @@
 INCLUDE exception.x
 
 SECTIONS {
-  .rotext_dummy (NOLOAD) :
+  .rotext_dummy (${ROM_GAP_TYPE}) :
   {
     /* This dummy section represents the .rodata section within ROTEXT.
     * Since the same physical memory is mapped to both DROM and IROM,

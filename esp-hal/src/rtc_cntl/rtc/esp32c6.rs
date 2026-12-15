@@ -615,8 +615,10 @@ impl HpSystemInit {
         power.xtal.set_xpd_xtal(true);
 
         let mut clock = SystemClockParam {
-            icg_func: 0,
-            icg_apb: 0,
+            // The SARADC clocks stay on, because the PHY link powers the temperature sensor up in
+            // the modem state.
+            icg_func: 1 << 20,
+            icg_apb: 1 << 9,
             ..SystemClockParam::default()
         };
         clock.icg_modem.set_code(ICG_MODEM_CODE_MODEM);

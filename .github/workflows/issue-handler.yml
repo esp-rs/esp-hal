@@ -28,6 +28,7 @@ jobs:
               [/\besp32[-_ ]?c6\b/i, "chip:esp32c6"],
               [/\besp32[-_ ]?c61\b/i, "chip:esp32c61"],
               [/\besp32[-_ ]?h2\b/i, "chip:esp32h2"],
+              [/\besp32[-_ ]?h21\b/i, "chip:esp32h21"],
               [/\besp32[-_ ]?h4\b/i, "chip:esp32h4"],
               [/\besp32[-_ ]?p4\b/i, "chip:esp32p4"],
               [/\besp32[-_ ]?s2\b/i, "chip:esp32s2"],

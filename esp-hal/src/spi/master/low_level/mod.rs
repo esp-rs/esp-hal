@@ -218,10 +218,9 @@ impl Driver {
 
         crate::soc::clocks::ClockTree::with(|clocks| {
             #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-            self.info.clock_instance.configure_function_clock(
-                clocks,
-                crate::soc::clocks::SpiFunctionClockConfig::default(),
-            );
+            self.info
+                .clock_instance
+                .configure_function_clock(clocks, super::ClockSource::default());
             self.info.clock_instance.request_function_clock(clocks);
 
             self.regs().user().modify(|_, w| {

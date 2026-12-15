@@ -553,6 +553,18 @@ macro_rules! property {
     ("rom.no_libgcc") => {
         false
     };
+    ("rom.bootloader_offset") => {
+        0
+    };
+    ("rom.bootloader_offset", str) => {
+        stringify!(0)
+    };
+    ("rom.has_recovery_bootloader") => {
+        false
+    };
+    ("rom.configures_pma") => {
+        false
+    };
     ("soc.cpu_has_branch_predictor") => {
         false
     };

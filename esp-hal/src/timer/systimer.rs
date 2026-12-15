@@ -189,14 +189,14 @@ impl<'d> SystemTimer<'d> {
         // FIXME: this requires a critical section. We can probably do better, if we can formulate
         // invariants well.
         cfg_select! {
-            esp32c5 => {
+            any(esp32c5, esp32h4) => {
                 // Assuming SYSTIMER runs from XTAL, the hardware always runs at 16 MHz.
                 16_000_000
             }
             _ => {
                 cfg_select! {
                     esp32s2 => crate::soc::clocks::apb_clk_frequency() as u64,
-                    any(esp32h2, esp32h4) => (crate::soc::clocks::xtal_clk_frequency() / 2) as u64,
+                    any(esp32h2, esp32h21) => (crate::soc::clocks::xtal_clk_frequency() / 2) as u64,
                     _ => (crate::soc::clocks::xtal_clk_frequency() * 10 / 25) as u64,
                 }
             }
@@ -664,18 +664,16 @@ impl super::Timer for Alarm<'_> {
         } else {
             // Target mode
 
+            let v = self.unit.read_count();
+
             // The counters/comparators are 52-bits wide (except on ESP32-S2,
-            // which is 64-bits), so we must ensure that the provided value
+            // which is 64-bits), so we must ensure that the target value
             // is not too wide:
-            #[cfg(not(esp32s2))]
-            if (ticks & !SystemTimer::BIT_MASK) != 0 {
+            if ticks > SystemTimer::BIT_MASK - v {
                 return Err(Error::InvalidTimeout);
             }
 
-            let v = self.unit.read_count();
-            let t = v + ticks;
-
-            self.set_target(t);
+            self.set_target(v + ticks);
         }
 
         Ok(())
@@ -807,14 +805,13 @@ pub mod etm {
     //! # {before_snippet}
     //! # use esp_hal::timer::systimer::{etm::Event, SystemTimer};
     //! # use esp_hal::timer::PeriodicTimer;
-    //! # use esp_hal::etm::Etm;
+    //! # use esp_hal::etm::Channel;
     //! # use esp_hal::gpio::{
     //! #     etm::{Channels, OutputConfig},
     //! #     Level,
     //! #     Pull,
     //! # };
     //! let syst = SystemTimer::new(peripherals.SYSTIMER);
-    //! let etm = Etm::new(peripherals.ETM);
     //! let gpio_ext = Channels::new(peripherals.GPIO_SD);
     //! let alarm0 = syst.alarm0;
     //! let mut led = peripherals.GPIO1;
@@ -829,7 +826,7 @@ pub mod etm {
     //!     },
     //! );
     //!
-    //! let _configured_etm_channel = etm.channel0.setup(&timer_event, &led_task);
+    //! let _configured_etm_channel = Channel::new(peripherals.ETM_CH0).setup(&timer_event, &led_task);
     //!
     //! let timer = PeriodicTimer::new(alarm0);
     //! // configure the timer as usual

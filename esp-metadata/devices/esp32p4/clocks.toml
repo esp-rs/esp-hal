@@ -19,9 +19,6 @@ system_clocks = { clock_tree = [
     { name = "PLL_F160M", type = "generic", output = "SPLL_CLK / 3"  },
     { name = "PLL_F240M", type = "generic", output = "SPLL_CLK / 2"  },
 
-    # Virtual clock node for peripherals that can be sourced from SPLL but have a 160MHz max constraint.
-    { name = "SPLL_D3_CLOCK", type = "generic", output = "SPLL_CLK / 3" },
-
     {
         name = "IOMUX_FUNCTION_CLOCK", type = "generic", output = "source / (div_num + 1)", always_on = true,
         params = {
@@ -167,13 +164,17 @@ system_clocks = { clock_tree = [
       ],
     },
     { group = "SPI", clocks = [
-        { name = "FUNCTION_CLOCK", type = "mux", variants = [
+        # The source goes through two dividers: `hs_clk_div_num` gives the timing tuning clock (at
+        # most 160 MHz), then `mst_clk_div_num` gives the functional clock (at most 80 MHz) that
+        # the SPI divides into SCLK. This node models `hs_clk_div_num`; `mst_clk_div_num` is kept at
+        # 0, as ESP-IDF does when timing tuning is unused, so both clocks run at this frequency.
+        { name = "FUNCTION_CLOCK", type = "generic", output = "sclk / (div_num + 1)", reject = "sclk / (div_num + 1) > 80_000_000", params = { sclk = [
             { name = "XTAL",    outputs = "XTAL_CLK" },
             { name = "RC_FAST", outputs = "RC_FAST_CLK" },
             # { name = "SDIO_PLL0", outputs = "SDIO_PLL0_CLK" },
             # { name = "APLL", outputs = "APLL_CLK" },
-            { name = "SPLL",    outputs = "SPLL_D3_CLOCK", default = true },
-        ] },
+            { name = "SPLL",    outputs = "SPLL_CLK", default = true },
+        ], div_num = "0 .. 0x100" } },
     ] },
     { group = "I2S",
       presets = {

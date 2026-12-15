@@ -145,6 +145,12 @@ macro_rules! property {
     ("uart.has_sclk_enable") => {
         true
     };
+    ("lp_uart.ram_size") => {
+        16
+    };
+    ("lp_uart.ram_size", str) => {
+        stringify!(16)
+    };
     ("uhci.combined_uart_selector_field") => {
         true
     };
@@ -601,6 +607,9 @@ macro_rules! property {
     ("sleep.regdma_list_count") => {
         5
     };
+    ("sleep.modem_state_reject_bit") => {
+        24
+    };
     ("sleep.idle_frequency_scaling") => {
         true
     };
@@ -687,6 +696,18 @@ macro_rules! property {
     };
     ("rom.no_libgcc") => {
         false
+    };
+    ("rom.bootloader_offset") => {
+        8192
+    };
+    ("rom.bootloader_offset", str) => {
+        stringify!(8192)
+    };
+    ("rom.has_recovery_bootloader") => {
+        true
+    };
+    ("rom.configures_pma") => {
+        true
     };
     ("soc.cpu_has_branch_predictor") => {
         true
@@ -815,10 +836,13 @@ macro_rules! property {
         ::soc::clocks::TimgWdtClockConfig::PllF80m, crate
         ::soc::clocks::TimgWdtClockConfig::RcFastClk]
     };
-    ("clock_tree.spi.function_clock") => {
-        [crate ::soc::clocks::SpiFunctionClockConfig::Bbpll, crate
-        ::soc::clocks::SpiFunctionClockConfig::Xtal, crate
-        ::soc::clocks::SpiFunctionClockConfig::RcFast]
+    ("clock_tree.spi.function_clock.sclk") => {
+        [crate ::soc::clocks::SpiFunctionClockSclk::Bbpll, crate
+        ::soc::clocks::SpiFunctionClockSclk::Xtal, crate
+        ::soc::clocks::SpiFunctionClockSclk::RcFast]
+    };
+    ("clock_tree.spi.function_clock.div_num") => {
+        (0, 255)
     };
     ("clock_tree.i2c.function_clock.sclk") => {
         [crate ::soc::clocks::I2cFunctionClockSclk::Xtal, crate
@@ -1964,12 +1988,6 @@ macro_rules! for_each_sw_interrupt {
 /// // PLL_F240M
 ///
 /// fn enable_pll_f240m_impl(_clocks: &mut ClockTree, _en: bool) {
-///     todo!()
-/// }
-///
-/// // BBPLL_D3_CLOCK
-///
-/// fn enable_bbpll_d3_clock_impl(_clocks: &mut ClockTree, _en: bool) {
 ///     todo!()
 /// }
 ///
@@ -3143,17 +3161,46 @@ macro_rules! define_clock_tree_types {
             /// Selects `XTAL_CLK`.
             XtalClk,
         }
-        /// The list of clock signals that the `SPI2_FUNCTION_CLOCK` multiplexer can output.
         #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
         #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-        pub enum SpiFunctionClockConfig {
+        pub enum SpiFunctionClockSclk {
             #[default]
-            /// Selects `BBPLL_D3_CLOCK`.
+            /// Selects `BBPLL_CLK`.
             Bbpll,
             /// Selects `XTAL_CLK`.
             Xtal,
             /// Selects `RC_FAST_CLK`.
             RcFast,
+        }
+        /// Configures the `SPI2_FUNCTION_CLOCK` clock node.
+        ///
+        /// The output is calculated as `OUTPUT = sclk / (div_num + 1)`.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+        pub struct SpiFunctionClockConfig {
+            sclk: SpiFunctionClockSclk,
+            div_num: u32,
+        }
+        impl SpiFunctionClockConfig {
+            /// Creates a new configuration for the FUNCTION_CLOCK clock node.
+            ///
+            /// ## Panics
+            ///
+            /// Panics if the div_num value is outside the
+            /// valid range (0 ..= 255).
+            pub const fn new(sclk: SpiFunctionClockSclk, div_num: u32) -> Self {
+                ::core::assert!(
+                    div_num <= 255,
+                    "`SPI2_FUNCTION_CLOCK` div_num must be between 0 and 255 (inclusive)."
+                );
+                Self { sclk, div_num }
+            }
+            pub fn sclk(self) -> SpiFunctionClockSclk {
+                self.sclk
+            }
+            pub fn div_num(self) -> u32 {
+                self.div_num as u32
+            }
         }
         /// The list of clock signals that the `TIMG0_FUNCTION_CLOCK` multiplexer can output.
         #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -3335,7 +3382,6 @@ macro_rules! define_clock_tree_types {
             pub(crate) pll_f120m_refcount: u32,
             pub(crate) pll_f160m_refcount: u32,
             pub(crate) pll_f240m_refcount: u32,
-            pub(crate) bbpll_d3_clock_refcount: u32,
             pub(crate) pll_f25m_refcount: u32,
             pub(crate) pll_f50m_refcount: u32,
             pub(crate) xtal_d2_clk_refcount: u32,
@@ -3602,7 +3648,6 @@ macro_rules! define_clock_tree_types {
                 pll_f120m_refcount: 0,
                 pll_f160m_refcount: 0,
                 pll_f240m_refcount: 0,
-                bbpll_d3_clock_refcount: 0,
                 pll_f25m_refcount: 0,
                 pll_f50m_refcount: 0,
                 xtal_d2_clk_refcount: 0,
@@ -3757,10 +3802,6 @@ macro_rules! define_clock_tree_types {
         }
         /// Returns the clock source that `PLL_F240M` currently runs on.
         pub fn pll_f240m_root_source(clocks: &mut ClockTree) -> Option<ClockSource> {
-            bbpll_clk_root_source(clocks)
-        }
-        /// Returns the clock source that `BBPLL_D3_CLOCK` currently runs on.
-        pub fn bbpll_d3_clock_root_source(clocks: &mut ClockTree) -> Option<ClockSource> {
             bbpll_clk_root_source(clocks)
         }
         /// Returns the clock source that `PLL_F25M` currently runs on.
@@ -4180,29 +4221,6 @@ macro_rules! define_clock_tree_types {
             (bbpll_clk_frequency() / 2)
         }
         pub fn pll_f240m_source_frequency() -> u32 {
-            bbpll_clk_frequency()
-        }
-        pub fn request_bbpll_d3_clock(clocks: &mut ClockTree) {
-            trace!("Requesting BBPLL_D3_CLOCK");
-            if increment_reference_count(&mut clocks.bbpll_d3_clock_refcount) {
-                trace!("Enabling BBPLL_D3_CLOCK");
-                request_bbpll_clk(clocks);
-                enable_bbpll_d3_clock_impl(clocks, true);
-            }
-        }
-        pub fn release_bbpll_d3_clock(clocks: &mut ClockTree) {
-            trace!("Releasing BBPLL_D3_CLOCK");
-            if decrement_reference_count(&mut clocks.bbpll_d3_clock_refcount) {
-                trace!("Disabling BBPLL_D3_CLOCK");
-                enable_bbpll_d3_clock_impl(clocks, false);
-                release_bbpll_clk(clocks);
-            }
-        }
-        #[inline(always)]
-        pub fn bbpll_d3_clock_frequency() -> u32 {
-            (bbpll_clk_frequency() / 3)
-        }
-        pub fn bbpll_d3_clock_source_frequency() -> u32 {
             bbpll_clk_frequency()
         }
         pub fn request_pll_f25m(clocks: &mut ClockTree) {
@@ -5523,24 +5541,34 @@ macro_rules! define_clock_tree_types {
             pub fn configure_function_clock(
                 self,
                 clocks: &mut ClockTree,
-                new_selector: SpiFunctionClockConfig,
+                config: SpiFunctionClockConfig,
             ) {
-                let old_selector = clocks.spi_function_clock[self as usize].replace(new_selector);
+                assert!(
+                    !((match config.sclk {
+                        SpiFunctionClockSclk::Bbpll => bbpll_clk_frequency(),
+                        SpiFunctionClockSclk::Xtal => xtal_clk_frequency(),
+                        SpiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
+                    } / (config.div_num() + 1))
+                        > 80000000),
+                    "Invalid `SPI2_FUNCTION_CLOCK` configuration: `sclk / (div_num + 1) > \
+                     80_000_000`"
+                );
+                let old_config = clocks.spi_function_clock[self as usize].replace(config);
                 refresh_spi_function_clock_downstream(clocks, self);
                 let active = clocks.spi_function_clock_refcount[self as usize] > 0;
                 if active {
-                    match new_selector {
-                        SpiFunctionClockConfig::Bbpll => request_bbpll_d3_clock(clocks),
-                        SpiFunctionClockConfig::Xtal => request_xtal_clk(clocks),
-                        SpiFunctionClockConfig::RcFast => request_rc_fast_clk(clocks),
+                    match config.sclk {
+                        SpiFunctionClockSclk::Bbpll => request_bbpll_clk(clocks),
+                        SpiFunctionClockSclk::Xtal => request_xtal_clk(clocks),
+                        SpiFunctionClockSclk::RcFast => request_rc_fast_clk(clocks),
                     }
                 }
-                self.configure_function_clock_impl(clocks, old_selector, new_selector);
-                if active && let Some(old_selector) = old_selector {
-                    match old_selector {
-                        SpiFunctionClockConfig::Bbpll => release_bbpll_d3_clock(clocks),
-                        SpiFunctionClockConfig::Xtal => release_xtal_clk(clocks),
-                        SpiFunctionClockConfig::RcFast => release_rc_fast_clk(clocks),
+                self.configure_function_clock_impl(clocks, old_config, config);
+                if active && let Some(old_config) = old_config {
+                    match old_config.sclk {
+                        SpiFunctionClockSclk::Bbpll => release_bbpll_clk(clocks),
+                        SpiFunctionClockSclk::Xtal => release_xtal_clk(clocks),
+                        SpiFunctionClockSclk::RcFast => release_rc_fast_clk(clocks),
                     }
                 }
             }
@@ -5555,10 +5583,10 @@ macro_rules! define_clock_tree_types {
                 if increment_reference_count(&mut clocks.spi_function_clock_refcount[self as usize])
                 {
                     trace!("Enabling {:?}::FUNCTION_CLOCK", self);
-                    match unwrap!(clocks.spi_function_clock[self as usize]) {
-                        SpiFunctionClockConfig::Bbpll => request_bbpll_d3_clock(clocks),
-                        SpiFunctionClockConfig::Xtal => request_xtal_clk(clocks),
-                        SpiFunctionClockConfig::RcFast => request_rc_fast_clk(clocks),
+                    match unwrap!(clocks.spi_function_clock[self as usize]).sclk {
+                        SpiFunctionClockSclk::Bbpll => request_bbpll_clk(clocks),
+                        SpiFunctionClockSclk::Xtal => request_xtal_clk(clocks),
+                        SpiFunctionClockSclk::RcFast => request_rc_fast_clk(clocks),
                     }
                     self.enable_function_clock_impl(clocks, true);
                 }
@@ -5569,27 +5597,31 @@ macro_rules! define_clock_tree_types {
                 {
                     trace!("Disabling {:?}::FUNCTION_CLOCK", self);
                     self.enable_function_clock_impl(clocks, false);
-                    match unwrap!(clocks.spi_function_clock[self as usize]) {
-                        SpiFunctionClockConfig::Bbpll => release_bbpll_d3_clock(clocks),
-                        SpiFunctionClockConfig::Xtal => release_xtal_clk(clocks),
-                        SpiFunctionClockConfig::RcFast => release_rc_fast_clk(clocks),
+                    match unwrap!(clocks.spi_function_clock[self as usize]).sclk {
+                        SpiFunctionClockSclk::Bbpll => release_bbpll_clk(clocks),
+                        SpiFunctionClockSclk::Xtal => release_xtal_clk(clocks),
+                        SpiFunctionClockSclk::RcFast => release_rc_fast_clk(clocks),
                     }
                 }
             }
             pub fn function_clock_config_frequency(config: SpiFunctionClockConfig) -> u32 {
-                match config {
-                    SpiFunctionClockConfig::Bbpll => bbpll_d3_clock_frequency(),
-                    SpiFunctionClockConfig::Xtal => xtal_clk_frequency(),
-                    SpiFunctionClockConfig::RcFast => rc_fast_clk_frequency(),
-                }
+                (match config.sclk {
+                    SpiFunctionClockSclk::Bbpll => bbpll_clk_frequency(),
+                    SpiFunctionClockSclk::Xtal => xtal_clk_frequency(),
+                    SpiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
+                } / (config.div_num() + 1))
             }
             #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 SPI_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
             }
-            pub fn function_clock_source_frequency(source: SpiFunctionClockConfig) -> u32 {
-                Self::function_clock_config_frequency(source)
+            pub fn function_clock_source_frequency(sclk: SpiFunctionClockSclk) -> u32 {
+                match sclk {
+                    SpiFunctionClockSclk::Bbpll => bbpll_clk_frequency(),
+                    SpiFunctionClockSclk::Xtal => xtal_clk_frequency(),
+                    SpiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
+                }
             }
         }
         impl TimgInstance {
@@ -7869,9 +7901,11 @@ macro_rules! for_each_peripheral {
         #[doc = "LP_SYS peripheral singleton"] LP_SYS <= LP_SYS() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "LP_TEE peripheral singleton"]
         LP_TEE <= LP_TEE() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
-        "LP_WDT peripheral singleton"] LP_WDT <= LP_WDT() (unstable)));
-        _for_each_inner_peripheral!((@ peri_type #[doc = "LPWR peripheral singleton"]
-        LPWR <= PMU() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
+        "LP_UART peripheral singleton"] LP_UART <= LP_UART() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "LP_WDT peripheral singleton"]
+        LP_WDT <= LP_WDT() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
+        "LPWR peripheral singleton"] LPWR <= PMU() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc =
         "MEM_MONITOR peripheral singleton"] MEM_MONITOR <= MEM_MONITOR0() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc =
         "MODEM_LPCON peripheral singleton"] MODEM_LPCON <= MODEM_LPCON() (unstable)));
@@ -8088,6 +8122,7 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((LP_PERI(unstable)));
         _for_each_inner_peripheral!((LP_SYS(unstable)));
         _for_each_inner_peripheral!((LP_TEE(unstable)));
+        _for_each_inner_peripheral!((LP_UART(unstable)));
         _for_each_inner_peripheral!((LP_WDT(unstable)));
         _for_each_inner_peripheral!((LPWR(unstable)));
         _for_each_inner_peripheral!((MEM_MONITOR(unstable)));
@@ -8448,9 +8483,10 @@ macro_rules! for_each_peripheral {
         (@ peri_type #[doc = "LP_PERI peripheral singleton"] LP_PERI <= LP_PERICLKRST()
         (unstable)), (@ peri_type #[doc = "LP_SYS peripheral singleton"] LP_SYS <=
         LP_SYS() (unstable)), (@ peri_type #[doc = "LP_TEE peripheral singleton"] LP_TEE
-        <= LP_TEE() (unstable)), (@ peri_type #[doc = "LP_WDT peripheral singleton"]
-        LP_WDT <= LP_WDT() (unstable)), (@ peri_type #[doc = "LPWR peripheral singleton"]
-        LPWR <= PMU() (unstable)), (@ peri_type #[doc =
+        <= LP_TEE() (unstable)), (@ peri_type #[doc = "LP_UART peripheral singleton"]
+        LP_UART <= LP_UART() (unstable)), (@ peri_type #[doc =
+        "LP_WDT peripheral singleton"] LP_WDT <= LP_WDT() (unstable)), (@ peri_type #[doc
+        = "LPWR peripheral singleton"] LPWR <= PMU() (unstable)), (@ peri_type #[doc =
         "MEM_MONITOR peripheral singleton"] MEM_MONITOR <= MEM_MONITOR0() (unstable)), (@
         peri_type #[doc = "MODEM_LPCON peripheral singleton"] MODEM_LPCON <=
         MODEM_LPCON() (unstable)), (@ peri_type #[doc =
@@ -8569,7 +8605,7 @@ macro_rules! for_each_peripheral {
         (IO_MUX(unstable)), (JPEG(unstable)), (LCD_CAM(unstable)),
         (LP_AON_CLK_RST(unstable)), (LP_APM(unstable)), (LP_GPIO(unstable)),
         (LP_IO_MUX(unstable)), (LP_PERI(unstable)), (LP_SYS(unstable)),
-        (LP_TEE(unstable)), (LP_WDT(unstable)), (LPWR(unstable)),
+        (LP_TEE(unstable)), (LP_UART(unstable)), (LP_WDT(unstable)), (LPWR(unstable)),
         (MEM_MONITOR(unstable)), (MODEM_LPCON(unstable)), (MODEM_SYSCON(unstable)),
         (PARL_IO(unstable)), (PAU(unstable)), (PCNT(unstable)), (PCNT1(unstable)),
         (PMU(unstable)), (PPA(unstable)), (RTC_TIMER(unstable)), (RNG(unstable)),

@@ -21,6 +21,8 @@ support_status = { status = "partial", issue = 6757 }
 has_crc_le  = true
 has_md5_bsd = true
 
+bootloader_offset = 0x1000
+
 [device.soc]
 memory_map = { ranges = [
     { name = "dram", start = 0x3FFB_0000, end = 0x4000_0000 },

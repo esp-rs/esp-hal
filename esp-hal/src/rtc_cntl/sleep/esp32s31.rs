@@ -274,6 +274,11 @@ impl PowerSleepConfig {
         PMU::regs()
             .hp_sleep_xtal()
             .modify(|_, w| w.hp_sleep_xpd_xtal().bit(self.hp_sys.xtal.xpd_xtal()));
+        // Light sleep can enter the modem state, which must power the CPU domain as the sleep does.
+        PMU::regs().hp_modem_dig_power().modify(|_, w| {
+            w.hp_modem_pd_hp_cpu_pd_en()
+                .bit(self.hp_sys.dig_power.hp_cpu_pd_en())
+        });
 
         set_memory_power_on_mask(!dslp);
 

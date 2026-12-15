@@ -1,15 +1,16 @@
 //! Low-power UART
 
+#[cfg(not(lp_io_has_gpio_matrix))]
+use crate::gpio::lp_io::LpFunction;
 use crate::{
-    gpio::{
-        InputPin,
-        LpPin,
-        OutputPin,
-        lp_io::{LpFunction, low_level},
-    },
-    peripherals::{LP_CLKRST, LP_PERI, LP_UART, LPWR},
+    gpio::{InputPin, LpPin, OutputPin, lp_io::low_level},
+    peripherals::LP_UART,
     uart::{DataBits, Parity, RxError, StopBits, TxError},
 };
+
+#[cfg_attr(esp32p4, path = "lp_uart/ll_esp32p4.rs")]
+#[cfg_attr(esp32s31, path = "lp_uart/ll_esp32s31.rs")]
+mod ll;
 
 const FIFO_SIZE: u16 = property!("lp_uart.ram_size");
 
@@ -110,7 +111,10 @@ pub enum ClockSource {
     /// RC_FAST_CLK clock source
     RcFast,
 
-    /// XTAL_D2 clock source
+    #[doc = cfg_select! {
+        esp32s31 => "XTAL clock source",
+        _ => "XTAL_D2 clock source",
+    }]
     #[default]
     Xtal,
 }
@@ -135,12 +139,7 @@ impl LpUart {
         rx.connect_rx();
         tx.connect_tx();
 
-        LP_PERI::regs()
-            .clk_en()
-            .modify(|_, w| w.lp_uart_ck_en().set_bit());
-        let reset_en = LP_PERI::regs().reset_en();
-        reset_en.modify(|_, w| w.lp_uart_reset_en().set_bit());
-        reset_en.modify(|_, w| w.lp_uart_reset_en().clear_bit());
+        ll::enable_and_reset();
 
         let mut me = Self { uart };
         let uart = me.uart.register_block();
@@ -161,14 +160,6 @@ impl LpUart {
             .modify(|_, w| unsafe { w.tx_idle_num().bits(0) });
         // Disable hw-flow control
         uart.hwfc_conf().modify(|_, w| w.rx_flow_en().clear_bit());
-
-        // Get source clock frequency
-        // default == SOC_MOD_CLK_RTC_FAST == 2
-
-        // LPWR.lpperi.lp_uart_clk_sel = 0;
-        LPWR::regs()
-            .lpperi()
-            .modify(|_, w| w.lp_uart_clk_sel().clear_bit());
 
         // Override protocol parameters from the configuration
         // uart_hal_set_baudrate(&hal, cfg->uart_proto_cfg.baud_rate, sclk_freq);
@@ -371,17 +362,7 @@ impl LpUart {
     }
 
     fn change_baud_internal(&mut self, config: &Config) {
-        let clk = match config.clock_source {
-            ClockSource::RcFast => crate::soc::clocks::rc_fast_clk_frequency(),
-            ClockSource::Xtal => crate::soc::clocks::xtal_d2_clk_frequency(),
-        };
-
-        LP_CLKRST::regs().lpperi().modify(|_, w| {
-            w.lp_uart_clk_sel().bit(match config.clock_source {
-                ClockSource::RcFast => false,
-                ClockSource::Xtal => true,
-            })
-        });
+        let clk = ll::configure_clock(config.clock_source, config.baudrate);
         self.uart.register_block().clk_conf().modify(|_, w| {
             w.rx_sclk_en().set_bit();
             w.tx_sclk_en().set_bit()

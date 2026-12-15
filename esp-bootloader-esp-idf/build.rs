@@ -44,6 +44,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo::rustc-cfg=flash_apis");
     }
 
+    // Host tests run the bootloader update logic on a mock.
+    println!("cargo::rustc-check-cfg=cfg(recovery_bootloader)");
+    let recovery_bootloader = match chip {
+        None => true,
+        Some(chip) => flash_apis && chip.contains("rom_has_recovery_bootloader"),
+    };
+    if recovery_bootloader {
+        println!("cargo::rustc-cfg=recovery_bootloader");
+    }
+
     // emit config
     println!("cargo:rerun-if-changed=./esp_config.yml");
     let cfg_yaml = std::fs::read_to_string("./esp_config.yml")
@@ -78,6 +88,17 @@ fn emit_linker_scripts(chip: Chip) -> Result<(), Box<dyn Error>> {
         .string("RECLAIMED_MEMORY_START", format!("{:#X}", reclaimed.start))
         .string("RECLAIMED_MEMORY_END", format!("{:#X}", reclaimed.end));
     if chip.is_xtensa() {
+        // A gap section in front of `.text` must not be writable, or GNU ld puts it into one RWX
+        // segment with `.text`. GNU ld gives an empty `NOLOAD` section write permission. Only
+        // `READONLY` drops it, and LLD does not know that keyword. LLD already makes an empty
+        // `NOLOAD` section read-only.
+        let rom_gap_type = if links_with_lld() {
+            "NOLOAD"
+        } else {
+            "READONLY"
+        };
+        renderer.string("ROM_GAP_TYPE", rom_gap_type);
+
         let (irtc, drtc) = if chip == Chip::Esp32s3 {
             ("rtc_fast_seg", "rtc_fast_seg")
         } else {
@@ -104,6 +125,36 @@ fn emit_linker_scripts(chip: Chip) -> Result<(), Box<dyn Error>> {
     renderer.render_dir(format!("ld/{}", chip.name()), &out)?;
 
     Ok(())
+}
+
+/// Returns whether an Xtensa application links with LLD rather than GNU ld.
+///
+/// `-C linker` and `-C linker-flavor` in the rustflags win over the `linker` from Cargo's
+/// configuration. Without either, the Xtensa targets link with GNU ld via GCC.
+fn links_with_lld() -> bool {
+    let rustflags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
+
+    let mut linker = env::var("RUSTC_LINKER").ok();
+    let mut flavor = None;
+    for flag in rustflags
+        .split('\x1f')
+        .map(|flag| flag.strip_prefix("-C").unwrap_or(flag))
+    {
+        if let Some(value) = flag.strip_prefix("linker=") {
+            linker = Some(value.to_string());
+        } else if let Some(value) = flag.strip_prefix("linker-flavor=") {
+            flavor = Some(value.to_string());
+        }
+    }
+
+    if let Some(flavor) = flavor {
+        return flavor.contains("lld");
+    }
+    linker.is_some_and(|linker| {
+        PathBuf::from(linker)
+            .file_stem()
+            .is_some_and(|stem| stem.to_string_lossy().contains("lld"))
+    })
 }
 
 /// Returns the RAM that the 2nd-stage bootloader uses, and that the application can reclaim after
@@ -133,6 +184,10 @@ fn reclaimed_memory(chip: Chip) -> Range<u32> {
         Chip::Esp32c61 => 0x4083_E670..0x4084_E670,
         // See <https://github.com/espressif/esp-idf/blob/03414a15508036c8fc0f51642aed7a264e9527df/components/esp_system/ld/esp32h2/memory.ld.in#L26>.
         Chip::Esp32h2 => 0x4083_EFD0..0x4084_FEE0,
+        // Ends at the ROM .bss and .data that the ROM keeps using.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/esp_system/ld/esp32h21/memory.ld.in#L20>.
+        // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32h21/bootloader.memory.ld.in#L12-L16>.
+        Chip::Esp32h21 => 0x4083_BA78..0x4084_FEE0,
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/bootloader/subproject/main/ld/esp32h4/bootloader.memory.ld.in#L26-L35>.
         // See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/soc/esp32h4/include/soc/soc.h#L196>.
         Chip::Esp32h4 => 0x4084_F350..0x4085_D350,

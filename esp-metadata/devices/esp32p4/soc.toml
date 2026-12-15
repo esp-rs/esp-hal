@@ -22,6 +22,10 @@ support_status = { status = "partial", issue = 6757 }
 has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
+configures_pma = true
+
+bootloader_offset       = 0x2000
+has_recovery_bootloader = true
 
 [device.interrupts]
 support_status = "partial"
@@ -74,6 +78,7 @@ peripherals = [
     { name = "LP_GPIO" },
     { name = "LP_IO_MUX" },
     { name = "LP_PERI" },
+    { name = "LP_UART" },
     { name = "RTC_TIMER", pac = "LP_TIMER" },
     { name = "LP_WDT" },
     { name = "LPWR", pac = "LP_SYS" },
@@ -324,6 +329,7 @@ support_status = { status = "partial", issue = 6769 }
 
 [device.etm]
 support_status = "not_supported"
+channel_count = 50
 [device.hmac]
 support_status = { status = "partial", issue = 6759 }
 [device.i2c_slave]
@@ -398,7 +404,7 @@ version = "lp_i2c"
 fifo_size = 16
 
 [device.lp_uart]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6745 }
 ram_size = 16
 
 [device.mcpwm]

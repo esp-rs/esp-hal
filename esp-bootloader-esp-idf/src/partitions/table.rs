@@ -9,7 +9,7 @@ use super::{
 };
 use crate::flash::FlashAccess;
 
-const ENTRY_MAGIC: u16 = 0x50aa;
+pub(super) const ENTRY_MAGIC: u16 = 0x50aa;
 #[cfg(feature = "validation")]
 const MD5_MAGIC: u16 = 0xebeb;
 
