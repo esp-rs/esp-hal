@@ -668,6 +668,31 @@ mod lp_i2c {
     }
 
     #[test]
+    #[cfg(lp_i2c_master_version = "lp_i2c")]
+    fn repeated_nacks_report_ack_error(mut i2c: LpI2c<'static>) {
+        let mut buf = [0u8; 1];
+        for hz in [50_000, 100_000] {
+            i2c.apply_config(&Config::default().with_frequency(Rate::from_hz(hz)))
+                .unwrap();
+            for _ in 0..20 {
+                assert_eq!(
+                    i2c.write(super::NON_EXISTENT_ADDRESS, 0x00, &[]),
+                    Err(Error::AckCheckFailed)
+                );
+            }
+            for _ in 0..10 {
+                assert_eq!(
+                    i2c.read(super::NON_EXISTENT_ADDRESS, 0x00, &mut buf),
+                    Err(Error::AckCheckFailed)
+                );
+            }
+        }
+        let regs = LP_I2C0::regs();
+        assert!(regs.sr().read().bus_busy().bit_is_clear());
+        assert!(regs.int_raw().read().trans_complete().bit_is_clear());
+    }
+
+    #[test]
     fn empty_write_reaches_bus(mut i2c: LpI2c<'static>) {
         assert_eq!(
             i2c.write(super::NON_EXISTENT_ADDRESS, 0x10, &[]),

@@ -451,6 +451,9 @@ impl<'d> LpI2c<'d> {
             let interrupts = self.regs().int_raw().read();
 
             if interrupts.nack().bit_is_set() {
+                // Hardware issues a STOP automatically after a NACK; wait for it to finish so
+                // the next transfer does not reset the FSM mid-STOP or see a late trans_complete.
+                self.wait_for_stop();
                 break Err(Error::AckCheckFailed);
             } else if interrupts.arbitration_lost().bit_is_set() {
                 break Err(Error::ArbitrationLost);
@@ -459,9 +462,10 @@ impl<'d> LpI2c<'d> {
                 || interrupts.scl_main_st_to().bit_is_set()
             {
                 break Err(Error::TimeOut);
-            } else if interrupts.trans_complete().bit_is_set()
-                || interrupts.end_detect().bit_is_set()
-            {
+            } else if interrupts.trans_complete().bit_is_set() {
+                self.wait_for_stop();
+                break Ok(());
+            } else if interrupts.end_detect().bit_is_set() {
                 break Ok(());
             }
         };
@@ -469,6 +473,23 @@ impl<'d> LpI2c<'d> {
         self.clear_interrupts();
 
         result
+    }
+
+    fn wait_for_stop(&self) {
+        let regs = self.regs();
+        loop {
+            let interrupts = regs.int_raw().read();
+            let bus_busy = regs.sr().read().bus_busy().bit_is_set();
+
+            if (interrupts.trans_complete().bit_is_set() && !bus_busy)
+                || interrupts.arbitration_lost().bit_is_set()
+                || interrupts.time_out().bit_is_set()
+                || interrupts.scl_st_to().bit_is_set()
+                || interrupts.scl_main_st_to().bit_is_set()
+            {
+                break;
+            }
+        }
     }
 
     fn clear_interrupts(&self) {
