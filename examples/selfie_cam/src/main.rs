@@ -24,7 +24,6 @@ use esp_hal::{
     i2c::master::{Config as I2cConfig, I2c},
     jpeg::Encoder,
     lcd_cam::LcdCam,
-    ram,
     system::Stack,
     time::Rate,
     timer::timg::TimerGroup,
@@ -153,7 +152,7 @@ async fn main(spawner: Spawner) -> ! {
 
     esp_log::init_uart!(peripherals);
 
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
+    esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
     esp_alloc::heap_allocator!(size: 128 * 1024);
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
 

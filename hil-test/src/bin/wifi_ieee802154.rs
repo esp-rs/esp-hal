@@ -12,7 +12,7 @@ extern crate alloc;
 
 #[embedded_test::tests(default_timeout = 6)]
 mod tests {
-    use esp_hal::{clock::CpuClock, peripherals::Peripherals, ram, timer::timg::TimerGroup};
+    use esp_hal::{clock::CpuClock, peripherals::Peripherals, timer::timg::TimerGroup};
     use esp_radio::{
         ieee802154::{Ieee802154, Ieee802154Error},
         wifi::{WifiController, WifiError},
@@ -20,7 +20,7 @@ mod tests {
 
     #[init]
     fn init() -> Peripherals {
-        esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
+        esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
         esp_alloc::heap_allocator!(size: 48 * 1024);
 
         let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());

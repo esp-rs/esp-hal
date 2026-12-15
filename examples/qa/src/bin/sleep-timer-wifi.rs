@@ -12,7 +12,6 @@ use esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
 use esp_hal::{
     delay::Delay,
     main,
-    ram,
     rtc_cntl::{
         SocResetReason,
         reset_reason,
@@ -40,7 +39,7 @@ async fn main(_spawner: Spawner) -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
     esp_log::init_uart!(peripherals);
 
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
+    esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: RECLAIMED_MEMORY_SIZE);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0);

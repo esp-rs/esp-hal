@@ -11,7 +11,7 @@ use core::marker::PhantomData;
 
 use esp_alloc as _;
 use esp_backtrace as _;
-use esp_hal::{clock::CpuClock, delay::Delay, ram, time::Duration, timer::timg::TimerGroup};
+use esp_hal::{clock::CpuClock, delay::Delay, time::Duration, timer::timg::TimerGroup};
 use ieee80211::{
     common::{CapabilitiesInformation, FCFFlags},
     element_chain,
@@ -34,7 +34,7 @@ async fn main(_spawner: embassy_executor::Spawner) -> ! {
 
     esp_log::init_uart!(peripherals);
 
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
+    esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
     esp_alloc::heap_allocator!(size: 36 * 1024);
 
     let delay = Delay::new();
