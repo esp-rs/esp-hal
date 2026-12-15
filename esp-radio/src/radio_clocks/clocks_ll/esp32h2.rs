@@ -23,6 +23,8 @@ fn ble_ieee802154_clock_enable(en: bool) {
         w.clk_fe_32m_en().bit(en);
         w.clk_fe_adc_en().bit(en);
         w.clk_fe_apb_en().bit(en);
+        #[cfg(esp32h21)]
+        w.clk_fe_txlogain_en().bit(en);
         w.clk_fe_sdm_en().bit(en)
     });
 
