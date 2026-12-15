@@ -220,6 +220,9 @@ impl<'d> Channel<'d> {
     /// than one PWM period, or `start` and `end` are equal, the duty changes
     /// to `end` immediately.
     ///
+    /// If a fade or a duty change is still running, this function waits until
+    /// it ends. To stop a running fade, call [`Self::set_duty`] first.
+    ///
     /// # Errors
     ///
     /// - [`Error::DutyOutOfRange`] when `start` or `end` is larger than [`Self::max_duty`].
@@ -268,6 +271,9 @@ impl<'d> Channel<'d> {
             end + steps * duty_per_step
         };
 
+        // A fade that starts while the channel is busy loses its first step.
+        while self.is_duty_fade_running() {}
+
         low_level::start_duty_fade_hw(
             ledc,
             self.number,
@@ -282,7 +288,8 @@ impl<'d> Channel<'d> {
         Ok(())
     }
 
-    /// Returns whether a duty fade is running.
+    /// Returns whether a fade or a duty change is still running. A duty change
+    /// takes up to one PWM period.
     pub fn is_duty_fade_running(&self) -> bool {
         low_level::is_duty_fade_running_hw(LEDC::regs(), self.number, self.high_speed)
     }

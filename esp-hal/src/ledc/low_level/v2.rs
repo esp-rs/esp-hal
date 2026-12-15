@@ -80,6 +80,9 @@ fn start_duty_fade_inner(
     cycles_per_step: u16,
     duty_per_step: u16,
 ) {
+    // Clear the "fade ended" flag of the previous fade.
+    ledc.int_clr()
+        .write(|w| w.duty_chng_end_ch(channel).clear_bit_by_one());
     ledc.ch(channel as usize).conf1().write(|w| unsafe {
         w.duty_start().set_bit();
         w.duty_inc().variant(duty_inc);
@@ -116,9 +119,6 @@ pub(crate) fn start_duty_fade_hw(
     duty_per_step: u16,
 ) {
     set_duty_hw(ledc, channel, false, start_duty);
-    // Clear the "fade ended" flag of the previous fade.
-    ledc.int_clr()
-        .write(|w| w.duty_chng_end_ch(channel).clear_bit_by_one());
     start_duty_fade_inner(
         ledc,
         channel,
@@ -129,7 +129,7 @@ pub(crate) fn start_duty_fade_hw(
     );
 }
 
-/// Returns whether the last fade has not ended yet.
+/// Returns whether the last fade or duty change has not ended yet.
 pub(crate) fn is_duty_fade_running_hw(
     ledc: &RegisterBlock,
     channel: u8,

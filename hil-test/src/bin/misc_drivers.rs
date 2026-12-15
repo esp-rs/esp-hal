@@ -818,6 +818,31 @@ mod ledc {
     }
 
     #[test]
+    fn fade_after_interrupted_fade_reaches_end_duty(ctx: Context<'static>) {
+        let config = timer::Config::default()
+            .with_frequency(Rate::from_khz(2))
+            .with_duty_resolution(13);
+        let timer = Timer::new(ctx.timer, config).unwrap();
+        let channel = Channel::new(ctx.channel, &timer, ctx.output).unwrap();
+        let input = input(ctx.input);
+        let max = channel.max_duty();
+
+        channel
+            .start_duty_fade(0, max, Duration::from_millis(50))
+            .unwrap();
+        Delay::new().delay_millis(10);
+        channel.set_duty(0).unwrap();
+        channel
+            .start_duty_fade(0, max, Duration::from_millis(50))
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_millis(100);
+        while channel.is_duty_fade_running() && Instant::now() < deadline {}
+        hil_test::assert_eq!(count_rising_edges(&input, Duration::from_millis(5)), 0);
+        hil_test::assert!(input.is_high());
+    }
+
+    #[test]
     #[cfg(soc_has_clock_node_ref_tick)]
     fn low_frequency_uses_ref_tick_and_switches_back(ctx: Context<'static>) {
         // 50 Hz at 10 bits needs a divisor that is too large for the APB clock.
