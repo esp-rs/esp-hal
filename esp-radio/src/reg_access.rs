@@ -19,6 +19,8 @@ pub(crate) use esp32c61 as pac;
 pub(crate) use esp32h2 as pac;
 #[cfg(esp32h4)]
 pub(crate) use esp32h4 as pac;
+#[cfg(esp32h21)]
+pub(crate) use esp32h21 as pac;
 #[cfg(esp32s2)]
 pub(crate) use esp32s2 as pac;
 #[cfg(esp32s3)]

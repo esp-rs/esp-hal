@@ -439,16 +439,15 @@ support_status = "not_supported"
 support_status = "not_supported"
 
 [device.bt]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6750 }
 controller = "npl"
 requires_fast_cpu = true
 
 [device.ieee802154]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6763 }
 requires_fast_cpu = true
 
 [device.phy]
-support_status = "not_supported"
 
 [device.avc]
 support_status = "not_supported"
