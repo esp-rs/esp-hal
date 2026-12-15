@@ -56,7 +56,9 @@
 #![doc = ""]
 #![cfg_attr(
     ieee802154_driver_supported,
-    doc = "<div class=\"warning\"><b>Hint:</b> The scheduler is not required for IEEE 802.15.4.</div>\n\n"
+    doc = "<div class=\"warning\"><b>Hint:</b> The scheduler is not required for IEEE 802.15.4 \
+           by itself. A build that also includes Wi-Fi or BLE must start the scheduler before \
+           the IEEE 802.15.4 driver.</div>\n\n"
 )]
 //! Drivers that do not currently have a stable API are marked as `unstable` in
 //! the documentation. Enabling the `unstable` feature on `esp-radio` requires
