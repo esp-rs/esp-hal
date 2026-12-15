@@ -62,13 +62,15 @@ mod tests {
     }
 
     /// The BT MAC is the controller's public address, so it must keep the base MAC's OUI: the
-    /// base MAC on chips without Wi-Fi, and base + 2 in the last octet on chips with Wi-Fi.
+    /// base MAC on chips without Wi-Fi, base + 1 in the last octet on the ESP32-S31, and base + 2
+    /// in the last octet on other chips with Wi-Fi.
     #[cfg(soc_has_bt)]
     #[test]
     fn bt_mac_is_universal() {
         let mut expected: [u8; 6] = efuse::base_mac_address().as_bytes().try_into().unwrap();
         if cfg!(soc_has_wifi) {
-            expected[5] = expected[5].wrapping_add(2);
+            let offset = if cfg!(esp32s31) { 1 } else { 2 };
+            expected[5] = expected[5].wrapping_add(offset);
         }
 
         let bt = efuse::interface_mac_address(InterfaceMacAddress::Bluetooth);

@@ -264,7 +264,8 @@ pub fn base_mac_address() -> MacAddress {
 /// - SoftAP uses a locally administered variant of the base MAC. The first octet changes to set the
 ///   local-admin bit.
 /// - Bluetooth uses the base MAC on chips without Wi-Fi. On chips with Wi-Fi, it uses the base MAC
-///   with 2 added to the last octet, without a carry.
+///   with a number added to the last octet, without a carry. The number is 1 on the ESP32-S31 and 2
+///   on other chips.
 ///
 /// # Examples
 ///
@@ -296,11 +297,14 @@ pub fn interface_mac_address(kind: InterfaceMacAddress) -> MacAddress {
         #[cfg(soc_has_bt)]
         InterfaceMacAddress::Bluetooth => {
             // The controller uses this as its public address, so it must stay universally
-            // administered. A chip with Wi-Fi has four universal addresses, and Bluetooth uses
-            // the third. A chip without Wi-Fi has one, and Bluetooth uses it.
-            // See <https://github.com/espressif/esp-idf/blob/0e6b480f858c69862ffb6001d96e9eef74599a6e/components/esp_hw_support/mac_addr.c#L391-L399>.
+            // administered. The ESP32-S31 has two universal addresses, and Bluetooth uses the
+            // second. Other chips with Wi-Fi have four, and Bluetooth uses the third. A chip
+            // without Wi-Fi has one, and Bluetooth uses it.
+            // See <https://github.com/espressif/esp-idf/blob/0e6b480f858c69862ffb6001d96e9eef74599a6e/components/esp_hw_support/mac_addr.c#L391-L399>
+            // and <https://github.com/espressif/esp-idf/blob/fff9895c82d744c7237be8847347bdd1b07c6643/components/esp_hw_support/port/esp32s31/Kconfig.mac#L16-L18>.
             if cfg!(soc_has_wifi) {
-                mac.0[5] = mac.0[5].wrapping_add(2);
+                let offset = if cfg!(esp32s31) { 1 } else { 2 };
+                mac.0[5] = mac.0[5].wrapping_add(offset);
             }
         }
     }
