@@ -180,7 +180,7 @@ For a detailed per-chip support matrix, see the [documentation index](https://do
 
 | Driver          | Status |
 | --------------- |:------:|
-| LEDC            | [⚠️][2286] [^1] |
+| LEDC            | 🚧     |
 | 2D DMA          | 🚧     |
 | MCPWM           | 🚧     |
 | PCNT            | 🚧     |
@@ -225,7 +225,6 @@ For a detailed per-chip support matrix, see the [documentation index](https://do
 [^1]: This cell is clickable and will open the peripheral's issue on GitHub
 
 [376]: https://github.com/esp-rs/esp-hal/issues/376
-[2286]: https://github.com/esp-rs/esp-hal/issues/2286
 [5374]: https://github.com/esp-rs/esp-hal/issues/5374
 <!-- end chip support table -->
 

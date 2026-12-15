@@ -395,6 +395,8 @@ support_status = "not_supported"
 [device.ledc]
 version = 2
 channel_count = 8
+timer_count = 4
+timer_bit_width = 20
 support_status = "not_supported"
 
 [device.lp_i2c_master]

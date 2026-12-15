@@ -1,155 +1,53 @@
 #![cfg_attr(docsrs, procmacros::doc_replace)]
-//! # LED Controller (LEDC)
+//! # LED PWM controller (LEDC)
 //!
 //! ## Overview
 //!
-//! The LEDC peripheral is primarily designed to control the intensity of LEDs,
-//! although it can also be used to generate PWM signals for other purposes. It
-//! has multiple channels which can generate independent waveforms that can be
-//! used, for example, to drive RGB LED devices.
+//! The LEDC peripheral generates PWM signals, for example to set the brightness
+//! of LEDs. It can also change the duty of a signal gradually in the hardware
+//! (a fade), without CPU activity.
 //!
-//! The PWM controller can automatically increase or decrease the duty cycle
-//! gradually, allowing for fades without any processor interference.
+//! A [`Timer`](timer::Timer) sets the frequency and the duty resolution. A
+//! [`Channel`](channel::Channel) outputs the signal of one timer on a pin, with
+//! its own duty. Several channels can use the same timer.
 //!
-//! ## Configuration
-//! Currently only supports fixed-frequency output. High Speed channels are
-//! available for the ESP32 only, while Low Speed channels are available for all
-//! supported chips.
-//!
+//! Each timer and channel is a peripheral singleton (`LEDC_TIMER0`,
+//! `LEDC_CH0`, …).
+#![cfg_attr(
+    ledc_has_high_speed_mode,
+    doc = "The ESP32 also has high-speed timers and channels (`LEDC_HS_TIMER0`, `LEDC_HS_CH0`, …). A high-speed channel can only use a high-speed timer."
+)]
 //! ## Examples
 //!
-//! ### Low Speed Channel
-//!
-//! The following example will configure the Low Speed Channel0 to 24 kHz output
-//! with 10% duty using the ABPClock and turn on LED with the option to change
-//! LED intensity depending on `duty` value. Possible values (`u32`) are in
-//! range 0..100.
+//! Output a 24 kHz signal with 10% duty, then fade it from off to fully on
+//! over one second.
 //!
 //! ```rust, no_run
 //! # {before_snippet}
-//! # use esp_hal::ledc::Ledc;
-//! # use esp_hal::ledc::LSGlobalClkSource;
-//! # use esp_hal::ledc::timer::{self, TimerIFace};
-//! # use esp_hal::ledc::LowSpeed;
-//! # use esp_hal::ledc::channel::{self, ChannelIFace};
-//! # use esp_hal::gpio::DriveMode;
-//! # let led = peripherals.GPIO0;
+//! use esp_hal::{
+//!     ledc::{channel::Channel, timer, timer::Timer},
+//!     time::{Duration, Rate},
+//! };
 //!
-//! let mut ledc = Ledc::new(peripherals.LEDC);
-//! ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
+//! let timer = Timer::new(
+//!     peripherals.LEDC_TIMER0,
+//!     timer::Config::default()
+//!         .with_frequency(Rate::from_khz(24))
+//!         .with_duty_resolution(10),
+//! )?;
+//! let channel = Channel::new(peripherals.LEDC_CH0, &timer, peripherals.GPIO0)?;
+//! channel.set_duty_percent(10)?;
 //!
-//! let mut lstimer0 = ledc.timer::<LowSpeed>(timer::Number::Timer0);
-//! lstimer0.configure(timer::config::Config {
-//!     duty: timer::config::Duty::Duty5Bit,
-//!     clock_source: timer::LSClockSource::APBClk,
-//!     frequency: Rate::from_khz(24),
-//! })?;
-//!
-//! let mut channel0 = ledc.channel(channel::Number::Channel0, led);
-//! channel0.configure(channel::config::Config {
-//!     timer: &lstimer0,
-//!     duty_pct: 10,
-//!     drive_mode: DriveMode::PushPull,
-//! })?;
-//!
-//! loop {
-//!     // Set up a breathing LED: fade from off to on over a second, then
-//!     // from on back off over the next second.  Then loop.
-//!     channel0.start_duty_fade(0, 100, 1000)?;
-//!     while channel0.is_duty_fade_running() {}
-//!     channel0.start_duty_fade(100, 0, 1000)?;
-//!     while channel0.is_duty_fade_running() {}
-//! }
-//! # }
+//! channel.start_duty_fade(0, channel.max_duty(), Duration::from_secs(1))?;
+//! while channel.is_duty_fade_running() {}
+//! # {after_snippet}
 //! ```
 //!
 //! ## Implementation State
-//! - Source clock selection is not supported
-//! - Interrupts are not supported
-
-use self::{
-    channel::Channel,
-    timer::{Timer, TimerSpeed},
-};
-use crate::{
-    gpio::interconnect::PeripheralOutput,
-    pac,
-    peripherals::LEDC,
-    system::{Peripheral as PeripheralEnable, PeripheralClockControl},
-};
+//!
+//! - Clock source selection is not supported.
+//! - Interrupts are not supported.
 
 pub mod channel;
 mod low_level;
 pub mod timer;
-
-/// Global slow clock source
-#[derive(PartialEq, Eq, Copy, Clone, Debug)]
-pub enum LSGlobalClkSource {
-    /// APB clock.
-    APBClk,
-}
-
-/// LEDC (LED PWM Controller)
-pub struct Ledc<'d> {
-    _instance: LEDC<'d>,
-    ledc: &'d pac::ledc::RegisterBlock,
-}
-
-#[cfg(ledc_version = "1")]
-#[derive(Clone, Copy)]
-/// Used to specify HighSpeed Timer/Channel
-pub struct HighSpeed {}
-
-#[derive(Clone, Copy)]
-/// Used to specify LowSpeed Timer/Channel
-pub struct LowSpeed {}
-
-/// Trait representing the speed mode of a clock or peripheral.
-pub trait Speed {
-    /// Boolean constant indicating whether the speed is high-speed.
-    const IS_HS: bool;
-}
-
-#[cfg(ledc_version = "1")]
-impl Speed for HighSpeed {
-    const IS_HS: bool = true;
-}
-
-impl Speed for LowSpeed {
-    const IS_HS: bool = false;
-}
-
-impl<'d> Ledc<'d> {
-    /// Returns a new LEDC.
-    pub fn new(_instance: LEDC<'d>) -> Self {
-        if PeripheralClockControl::enable(PeripheralEnable::Ledc) {
-            PeripheralClockControl::reset(PeripheralEnable::Ledc);
-        } else {
-            // Refcount was more than 0. Decrement to avoid overflow because we don't handle
-            // dropping the driver.
-            PeripheralClockControl::disable(PeripheralEnable::Ledc);
-        }
-
-        let ledc = LEDC::regs();
-        Ledc { _instance, ledc }
-    }
-
-    /// Sets global slow clock source.
-    pub fn set_global_slow_clock(&mut self, clock_source: LSGlobalClkSource) {
-        low_level::set_global_slow_clock(self.ledc, clock_source);
-    }
-
-    /// Returns a new timer.
-    pub fn timer<S: TimerSpeed>(&self, number: timer::Number) -> Timer<'d, S> {
-        Timer::new(self.ledc, number)
-    }
-
-    /// Returns a new channel.
-    pub fn channel<S: TimerSpeed>(
-        &self,
-        number: channel::Number,
-        output_pin: impl PeripheralOutput<'d>,
-    ) -> Channel<'d, S> {
-        Channel::new(number, output_pin)
-    }
-}

@@ -1,426 +1,318 @@
 //! # LEDC channel
 //!
-//! ## Overview
-//! The LEDC Channel module  provides a high-level interface to
-//! configure and control individual PWM channels of the LEDC peripheral.
-//!
-//! ## Configuration
-//! The module allows precise and flexible control over LED lighting and other
-//! `Pulse-Width Modulation (PWM)` applications by offering configurable duty
-//! cycles and frequencies.
+//! A channel outputs the PWM signal of its timer on a pin. The duty of the
+//! channel sets how long the signal stays high in each PWM period.
+
+use core::{fmt, marker::PhantomData};
 
 use super::{
     low_level,
-    timer::{TimerIFace, TimerSpeed},
+    timer::{self, Timer},
 };
 use crate::{
     gpio::{
-        DriveMode,
         OutputConfig,
-        interconnect::{self, PeripheralOutput},
+        OutputSignal,
+        PinGuard,
+        interconnect::{OutputSignal as GpioOutputSignal, PeripheralOutput},
     },
-    pac::ledc::RegisterBlock,
     peripherals::LEDC,
+    system::{GenericPeripheralGuard, Peripheral},
+    time::Duration,
 };
 
-/// Fade parameter sub-errors
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum FadeError {
-    /// Starts duty % out of range.
-    StartDuty,
-    /// Ends duty % out of range.
-    EndDuty,
-    /// Duty % change from start to end is out of range.
-    DutyRange,
-    /// Duration too long for timer frequency and duty resolution
-    Duration,
+/// The fade settings (steps, periods per step, duty per step) are 10 bits each.
+const FADE_FIELD_MAX: u32 = 1023;
+
+/// A channel singleton compatible with the LEDC channel driver.
+#[doc(hidden)]
+pub trait Instance: crate::private::Sealed {
+    /// Returns the hardware channel index in its speed mode.
+    fn number(&self) -> u8;
+
+    /// Returns whether the channel is in the high-speed group (ESP32 only).
+    fn is_high_speed(&self) -> bool;
+
+    /// Returns the GPIO matrix output signal of the channel.
+    fn output_signal(&self) -> OutputSignal;
 }
 
-/// Channel errors
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum Error {
-    /// Invalid duty % value
-    Duty,
-    /// Timer not configured
-    Timer,
-    /// Channel not configured
-    Channel,
-    /// Fade parameters invalid
-    Fade(FadeError),
+impl Instance for AnyLedcChannel<'_> {
+    fn number(&self) -> u8 {
+        any::delegate!(self, channel => { channel.number() })
+    }
+
+    fn is_high_speed(&self) -> bool {
+        any::delegate!(self, channel => { channel.is_high_speed() })
+    }
+
+    fn output_signal(&self) -> OutputSignal {
+        any::delegate!(self, channel => { channel.output_signal() })
+    }
 }
 
-/// Channel number
-#[derive(PartialEq, Eq, Copy, Clone, Debug)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum Number {
-    /// Channel 0
-    Channel0 = 0,
-    /// Channel 1
-    Channel1 = 1,
-    /// Channel 2
-    Channel2 = 2,
-    /// Channel 3
-    Channel3 = 3,
-    /// Channel 4
-    Channel4 = 4,
-    /// Channel 5
-    Channel5 = 5,
-    #[cfg(ledc_channel_count = "8")]
-    /// Channel 6
-    Channel6 = 6,
-    #[cfg(ledc_channel_count = "8")]
-    /// Channel 7
-    Channel7 = 7,
-}
-
-/// Channel configuration
-pub mod config {
-    use crate::{
-        gpio::DriveMode,
-        ledc::timer::{TimerIFace, TimerSpeed},
+for_each_ledc_channel! {
+    (all $(($num:literal, $peri:ident, $variant:ident, $signal:ident, $high_speed:literal)),*) => {
+        crate::any_peripheral! {
+            /// Any LEDC channel.
+            pub peripheral AnyLedcChannel<'d> {
+                $(
+                    $variant(crate::peripherals::$peri<'d>),
+                )*
+            }
+        }
     };
 
-    /// Channel configuration
-    #[derive(Copy, Clone)]
-    pub struct Config<'a, S: TimerSpeed> {
-        /// A reference to the timer associated with this channel.
-        pub timer: &'a dyn TimerIFace<S>,
-        /// The duty cycle percentage (0-100).
-        pub duty_pct: u8,
-        /// The pin configuration (PushPull or OpenDrain).
-        pub drive_mode: DriveMode,
+    ($num:literal, $peri:ident, $variant:ident, $signal:ident, $high_speed:literal) => {
+        impl Instance for crate::peripherals::$peri<'_> {
+            fn number(&self) -> u8 {
+                $num
+            }
+
+            fn is_high_speed(&self) -> bool {
+                $high_speed
+            }
+
+            fn output_signal(&self) -> OutputSignal {
+                OutputSignal::$signal
+            }
+        }
+    };
+}
+
+/// Channel errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+pub enum Error {
+    /// The channel and the timer are in different speed modes.
+    TimerSpeedMismatch,
+    /// The duty is larger than [`Channel::max_duty`], or the percentage is
+    /// larger than 100.
+    DutyOutOfRange,
+    /// The fade is too slow for the frequency and the duty change of the
+    /// timer.
+    FadeDurationTooLong,
+}
+
+impl core::error::Error for Error {}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::TimerSpeedMismatch => {
+                write!(f, "The channel and the timer are in different speed modes")
+            }
+            Error::DutyOutOfRange => write!(f, "The duty is out of range"),
+            Error::FadeDurationTooLong => write!(f, "The fade duration is too long"),
+        }
     }
 }
 
-/// Channel interface
-pub trait ChannelIFace<'a, S: TimerSpeed + 'a>
-where
-    Channel<'a, S>: ChannelHW,
-{
-    /// Configures channel.
-    fn configure(&mut self, config: config::Config<'a, S>) -> Result<(), Error>;
+/// An LEDC channel.
+///
+/// The frequency and the duty resolution come from the timer of the channel.
+/// Changing the timer configuration changes the channel output too.
+///
+/// Dropping the channel disconnects its pin.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Channel<'d> {
+    number: u8,
+    high_speed: bool,
+    // Only the index: the timer settings are read from its registers.
+    timer: u8,
+    _peripheral: PhantomData<AnyLedcChannel<'d>>,
+    _pin_guard: PinGuard,
+    _guard: GenericPeripheralGuard<{ Peripheral::Ledc as u8 }>,
+}
 
-    /// Sets channel duty HW.
-    fn set_duty(&self, duty_pct: u8) -> Result<(), Error>;
-
-    /// Starts a duty-cycle fade.
+impl<'d> Channel<'d> {
+    /// Creates a new channel that outputs the signal of `timer` on `pin`. The
+    /// duty starts at 0, so the pin stays low.
     ///
-    /// If both percentages map to the same PWM duty value, this sets that
-    /// duty immediately without a fade.
-    fn start_duty_fade(
-        &self,
-        start_duty_pct: u8,
-        end_duty_pct: u8,
-        duration_ms: u16,
-    ) -> Result<(), Error>;
+    /// To use an open-drain output, pass a configured
+    /// [`Output`](crate::gpio::Output) or [`Flex`](crate::gpio::Flex) driver
+    /// as `pin`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TimerSpeedMismatch`] when the channel and the timer are in
+    /// different speed modes.
+    pub fn new(
+        channel: impl Instance + 'd,
+        timer: &Timer<'_>,
+        pin: impl PeripheralOutput<'d>,
+    ) -> Result<Self, Error> {
+        if channel.is_high_speed() != timer.high_speed {
+            return Err(Error::TimerSpeedMismatch);
+        }
 
-    /// Returns whether a duty-cycle fade is running.
-    fn is_duty_fade_running(&self) -> bool;
-}
+        let number = channel.number();
+        let high_speed = channel.is_high_speed();
+        let guard = GenericPeripheralGuard::new();
 
-/// Channel HW interface
-pub trait ChannelHW {
-    /// Configures Channel HW except for the duty which is set via
-    /// [`Self::set_duty_hw`].
-    fn configure_hw(&mut self) -> Result<(), Error>;
-    /// Configures the hardware for the channel with a specific pin
-    /// configuration.
-    fn configure_hw_with_drive_mode(&mut self, cfg: DriveMode) -> Result<(), Error>;
-
-    /// Sets channel duty HW.
-    fn set_duty_hw(&self, duty: u32);
-
-    /// Starts a duty-cycle fade HW.
-    fn start_duty_fade_hw(
-        &self,
-        start_duty: u32,
-        duty_inc: bool,
-        duty_steps: u16,
-        cycles_per_step: u16,
-        duty_per_cycle: u16,
-    );
-
-    /// Returns whether a duty-cycle fade is running HW.
-    fn is_duty_fade_running_hw(&self) -> bool;
-}
-
-/// Channel struct
-pub struct Channel<'a, S: TimerSpeed> {
-    ledc: &'a RegisterBlock,
-    timer: Option<&'a dyn TimerIFace<S>>,
-    number: Number,
-    output_pin: interconnect::OutputSignal<'a>,
-}
-
-impl<'a, S: TimerSpeed> Channel<'a, S> {
-    /// Returns a new channel.
-    pub fn new(number: Number, output_pin: impl PeripheralOutput<'a>) -> Self {
+        // Set duty 0 before connecting the pin, so no old duty reaches it.
         let ledc = LEDC::regs();
-        Channel {
-            ledc,
-            timer: None,
+        low_level::set_duty_hw(ledc, number, high_speed, 0);
+        low_level::set_channel(ledc, number, timer.number, high_speed);
+        low_level::start_duty_without_fading(ledc, number, high_speed);
+        low_level::update_channel(ledc, number, high_speed);
+
+        // No effect on a configured `Output` or `Flex`, it keeps its own mode.
+        let pin: GpioOutputSignal<'d> = pin.into();
+        pin.apply_output_config(&OutputConfig::default());
+        pin.set_output_enable(true);
+
+        Ok(Self {
             number,
-            output_pin: output_pin.into(),
-        }
+            high_speed,
+            timer: timer.number,
+            _peripheral: PhantomData,
+            _pin_guard: pin.connect_with_guard(channel.output_signal()),
+            _guard: guard,
+        })
     }
-}
 
-impl<'a, S: TimerSpeed> ChannelIFace<'a, S> for Channel<'a, S>
-where
-    Channel<'a, S>: ChannelHW,
-{
-    /// Configures channel.
-    fn configure(&mut self, config: config::Config<'a, S>) -> Result<(), Error> {
-        self.timer = Some(config.timer);
+    /// Returns the duty that keeps the output high for the whole period. It is
+    /// `2^duty_resolution` of the timer.
+    pub fn max_duty(&self) -> u32 {
+        let (duty_resolution, _) = timer::current_config(self.timer, self.high_speed);
+        1 << duty_resolution
+    }
 
-        self.set_duty(config.duty_pct)?;
-        self.configure_hw_with_drive_mode(config.drive_mode)?;
+    /// Sets the duty. The output stays high for `duty / max_duty()` of each
+    /// period.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DutyOutOfRange`] when `duty` is larger than
+    /// [`Self::max_duty`].
+    pub fn set_duty(&self, duty: u32) -> Result<(), Error> {
+        if duty > self.max_duty() {
+            return Err(Error::DutyOutOfRange);
+        }
 
+        let ledc = LEDC::regs();
+        low_level::set_duty_hw(ledc, self.number, self.high_speed, duty);
+        low_level::start_duty_without_fading(ledc, self.number, self.high_speed);
+        low_level::update_channel(ledc, self.number, self.high_speed);
         Ok(())
     }
 
-    /// Sets duty % of channel.
-    fn set_duty(&self, duty_pct: u8) -> Result<(), Error> {
-        let duty_exp;
-        if let Some(timer) = self.timer {
-            if let Some(timer_duty) = timer.duty() {
-                duty_exp = timer_duty as u32;
-            } else {
-                return Err(Error::Timer);
-            }
-        } else {
-            return Err(Error::Channel);
+    /// Sets the duty in percent, rounded down to the duty resolution.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DutyOutOfRange`] when `percent` is larger than 100.
+    pub fn set_duty_percent(&self, percent: u8) -> Result<(), Error> {
+        if percent > 100 {
+            return Err(Error::DutyOutOfRange);
         }
-
-        let duty_range = 2u32.pow(duty_exp);
-        let duty_value = (duty_range * duty_pct as u32) / 100;
-
-        if duty_pct > 100u8 {
-            // duty_pct greater than 100%
-            return Err(Error::Duty);
-        }
-
-        self.set_duty_hw(duty_value);
-
-        Ok(())
+        self.set_duty(self.max_duty() * percent as u32 / 100)
     }
 
-    /// Starts a duty fade from one % to another.
+    /// Starts to change the duty from `start` to `end` in the hardware, over
+    /// `duration`. The duty stays at `end` after the fade.
     ///
-    /// There is a constraint on the combination of timer frequency, timer PWM
-    /// duty resolution (the bit count), the fade "range" (abs(start-end)), and
-    /// the duration:
+    /// The hardware changes the duty in at most 1023 steps, so a fade over a
+    /// large duty range is not completely smooth. If `duration` is shorter
+    /// than one PWM period, or `start` and `end` are equal, the duty changes
+    /// to `end` immediately.
     ///
-    /// frequency * duration / ((1<<bit_count) * abs(start-end)) < 1024
+    /// # Errors
     ///
-    /// Small percentage changes, long durations, coarse PWM resolutions (that
-    /// is, low bit counts), and high timer frequencies will all be more likely
-    /// to fail this requirement. If it does fail, returns an error.
-    fn start_duty_fade(
-        &self,
-        start_duty_pct: u8,
-        end_duty_pct: u8,
-        duration_ms: u16,
-    ) -> Result<(), Error> {
-        let duty_exp;
-        let frequency;
-        if start_duty_pct > 100u8 {
-            return Err(Error::Fade(FadeError::StartDuty));
+    /// - [`Error::DutyOutOfRange`] when `start` or `end` is larger than [`Self::max_duty`].
+    /// - [`Error::FadeDurationTooLong`] when one duty step would last longer than 1023 PWM periods.
+    ///   Shorten the fade, or lower the frequency of the timer.
+    pub fn start_duty_fade(&self, start: u32, end: u32, duration: Duration) -> Result<(), Error> {
+        let (duty_resolution, frequency) = timer::current_config(self.timer, self.high_speed);
+        let max_duty = 1 << duty_resolution;
+        if start > max_duty || end > max_duty {
+            return Err(Error::DutyOutOfRange);
         }
-        if end_duty_pct > 100u8 {
-            return Err(Error::Fade(FadeError::EndDuty));
-        }
-        if let Some(timer) = self.timer {
-            if let Some(timer_duty) = timer.duty() {
-                if timer.frequency() > 0 {
-                    duty_exp = timer_duty as u32;
-                    frequency = timer.frequency();
-                } else {
-                    return Err(Error::Timer);
-                }
-            } else {
-                return Err(Error::Timer);
-            }
+
+        // A fade down from the maximum overflows the duty counter. ESP-IDF
+        // also starts it 1 lower.
+        let start = if end < start {
+            start.min(max_duty - 1)
         } else {
-            return Err(Error::Channel);
-        }
+            start
+        };
 
-        let duty_range = (1u32 << duty_exp) - 1;
-        let start_duty_value = (duty_range * start_duty_pct as u32) / 100;
-        let end_duty_value = (duty_range * end_duty_pct as u32) / 100;
+        // As many steps as possible: at most 1 per duty count, 1 per period,
+        // and 1023.
+        let duty_change = end.abs_diff(start);
+        let periods = duration.as_micros().saturating_mul(frequency as u64) / 1_000_000;
+        let steps = (duty_change as u64).min(periods).min(FADE_FIELD_MAX as u64) as u32;
 
-        let abs_duty_diff = end_duty_value.abs_diff(start_duty_value);
-        if abs_duty_diff == 0 {
-            self.start_duty_fade_hw(end_duty_value, true, 1, 1, 0);
+        let ledc = LEDC::regs();
+        if steps == 0 {
+            // Nothing to fade, or shorter than 1 period: jump to `end`.
+            low_level::start_duty_fade_hw(ledc, self.number, self.high_speed, end, true, 1, 1, 0);
+            low_level::update_channel(ledc, self.number, self.high_speed);
             return Ok(());
         }
 
-        // NB: since we do the multiplication first here, there's no loss of
-        // precision from using milliseconds instead of (e.g.) nanoseconds.
-        let pwm_cycles = (duration_ms as u32) * frequency / 1000;
-
-        let duty_steps: u32 = u16::try_from(abs_duty_diff).unwrap_or(65535).into();
-        // This conversion may fail if duration_ms is too big, and if either
-        // duty_steps gets truncated, or the fade is over a short range of duty
-        // percentages, so it's too small.  Returning an Err in either case is
-        // fine: shortening the duration_ms will sort things out.
-        let cycles_per_step: u16 = (pwm_cycles / duty_steps)
-            .try_into()
-            .map_err(|_| Error::Fade(FadeError::Duration))
-            .and_then(|res| {
-                if res > 1023 {
-                    Err(Error::Fade(FadeError::Duration))
-                } else {
-                    Ok(res)
-                }
-            })?;
-        // This can't fail unless abs_duty_diff is bigger than 65536*65535-1,
-        // and so duty_steps gets truncated.  But that requires duty_exp to be
-        // at least 32, and the hardware only supports up to 20.  Still, handle
-        // it in case something changes in the future.
-        let duty_per_cycle: u16 = (abs_duty_diff / duty_steps)
-            .try_into()
-            .map_err(|_| Error::Fade(FadeError::DutyRange))?;
-
-        self.start_duty_fade_hw(
-            start_duty_value,
-            end_duty_value > start_duty_value,
-            duty_steps.try_into().unwrap(),
-            cycles_per_step,
-            duty_per_cycle,
-        );
-
-        Ok(())
-    }
-
-    fn is_duty_fade_running(&self) -> bool {
-        self.is_duty_fade_running_hw()
-    }
-}
-
-mod ehal1 {
-    use embedded_hal::pwm::{self, ErrorKind, ErrorType, SetDutyCycle};
-
-    use super::{Channel, ChannelHW, Error};
-    use crate::ledc::timer::TimerSpeed;
-
-    impl pwm::Error for Error {
-        fn kind(&self) -> pwm::ErrorKind {
-            ErrorKind::Other
+        let periods_per_step = periods / steps as u64;
+        if periods_per_step > FADE_FIELD_MAX as u64 {
+            return Err(Error::FadeDurationTooLong);
         }
-    }
+        let duty_per_step = (duty_change / steps).min(FADE_FIELD_MAX);
 
-    impl<S: TimerSpeed> ErrorType for Channel<'_, S> {
-        type Error = Error;
-    }
-
-    impl<'a, S: TimerSpeed> SetDutyCycle for Channel<'a, S>
-    where
-        Channel<'a, S>: ChannelHW,
-    {
-        fn max_duty_cycle(&self) -> u16 {
-            let duty_exp;
-
-            if let Some(timer_duty) = self.timer.and_then(|timer| timer.duty()) {
-                duty_exp = timer_duty as u32;
-            } else {
-                return 0;
-            }
-
-            let duty_range = 2u32.pow(duty_exp);
-
-            duty_range as u16
-        }
-
-        fn set_duty_cycle(&mut self, mut duty: u16) -> Result<(), Self::Error> {
-            let max = self.max_duty_cycle();
-            duty = if duty > max { max } else { duty };
-            self.set_duty_hw(duty.into());
-            Ok(())
-        }
-    }
-}
-
-impl<S: crate::ledc::timer::TimerSpeed> Channel<'_, S> {
-    fn set_channel(&mut self, timer_number: u8) {
-        low_level::set_channel(self.ledc, self.number, timer_number, S::IS_HS);
-        low_level::start_duty_without_fading(self.ledc, self.number, S::IS_HS);
-    }
-
-    fn start_duty_without_fading(&self) {
-        low_level::start_duty_without_fading(self.ledc, self.number, S::IS_HS);
-    }
-
-    fn update_channel(&self) {
-        low_level::update_channel(self.ledc, self.number, S::IS_HS);
-    }
-}
-
-impl<S> ChannelHW for Channel<'_, S>
-where
-    S: crate::ledc::timer::TimerSpeed,
-{
-    /// Configures Channel HW.
-    fn configure_hw(&mut self) -> Result<(), Error> {
-        self.configure_hw_with_drive_mode(DriveMode::PushPull)
-    }
-
-    fn configure_hw_with_drive_mode(&mut self, cfg: DriveMode) -> Result<(), Error> {
-        if let Some(timer) = self.timer {
-            if !timer.is_configured() {
-                return Err(Error::Timer);
-            }
-
-            self.output_pin
-                .apply_output_config(&OutputConfig::default().with_drive_mode(cfg));
-            self.output_pin.set_output_enable(true);
-
-            let timer_number = timer.number() as u8;
-
-            self.set_channel(timer_number);
-            self.update_channel();
-
-            let signal = low_level::output_signal(self.number, S::IS_HS);
-            signal.connect_to(&self.output_pin);
+        // The division rounds down, so shift the start to stop exactly at `end`.
+        let increasing = end > start;
+        let hw_start = if increasing {
+            end - steps * duty_per_step
         } else {
-            return Err(Error::Timer);
-        }
+            end + steps * duty_per_step
+        };
 
+        low_level::start_duty_fade_hw(
+            ledc,
+            self.number,
+            self.high_speed,
+            hw_start,
+            increasing,
+            steps as u16,
+            periods_per_step as u16,
+            duty_per_step as u16,
+        );
+        low_level::update_channel(ledc, self.number, self.high_speed);
         Ok(())
     }
 
-    /// Sets duty in channel HW.
-    fn set_duty_hw(&self, duty: u32) {
-        low_level::set_duty_hw(self.ledc, self.number, S::IS_HS, duty);
-        self.start_duty_without_fading();
-        self.update_channel();
+    /// Returns whether a duty fade is running.
+    pub fn is_duty_fade_running(&self) -> bool {
+        low_level::is_duty_fade_running_hw(LEDC::regs(), self.number, self.high_speed)
+    }
+}
+
+impl embedded_hal::pwm::Error for Error {
+    fn kind(&self) -> embedded_hal::pwm::ErrorKind {
+        embedded_hal::pwm::ErrorKind::Other
+    }
+}
+
+impl embedded_hal::pwm::ErrorType for Channel<'_> {
+    type Error = Error;
+}
+
+impl embedded_hal::pwm::SetDutyCycle for Channel<'_> {
+    /// Returns [`Channel::max_duty`], or `u16::MAX` for a duty resolution of
+    /// 16 bits or more.
+    fn max_duty_cycle(&self) -> u16 {
+        self.max_duty().min(u16::MAX as u32) as u16
     }
 
-    /// Starts a duty-cycle fade HW.
-    fn start_duty_fade_hw(
-        &self,
-        start_duty: u32,
-        duty_inc: bool,
-        duty_steps: u16,
-        cycles_per_step: u16,
-        duty_per_cycle: u16,
-    ) {
-        low_level::start_duty_fade_hw(
-            self.ledc,
-            self.number,
-            S::IS_HS,
-            start_duty,
-            duty_inc,
-            duty_steps,
-            cycles_per_step,
-            duty_per_cycle,
-        );
-        self.update_channel();
-    }
-
-    fn is_duty_fade_running_hw(&self) -> bool {
-        low_level::is_duty_fade_running_hw(self.ledc, self.number, S::IS_HS)
+    fn set_duty_cycle(&mut self, duty: u16) -> Result<(), Self::Error> {
+        let max_duty = self.max_duty();
+        // Scale from 0..=u16::MAX back to 0..=max_duty.
+        let duty = if max_duty > u16::MAX as u32 {
+            (duty as u64 * max_duty as u64 / u16::MAX as u64) as u32
+        } else {
+            duty as u32
+        };
+        self.set_duty(duty)
     }
 }

@@ -627,6 +627,8 @@ hw_freq_hop = true
 support_status = "not_supported"
 version = 2 # FIXME: placeholder
 channel_count = 8
+timer_count = 4
+timer_bit_width = 20
 
 [device.lp_uart]
 support_status = { status = "partial", issue = 6745 }
