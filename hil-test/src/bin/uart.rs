@@ -1517,6 +1517,20 @@ mod lp_uart {
 
     #[test]
     fn loopback(p: Peripherals) {
+        // On the C6 rig, the RX pad is also the ADC test pin, which the external MCP4725 DAC
+        // drives. The DAC keeps its output across chip resets, so put it in its 500 kΩ power-down
+        // mode, which leaves the pad to the RX pull-up.
+        #[cfg(esp32c6)]
+        {
+            let (sda, scl) = hil_test::i2c_pins!(p);
+            esp_hal::i2c::master::I2c::new(p.I2C0, Default::default())
+                .unwrap()
+                .with_sda(sda)
+                .with_scl(scl)
+                .write(0x60, &[0x30, 0x00])
+                .unwrap();
+        }
+
         let mut uart = LpUart::new(p.LP_UART, Config::default(), p.GPIO5, p.GPIO4);
 
         // The rig boards do not connect the C6 LP UART pads, so loop TX back to RX inside the
