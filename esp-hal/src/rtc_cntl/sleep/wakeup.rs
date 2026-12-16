@@ -92,12 +92,20 @@ impl<'a> WrappedSleepConfig<'a> {
     /// Before the first measurement, the function returns an estimate. The estimate adds the
     /// hardware wait time of this configuration to the software time of the last wakeup. The
     /// hardware wait time includes margins, so the estimate is usually longer than the measurement.
+    ///
+    /// While `WakeupSource::WifiBeacon` is enabled, the function always returns the estimate. The
+    /// modem then wakes through the PMU modem state, which a wakeup by the alarm skips, so the
+    /// measurement is too short.
     #[instability::unstable]
     pub fn wakeup_latency(&self) -> Duration {
         #[cfg(sleep_has_wakeup_source_timer)]
         {
+            let modem_state = cfg_select! {
+                supports_modem_state => enabled_sources().contains(WakeupSource::WifiBeacon),
+                _ => false,
+            };
             let latency_us = super::WAKEUP_LATENCY_US.load(core::sync::atomic::Ordering::Relaxed);
-            if latency_us != 0 {
+            if latency_us != 0 && !modem_state {
                 return Duration::from_micros(u64::from(latency_us));
             }
         }
