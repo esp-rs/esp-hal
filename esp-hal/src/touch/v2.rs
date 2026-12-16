@@ -131,7 +131,7 @@ pub(super) fn deinit() {
         // touch_ll_sleep_reset_benchmark
         rtccntl
             .touch_approach()
-            .write(|w| w.touch_slp_channel_clr().set_bit());
+            .modify(|_, w| w.touch_slp_channel_clr().set_bit());
 
         stop_fsm();
         // touch_ll_clkgate(false)

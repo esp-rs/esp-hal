@@ -8,14 +8,14 @@ pub(super) fn init() {
     // stop touch fsm
     rtccntl
         .state0()
-        .write(|w| w.touch_slp_timer_en().clear_bit());
+        .modify(|_, w| w.touch_slp_timer_en().clear_bit());
     // Disable touch interrupt
-    rtccntl.int_ena().write(|w| w.touch().clear_bit());
+    rtccntl.int_ena().modify(|_, w| w.touch().clear_bit());
     // Clear pending interrupts
     rtccntl.int_clr().write(|w| w.touch().bit(true));
 
     // Disable all interrupts and touch pads
-    sens.sar_touch_enable().write(|w| unsafe {
+    sens.sar_touch_enable().modify(|_, w| unsafe {
         w.touch_pad_outen1()
             .bits(0b0)
             .touch_pad_outen2()
@@ -25,24 +25,23 @@ pub(super) fn init() {
     });
 }
 
-/// Deinitializes the touch peripheral.
 pub(super) fn deinit() {
     // touch_ll_stop_fsm
     LPWR::regs()
         .state0()
-        .write(|w| w.touch_slp_timer_en().clear_bit());
+        .modify(|_, w| w.touch_slp_timer_en().clear_bit());
     // touch_ll_clear_trigger_status_mask
     SENS::regs()
         .sar_touch_ctrl2()
-        .write(|w| w.touch_meas_en_clr().set_bit());
+        .modify(|_, w| w.touch_meas_en_clr().set_bit());
     // touch_ll_intr_disable
-    LPWR::regs().int_ena().write(|w| w.touch().clear_bit());
+    LPWR::regs().int_ena().modify(|_, w| w.touch().clear_bit());
 }
 
 pub(super) fn apply_config(config: &Config) {
     let sens = SENS::regs();
 
-    sens.sar_touch_ctrl1().write(|w| unsafe {
+    sens.sar_touch_ctrl1().modify(|_, w| unsafe {
         w.touch_out_sel()
             .bit(config.threshold_mode == ThresholdMode::GreaterThan)
             // Interrupt only on set 1
@@ -55,7 +54,7 @@ pub(super) fn apply_config(config: &Config) {
             .bits(0xff)
     });
 
-    sens.sar_touch_ctrl2().write(|w| unsafe {
+    sens.sar_touch_ctrl2().modify(|_, w| unsafe {
         w
             // Reset existing touch measurements
             .touch_meas_en_clr()
@@ -72,7 +71,7 @@ pub(super) fn apply_config(config: &Config) {
     // start touch fsm
     LPWR::regs()
         .state0()
-        .write(|w| w.touch_slp_timer_en().set_bit());
+        .modify(|_, w| w.touch_slp_timer_en().set_bit());
 }
 
 /// `TouchPin::set_touch` enables the pad.
@@ -124,7 +123,7 @@ pub(super) fn listen(touch_nr: u8, threshold: u16) {
 
 fn enable_interrupt(touch_nr: u8) {
     // enable touch interrupts
-    LPWR::regs().int_ena().write(|w| w.touch().set_bit());
+    LPWR::regs().int_ena().modify(|_, w| w.touch().set_bit());
 
     SENS::regs().sar_touch_enable().modify(|r, w| unsafe {
         w.touch_pad_outen1()
@@ -144,7 +143,7 @@ pub(super) fn unlisten(touch_nr: u8) {
         .bits()
         == 0
     {
-        LPWR::regs().int_ena().write(|w| w.touch().clear_bit());
+        LPWR::regs().int_ena().modify(|_, w| w.touch().clear_bit());
     }
 }
 
@@ -152,7 +151,7 @@ fn unlisten_all() {
     SENS::regs()
         .sar_touch_enable()
         .modify(|_, w| unsafe { w.touch_pad_outen1().bits(0) });
-    LPWR::regs().int_ena().write(|w| w.touch().clear_bit());
+    LPWR::regs().int_ena().modify(|_, w| w.touch().clear_bit());
 }
 
 pub(super) fn clear_interrupt() {
@@ -161,7 +160,7 @@ pub(super) fn clear_interrupt() {
         .write(|w| w.touch().clear_bit_by_one());
     SENS::regs()
         .sar_touch_ctrl2()
-        .write(|w| w.touch_meas_en_clr().set_bit());
+        .modify(|_, w| w.touch_meas_en_clr().set_bit());
 }
 
 fn pins_touched() -> u16 {
