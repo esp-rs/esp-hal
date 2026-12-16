@@ -30,12 +30,60 @@ define_clock_tree_types!();
 )]
 #[non_exhaustive]
 pub enum CpuClock {
-    /// 96 MHz CPU clock
+    /// 32 MHz CPU clock, driven by the crystal
+    _32MHz = 32,
+
+    /// 48 MHz CPU clock, driven by the BBPLL
+    _48MHz = 48,
+
+    /// 64 MHz CPU clock, driven by the flash PLL
+    _64MHz = 64,
+
+    /// 96 MHz CPU clock, driven by the BBPLL
     #[default]
     _96MHz = 96,
 }
 
 impl CpuClock {
+    const PRESET_32: ClockConfig = ClockConfig {
+        xtal_clk: None,
+        hp_root_clk: Some(HpRootClkConfig::Xtal),
+        cpu_clk: Some(CpuClkConfig::new(0)),
+        ahb_clk: Some(AhbClkConfig::new(0)),
+        apb_clk: Some(ApbClkConfig::new(0)),
+        crypto_clk: Some(CryptoClkConfig::PllF96m),
+        iomux_function_clock: Some(IomuxFunctionClockConfig::PllF48m),
+        lp_fast_clk: Some(LpFastClkConfig::RcFastClk),
+        lp_slow_clk: Some(xtal32k::default_lp_slow_clk()),
+        ble_lp_clk: Some(BleLpClkConfig::Xtal),
+        timg_calibration_clock: None,
+    };
+    const PRESET_48: ClockConfig = ClockConfig {
+        xtal_clk: None,
+        hp_root_clk: Some(HpRootClkConfig::Pll96),
+        cpu_clk: Some(CpuClkConfig::new(1)),
+        ahb_clk: Some(AhbClkConfig::new(3)),
+        apb_clk: Some(ApbClkConfig::new(0)),
+        crypto_clk: Some(CryptoClkConfig::PllF96m),
+        iomux_function_clock: Some(IomuxFunctionClockConfig::PllF48m),
+        lp_fast_clk: Some(LpFastClkConfig::RcFastClk),
+        lp_slow_clk: Some(xtal32k::default_lp_slow_clk()),
+        ble_lp_clk: Some(BleLpClkConfig::Xtal),
+        timg_calibration_clock: None,
+    };
+    const PRESET_64: ClockConfig = ClockConfig {
+        xtal_clk: None,
+        hp_root_clk: Some(HpRootClkConfig::Pll64),
+        cpu_clk: Some(CpuClkConfig::new(0)),
+        ahb_clk: Some(AhbClkConfig::new(1)),
+        apb_clk: Some(ApbClkConfig::new(0)),
+        crypto_clk: Some(CryptoClkConfig::PllF64m),
+        iomux_function_clock: Some(IomuxFunctionClockConfig::PllF48m),
+        lp_fast_clk: Some(LpFastClkConfig::RcFastClk),
+        lp_slow_clk: Some(xtal32k::default_lp_slow_clk()),
+        ble_lp_clk: Some(BleLpClkConfig::Xtal),
+        timg_calibration_clock: None,
+    };
     const PRESET_96: ClockConfig = ClockConfig {
         xtal_clk: None,
         hp_root_clk: Some(HpRootClkConfig::Pll96),
@@ -54,6 +102,9 @@ impl CpuClock {
 impl From<CpuClock> for ClockConfig {
     fn from(value: CpuClock) -> ClockConfig {
         match value {
+            CpuClock::_32MHz => CpuClock::PRESET_32,
+            CpuClock::_48MHz => CpuClock::PRESET_48,
+            CpuClock::_64MHz => CpuClock::PRESET_64,
             CpuClock::_96MHz => CpuClock::PRESET_96,
         }
     }
@@ -68,6 +119,9 @@ impl Default for ClockConfig {
 impl ClockConfig {
     pub(crate) fn try_get_preset(self) -> Option<CpuClock> {
         match self {
+            v if v == CpuClock::PRESET_32 => Some(CpuClock::_32MHz),
+            v if v == CpuClock::PRESET_48 => Some(CpuClock::_48MHz),
+            v if v == CpuClock::PRESET_64 => Some(CpuClock::_64MHz),
             v if v == CpuClock::PRESET_96 => Some(CpuClock::_96MHz),
             _ => None,
         }
