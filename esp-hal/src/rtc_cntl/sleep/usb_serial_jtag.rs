@@ -19,10 +19,42 @@ use crate::{
 
 /// Returns whether USB Serial/JTAG is clocked and out of reset.
 fn module_is_enabled() -> bool {
-    // The C5, C6, C61, H2 and H4 share this register. The chips with a different USB Serial/JTAG
-    // clock block get their own arm when they start keeping USB Serial/JTAG across light sleep.
-    let conf = crate::peripherals::PCR::regs().usb_device_conf().read();
-    conf.usb_device_clk_en().bit_is_set() && conf.usb_device_rst_en().bit_is_clear()
+    cfg_select! {
+        esp32p4 => {
+            let aon = crate::peripherals::LP_AON_CLKRST::regs();
+            crate::peripherals::HP_SYS_CLKRST::regs()
+                .soc_clk_ctrl2()
+                .read()
+                .usb_device_apb_clk_en()
+                .bit_is_set()
+                && aon
+                    .lp_aonclkrst_hp_usb_clkrst_ctrl0()
+                    .read()
+                    .lp_aonclkrst_usb_device_48m_clk_en()
+                    .bit_is_set()
+                && aon
+                    .lp_aonclkrst_hp_usb_clkrst_ctrl1()
+                    .read()
+                    .lp_aonclkrst_rst_en_usb_device()
+                    .bit_is_clear()
+        }
+        esp32s31 => {
+            let cnnt = crate::peripherals::CNNT_SYS::regs()
+                .sys_hp_usb_device_ctrl()
+                .read();
+            crate::peripherals::HP_SYS_CLKRST::regs()
+                .usb_device_ctrl0()
+                .read()
+                .apb_clk_en()
+                .bit_is_set()
+                && cnnt.sys_usb_device_48m_clk_en().bit_is_set()
+                && cnnt.sys_usb_device_rst_en().bit_is_clear()
+        }
+        _ => {
+            let conf = crate::peripherals::PCR::regs().usb_device_conf().read();
+            conf.usb_device_clk_en().bit_is_set() && conf.usb_device_rst_en().bit_is_clear()
+        }
+    }
 }
 
 fn pad_is_enabled() -> bool {
