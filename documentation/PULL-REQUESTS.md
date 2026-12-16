@@ -98,7 +98,7 @@ you submit, so review and test it before you ask for a review.
   documentation does. Follow its [Style](./API-DOC-RULES.md#style) and
   [Wording](./API-DOC-RULES.md#wording) rules: short sentences with one idea each, active voice,
   and the present tense.
-- Leave out the template's greeting and submission checklist, and start the body at
+- Leave out the template's greeting and guideline links, and start the body at
   `#### Description`.
 - Do not walk through the diff, restate the issue, or describe how you found the bug.
 - Raise trade-offs, open questions, or follow-ups only when you need a reviewer's decision.
