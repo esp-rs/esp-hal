@@ -521,7 +521,7 @@ fn configure_lp_fast_clk_impl(
         .modify(|_, w| unsafe {
             w.lp_aonclkrst_fast_clk_sel().bits(match new_selector {
                 LpFastClkConfig::RcFast => 0,
-                LpFastClkConfig::XtalD2 => 1,
+                LpFastClkConfig::Xtal => 1,
             })
         });
 }

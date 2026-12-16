@@ -717,7 +717,7 @@ macro_rules! property {
     };
     ("clock_tree.lp_fast_clk") => {
         [crate ::soc::clocks::LpFastClkConfig::RcFast, crate
-        ::soc::clocks::LpFastClkConfig::XtalD2]
+        ::soc::clocks::LpFastClkConfig::Xtal]
     };
     ("clock_tree.lp_peri_clk.divisor") => {
         (0, 63)
@@ -2735,8 +2735,8 @@ macro_rules! define_clock_tree_types {
         pub enum LpFastClkConfig {
             /// Selects `RC_FAST_CLK`.
             RcFast,
-            /// Selects `XTAL_D2_CLK`.
-            XtalD2,
+            /// Selects `XTAL_CLK`.
+            Xtal,
         }
         /// Configures the `LP_PERI_CLK` clock node.
         ///
@@ -3398,6 +3398,7 @@ macro_rules! define_clock_tree_types {
             pub(crate) pll_f160m_refcount: u32,
             pub(crate) pll_f240m_refcount: u32,
             pub(crate) pll_f50m_refcount: u32,
+            pub(crate) xtal_d2_clk_refcount: u32,
             pub(crate) crypto_clk_refcount: u32,
             pub(crate) timg_calibration_clock_refcount: u32,
             pub(crate) sdm_function_clock_refcount: [u32; 1],
@@ -3679,6 +3680,7 @@ macro_rules! define_clock_tree_types {
                 pll_f160m_refcount: 0,
                 pll_f240m_refcount: 0,
                 pll_f50m_refcount: 0,
+                xtal_d2_clk_refcount: 0,
                 crypto_clk_refcount: 0,
                 timg_calibration_clock_refcount: 0,
                 sdm_function_clock_refcount: [0; 1],
@@ -3893,7 +3895,7 @@ macro_rules! define_clock_tree_types {
             let config = clocks.lp_fast_clk?;
             match config {
                 LpFastClkConfig::RcFast => rc_fast_clk_root_source(clocks),
-                LpFastClkConfig::XtalD2 => xtal_d2_clk_root_source(clocks),
+                LpFastClkConfig::Xtal => xtal_clk_root_source(clocks),
             }
         }
         /// Returns the clock source that `LP_PERI_CLK` currently runs on.
@@ -4364,14 +4366,20 @@ macro_rules! define_clock_tree_types {
             mpll_clk_frequency()
         }
         pub fn request_xtal_d2_clk(clocks: &mut ClockTree) {
-            trace!("Enabling XTAL_D2_CLK");
-            request_xtal_clk(clocks);
-            enable_xtal_d2_clk_impl(clocks, true);
+            trace!("Requesting XTAL_D2_CLK");
+            if increment_reference_count(&mut clocks.xtal_d2_clk_refcount) {
+                trace!("Enabling XTAL_D2_CLK");
+                request_xtal_clk(clocks);
+                enable_xtal_d2_clk_impl(clocks, true);
+            }
         }
         pub fn release_xtal_d2_clk(clocks: &mut ClockTree) {
-            trace!("Disabling XTAL_D2_CLK");
-            enable_xtal_d2_clk_impl(clocks, false);
-            release_xtal_clk(clocks);
+            trace!("Releasing XTAL_D2_CLK");
+            if decrement_reference_count(&mut clocks.xtal_d2_clk_refcount) {
+                trace!("Disabling XTAL_D2_CLK");
+                enable_xtal_d2_clk_impl(clocks, false);
+                release_xtal_clk(clocks);
+            }
         }
         #[inline(always)]
         pub fn xtal_d2_clk_frequency() -> u32 {
@@ -4542,13 +4550,13 @@ macro_rules! define_clock_tree_types {
             refresh_lp_fast_clk_downstream(clocks);
             match new_selector {
                 LpFastClkConfig::RcFast => request_rc_fast_clk(clocks),
-                LpFastClkConfig::XtalD2 => request_xtal_d2_clk(clocks),
+                LpFastClkConfig::Xtal => request_xtal_clk(clocks),
             }
             configure_lp_fast_clk_impl(clocks, old_selector, new_selector);
             if let Some(old_selector) = old_selector {
                 match old_selector {
                     LpFastClkConfig::RcFast => release_rc_fast_clk(clocks),
-                    LpFastClkConfig::XtalD2 => release_xtal_d2_clk(clocks),
+                    LpFastClkConfig::Xtal => release_xtal_clk(clocks),
                 }
             }
         }
@@ -4559,7 +4567,7 @@ macro_rules! define_clock_tree_types {
             trace!("Enabling LP_FAST_CLK");
             match unwrap!(clocks.lp_fast_clk) {
                 LpFastClkConfig::RcFast => request_rc_fast_clk(clocks),
-                LpFastClkConfig::XtalD2 => request_xtal_d2_clk(clocks),
+                LpFastClkConfig::Xtal => request_xtal_clk(clocks),
             }
             enable_lp_fast_clk_impl(clocks, true);
         }
@@ -4568,13 +4576,13 @@ macro_rules! define_clock_tree_types {
             enable_lp_fast_clk_impl(clocks, false);
             match unwrap!(clocks.lp_fast_clk) {
                 LpFastClkConfig::RcFast => release_rc_fast_clk(clocks),
-                LpFastClkConfig::XtalD2 => release_xtal_d2_clk(clocks),
+                LpFastClkConfig::Xtal => release_xtal_clk(clocks),
             }
         }
         pub fn lp_fast_clk_config_frequency(config: LpFastClkConfig) -> u32 {
             match config {
                 LpFastClkConfig::RcFast => rc_fast_clk_frequency(),
-                LpFastClkConfig::XtalD2 => xtal_d2_clk_frequency(),
+                LpFastClkConfig::Xtal => xtal_clk_frequency(),
             }
         }
         #[inline(always)]

@@ -57,7 +57,7 @@ system_clocks = { clock_tree = [
     # LP clocks
     { name = "LP_FAST_CLK", type = "mux", variants = [
         { name = "RC_FAST", outputs = "RC_FAST_CLK" },
-        { name = "XTAL_D2", outputs = "XTAL_D2_CLK" },
+        { name = "XTAL",    outputs = "XTAL_CLK" },
     ] },
     { name = "LP_PERI_CLK", type = "generic", always_on = true, params = { divisor = "0..64" }, output = "LP_FAST_CLK / (divisor + 1)" },
     { name = "LP_SLOW_CLK", type = "mux", variants = [
