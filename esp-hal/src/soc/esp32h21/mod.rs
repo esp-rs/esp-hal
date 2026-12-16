@@ -33,6 +33,20 @@ pub(crate) fn pre_init() {
     crate::peripherals::HP_APM::regs()
         .func_ctrl()
         .write(|w| unsafe { w.bits(0x0) });
+
+    // Mirrors ESP-IDF's `init_rng`, see <https://github.com/espressif/esp-idf/blob/8d7d8aef588/components/esp_hw_support/hw_random.c#L114-L120>
+    rng_ll_enable();
+}
+
+// See <https://github.com/espressif/esp-idf/blob/5b795ce66ff/components/hal/esp32h21/include/hal/rng_ll.h#L74-L80>
+fn rng_ll_enable() {
+    let rng = crate::peripherals::RNG::regs();
+    rng.clk_en().modify(|_, w| w.rng_ck_en().set_bit());
+    rng.rng_cfg().modify(|_, w| unsafe {
+        w.rng_sample_enable().set_bit();
+        w.rtc_timer_en().bits(0);
+        w.rng_timer_en().clear_bit()
+    });
 }
 
 /// Invalidate a specific range of addresses in the cache.

@@ -88,6 +88,7 @@ peripherals = [
     { name = "PMU" },
     { name = "PVT" },
     { name = "RMT" },
+    { name = "RNG", pac = "LP_PERI" },
     { name = "RSA", interrupts = { peri = "RSA" } },
     { name = "SHA", interrupts = { peri = "SHA" } },
     { name = "ETM", pac = "SOC_ETM" },
@@ -342,9 +343,10 @@ support_status = "not_supported"
 support_status = "not_supported"
 
 [device.rng]
-support_status = "not_supported"
-trng_supported = true
+support_status = { status = "partial", issue = 5979 }
+trng_supported = false
 apb_cycle_wait_num = 16 # TODO
+is_lp_sys = true
 
 [device.parl_io]
 support_status = "not_supported"
