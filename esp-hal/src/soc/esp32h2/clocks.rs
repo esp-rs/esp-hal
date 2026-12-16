@@ -77,7 +77,7 @@ impl CpuClock {
         cpu_clk: Some(CpuClkConfig::new(0)),
         ahb_clk: Some(AhbClkConfig::new(1)),
         apb_clk: Some(ApbClkConfig::new(0)),
-        crypto_clk: Some(CryptoClkConfig::PllF64m),
+        crypto_clk: Some(CryptoClkConfig::PllF96m),
         iomux_function_clock: Some(IomuxFunctionClockConfig::PllF48m),
         lp_fast_clk: Some(LpFastClkConfig::RcFastClk),
         lp_slow_clk: Some(xtal32k::default_lp_slow_clk()),
