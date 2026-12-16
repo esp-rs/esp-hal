@@ -113,8 +113,9 @@ touch! {
     (5, GPIO12)
     (6, GPIO14)
     (7, GPIO27)
-    // Touch channel 8 is GPIO33 and channel 9 is GPIO32, but the hardware swaps the register
-    // fields of the two channels.
+    // ESP32 swaps channels 8 and 9 in SENS/RTCIO (IDF `TOUCH_LL_CHAN_SWAP` /
+    // `TOUCH_LL_BITS_SWAP`). The number here is that hardware index, not the IDF logical
+    // channel: IDF `TOUCH_PAD_NUM8` is GPIO33 (hardware 9), `NUM9` is GPIO32 (hardware 8).
     // See https://github.com/espressif/esp-idf/blob/63cfb033de58a1436ca6311704ac0d6b4269fe99/components/esp_hal_touch_sens/esp32/include/hal/touch_sensor_ll.h#L35-L38.
     (8, GPIO32)
     (9, GPIO33)

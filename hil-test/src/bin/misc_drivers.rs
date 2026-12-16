@@ -119,7 +119,9 @@ mod touch {
     #[cfg(touch_version = "1")]
     #[test]
     fn interrupt_follows_the_threshold(p: Peripherals) {
-        let (pin, _) = hil_test::common_test_pins!(p);
+        let (pin, other_pin) = hil_test::common_test_pins!(p);
+        // Same as above: the connected pin must not keep a pull-down after reset.
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
         let touch = Touch::new(p.TOUCH, Config::default()).unwrap();
         let mut pad = touch.pad(pin);
 
@@ -141,6 +143,7 @@ mod touch {
 #[embedded_test::tests(default_timeout = 3, executor = hil_test::Executor::new())]
 mod touch_async {
     use esp_hal::{
+        gpio::{Input, InputConfig, Pull},
         peripherals::Peripherals,
         touch::{Config, Touch},
     };
@@ -152,7 +155,8 @@ mod touch_async {
 
     #[test]
     async fn wait_for_touch_ends_below_the_threshold(p: Peripherals) {
-        let (pin, _) = hil_test::common_test_pins!(p);
+        let (pin, other_pin) = hil_test::common_test_pins!(p);
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
         let touch = Touch::new(p.TOUCH, Config::default()).unwrap().into_async();
         let mut pad = touch.pad(pin);
 
