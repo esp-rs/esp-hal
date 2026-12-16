@@ -152,14 +152,13 @@ impl<'d> Touch<'d, Blocking> {
     /// [`Rtc::set_interrupt_handler`](crate::rtc_cntl::Rtc::set_interrupt_handler)
     /// replaces it.
     #[cfg(touch_version = "1")]
-    pub fn into_async(self) -> Touch<'d, Async> {
+    pub fn into_async(mut self) -> Touch<'d, Async> {
         ll::bind_interrupt_handler();
+        self._guard.unbind_rtc_core = true;
 
         Touch {
             _inner: self._inner,
-            _guard: TouchGuard {
-                unbind_rtc_core: true,
-            },
+            _guard: self._guard,
             _mode: PhantomData,
         }
     }
@@ -169,14 +168,13 @@ impl<'d> Touch<'d, Blocking> {
 impl<'d> Touch<'d, Async> {
     /// Disables the interrupt handler that [`into_async`](Touch::into_async)
     /// binds.
-    pub fn into_blocking(self) -> Touch<'d, Blocking> {
+    pub fn into_blocking(mut self) -> Touch<'d, Blocking> {
         ll::disable_interrupt();
+        self._guard.unbind_rtc_core = false;
 
         Touch {
             _inner: self._inner,
-            _guard: TouchGuard {
-                unbind_rtc_core: false,
-            },
+            _guard: self._guard,
             _mode: PhantomData,
         }
     }
