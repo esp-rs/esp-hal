@@ -319,7 +319,7 @@ support_status = { status = "not_supported", issue = 5374 }
 support_status = "not_supported"
 
 [device.touch]
-support_status = { status = "partial", issue = 1905 }
+support_status = { status = "partial", issue = 6780 }
 version = 2
 
 [device.ds]

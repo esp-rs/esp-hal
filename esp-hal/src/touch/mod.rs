@@ -87,6 +87,17 @@ impl Default for Config {
 #[non_exhaustive]
 pub enum ConfigError {}
 
+/// Stops the touch peripheral when [`Touch`] is dropped.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+struct TouchGuard;
+
+impl Drop for TouchGuard {
+    fn drop(&mut self) {
+        ll::deinit();
+    }
+}
+
 /// Touch sensor driver.
 ///
 /// Create the pads to measure with [`pad`](Self::pad).
@@ -94,6 +105,7 @@ pub enum ConfigError {}
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Touch<'d, Dm: DriverMode> {
     _inner: TOUCH<'d>,
+    _guard: TouchGuard,
     _mode: PhantomData<Dm>,
 }
 
@@ -115,6 +127,7 @@ impl<'d> Touch<'d, Blocking> {
 
         let mut touch = Self {
             _inner: peripheral,
+            _guard: TouchGuard,
             _mode: PhantomData,
         };
         touch.apply_config(&config)?;
@@ -134,6 +147,7 @@ impl<'d> Touch<'d, Blocking> {
 
         Touch {
             _inner: self._inner,
+            _guard: self._guard,
             _mode: PhantomData,
         }
     }
@@ -148,6 +162,7 @@ impl<'d> Touch<'d, Async> {
 
         Touch {
             _inner: self._inner,
+            _guard: self._guard,
             _mode: PhantomData,
         }
     }

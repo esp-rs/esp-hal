@@ -107,6 +107,78 @@ pub(super) fn remove_pad(touch_nr: u8) {
     });
 }
 
+/// Leaves the peripheral idle.
+///
+/// Skips waterproof / denoise / proximity / sleep-channel
+/// cleanup: this driver never enables those.
+pub(super) fn deinit() {
+    const TOUCH_PAD_BIT_MASK_ALL: u16 = 0x7fff;
+
+    PADS_LOCK.lock(|| {
+        let rtccntl = LPWR::regs();
+        let sens = SENS::regs();
+
+        // `touch_ll_reset_benchmark` needs the clock gate on.
+        rtccntl
+            .touch_ctrl2()
+            .modify(|_, w| w.touch_clkgate_en().set_bit());
+        sens.sar_touch_chn_st().write(|w| unsafe {
+            cfg_select! {
+                esp32s2 => w.touch_channel_clr().bits(TOUCH_PAD_BIT_MASK_ALL),
+                _ => w.sar_touch_channel_clr().bits(TOUCH_PAD_BIT_MASK_ALL),
+            }
+        });
+        // touch_ll_sleep_reset_benchmark
+        rtccntl
+            .touch_approach()
+            .write(|w| w.touch_slp_channel_clr().set_bit());
+
+        stop_fsm();
+        // touch_ll_clkgate(false)
+        rtccntl
+            .touch_ctrl2()
+            .modify(|_, w| w.touch_clkgate_en().clear_bit());
+        // touch_ll_clear_channel_mask(ALL)
+        select_pads(0);
+        // touch_ll_clear_trigger_status_mask
+        sens.sar_touch_conf().modify(|_, w| {
+            cfg_select! {
+                esp32s2 => w.touch_status_clr().set_bit(),
+                _ => w.sar_touch_status_clr().set_bit(),
+            }
+        });
+        // touch_ll_intr_disable / clear (TOUCH_PAD_INTR_MASK_ALL)
+        rtccntl.int_ena().modify(|_, w| {
+            w.touch_done().clear_bit();
+            w.touch_active().clear_bit();
+            w.touch_inactive().clear_bit();
+            w.touch_scan_done().clear_bit();
+            w.touch_timeout().clear_bit()
+        });
+        rtccntl.int_clr().write(|w| {
+            w.touch_done().clear_bit_by_one();
+            w.touch_active().clear_bit_by_one();
+            w.touch_inactive().clear_bit_by_one();
+            w.touch_scan_done().clear_bit_by_one();
+            w.touch_timeout().clear_bit_by_one()
+        });
+        // touch_ll_timeout_disable
+        rtccntl
+            .touch_timeout_ctrl()
+            .modify(|_, w| w.touch_timeout_en().clear_bit());
+        // touch_ll_reset
+        rtccntl
+            .touch_ctrl2()
+            .modify(|_, w| w.touch_reset().clear_bit());
+        rtccntl
+            .touch_ctrl2()
+            .modify(|_, w| w.touch_reset().set_bit());
+        rtccntl
+            .touch_ctrl2()
+            .modify(|_, w| w.touch_reset().clear_bit());
+    });
+}
+
 pub(super) fn try_read(touch_nr: u8) -> Option<u32> {
     LPWR::regs()
         .int_raw()

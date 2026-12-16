@@ -25,6 +25,21 @@ pub(super) fn init() {
     });
 }
 
+/// Deinitializes the touch peripheral.
+pub(super) fn deinit() {
+    // touch_ll_stop_fsm
+    LPWR::regs()
+        .state0()
+        .write(|w| w.touch_slp_timer_en().clear_bit());
+    // touch_ll_clear_trigger_status_mask
+    SENS::regs()
+        .sar_touch_ctrl2()
+        .write(|w| w.touch_meas_en_clr().set_bit());
+    // touch_ll_intr_disable
+    LPWR::regs().int_ena().write(|w| w.touch().clear_bit());
+    disable_interrupt();
+}
+
 pub(super) fn apply_config(config: &Config) {
     let sens = SENS::regs();
 

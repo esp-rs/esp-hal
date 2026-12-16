@@ -327,7 +327,7 @@ has_sclk_enable = true
 support_status = { status = "partial", issue = 6783 }
 
 [device.touch]
-support_status = { status = "partial", issue = 1905 }
+support_status = { status = "partial", issue = 6780 }
 version = 2
 
 [device.ds]
