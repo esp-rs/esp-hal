@@ -37,7 +37,6 @@ pub(super) fn deinit() {
         .write(|w| w.touch_meas_en_clr().set_bit());
     // touch_ll_intr_disable
     LPWR::regs().int_ena().write(|w| w.touch().clear_bit());
-    disable_interrupt();
 }
 
 pub(super) fn apply_config(config: &Config) {

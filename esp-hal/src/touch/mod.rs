@@ -90,10 +90,17 @@ pub enum ConfigError {}
 /// Stops the touch peripheral when [`Touch`] is dropped.
 #[derive(Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-struct TouchGuard;
+struct TouchGuard {
+    #[cfg(touch_version = "1")]
+    unbind_rtc_core: bool,
+}
 
 impl Drop for TouchGuard {
     fn drop(&mut self) {
+        #[cfg(touch_version = "1")]
+        if self.unbind_rtc_core {
+            ll::disable_interrupt();
+        }
         ll::deinit();
     }
 }
@@ -127,7 +134,10 @@ impl<'d> Touch<'d, Blocking> {
 
         let mut touch = Self {
             _inner: peripheral,
-            _guard: TouchGuard,
+            _guard: TouchGuard {
+                #[cfg(touch_version = "1")]
+                unbind_rtc_core: false,
+            },
             _mode: PhantomData,
         };
         touch.apply_config(&config)?;
@@ -147,7 +157,9 @@ impl<'d> Touch<'d, Blocking> {
 
         Touch {
             _inner: self._inner,
-            _guard: self._guard,
+            _guard: TouchGuard {
+                unbind_rtc_core: true,
+            },
             _mode: PhantomData,
         }
     }
@@ -162,7 +174,9 @@ impl<'d> Touch<'d, Async> {
 
         Touch {
             _inner: self._inner,
-            _guard: self._guard,
+            _guard: TouchGuard {
+                unbind_rtc_core: false,
+            },
             _mode: PhantomData,
         }
     }
