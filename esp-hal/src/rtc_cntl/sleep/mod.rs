@@ -13,6 +13,33 @@
 //!    * `touch`
 //!    * `ULP (Ultra-Low Power)` wake
 //!    * `BT (Bluetooth) wake` - light sleep only
+#![doc = cfg_select! {
+    sleep_keeps_usb_serial_jtag => r#"
+## USB Serial/JTAG
+
+The `keep_usb_serial_jtag_connected` field of [`RtcSleepConfig`], `true` by default, keeps USB
+Serial/JTAG connected to a USB host across light sleep, so that the console and the debugger keep
+working. If the field is `false`, the light sleep disconnects USB Serial/JTAG from the host.
+"#,
+    _ => "",
+}]
+#![doc = cfg_select! {
+    sleep_keeps_cpu_powered_for_usb_serial_jtag => r#"
+
+While a host is connected, light sleep keeps USB Serial/JTAG running and the CPU powered, even if
+CPU power-down is enabled, which increases the light-sleep current. While a debugger is attached,
+such a light sleep also keeps what JTAG needs. The debug module stays active after the debugger
+disconnects, so this lasts until the next chip reset.
+"#,
+    sleep_keeps_usb_serial_jtag => r#"
+
+While a host is connected, light sleep keeps USB Serial/JTAG running, which increases the
+light-sleep current. While a debugger is attached, such a light sleep also keeps the CPU powered
+and the clocks that JTAG needs. The debug module stays active after the debugger disconnects, so
+the higher current lasts until the next chip reset.
+"#,
+    _ => "",
+}]
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -109,6 +136,8 @@ impl WakeupWaits {
 
 #[cfg(soc_has_pmu)]
 pub(crate) mod pmu_common;
+#[cfg(sleep_keeps_usb_serial_jtag)]
+mod usb_serial_jtag;
 
 #[cfg_attr(esp32, path = "esp32.rs")]
 #[cfg_attr(esp32s2, path = "esp32s2.rs")]
@@ -167,8 +196,8 @@ pub(crate) fn init(rtc: &Rtc<'_>) {
     // changes a path.
     gpio::wakeup::record_wakeup();
 
-    // Release the pads after a deep-sleep wake only, and only if the previous
-    // run armed an IO wake source.
+    // Release the pads after a deep-sleep wake if the previous run armed an IO wake source. A USB
+    // reset during light sleep has the same reset reason and also needs the release.
     if super::reset_reason(crate::system::Cpu::ProCpu) == Some(super::SocResetReason::CoreDeepSleep)
         && gpio::wakeup::wake_enabled()
     {
@@ -178,6 +207,21 @@ pub(crate) fn init(rtc: &Rtc<'_>) {
     RtcSleepConfig::base_settings(rtc);
 
     set_mask(0);
+}
+
+/// Returns whether the last reset was a wakeup from deep sleep.
+///
+/// On a chip that keeps USB Serial/JTAG running in light sleep, a USB reset during a light sleep
+/// has the same reset reason. The sleep mode that the sleep code leaves for the ROM tells the two
+/// apart.
+pub(crate) fn woke_from_deep_sleep() -> bool {
+    let deep_sleep_reset = super::reset_reason(crate::system::Cpu::ProCpu)
+        == Some(super::SocResetReason::CoreDeepSleep);
+
+    cfg_select! {
+        sleep_keeps_usb_serial_jtag => deep_sleep_reset && pmu_common::last_sleep_was_deep(),
+        _ => deep_sleep_reset,
+    }
 }
 
 /// Low-power management.
@@ -439,6 +483,14 @@ impl<'d> LowPower<'d> {
         let rtc = Rtc::new(unsafe { crate::peripherals::RTC_TIMER::steal() });
 
         let mut config = config;
+        // From here, the field tells whether this sleep keeps USB Serial/JTAG running.
+        // `set_sleep_kind` reads it.
+        #[cfg(sleep_keeps_usb_serial_jtag)]
+        {
+            config.keep_usb_serial_jtag_connected = config.keep_usb_serial_jtag_connected
+                && kind == SleepKind::Light
+                && usb_serial_jtag::host_connected();
+        }
         config.set_sleep_kind(kind);
         #[cfg(modem_retention = "regdma")]
         crate::rtc_cntl::regdma::prepare_sleep(kind == SleepKind::Light);
@@ -462,6 +514,7 @@ impl<'d> LowPower<'d> {
         // it. A buffer that another core installs during this sleep serves the next one.
         #[cfg(supports_cpu_power_down)]
         let retention_buffer = match kind {
+            SleepKind::Light if usb_keeps_cpu_powered(&config) => None,
             SleepKind::Light => crate::rtc_cntl::installed_buffer_ptr(),
             SleepKind::Deep => None,
         };
@@ -669,6 +722,26 @@ unsafe extern "C" {
 #[unsafe(export_name = "__esp_phy_default_deep_sleep_prepare")]
 extern "C" fn esp_phy_default_deep_sleep_prepare() {}
 
+/// Returns whether a light sleep with this configuration keeps the CPU powered for USB
+/// Serial/JTAG.
+///
+/// On some chips, a powered-down CPU does not reliably come back from a sleep that keeps USB
+/// Serial/JTAG connected. On the others, such a sleep keeps the CPU powered while a debugger is
+/// attached, because powering it down loses the debug module.
+#[cfg(all(supports_cpu_power_down, feature = "rt"))]
+fn usb_keeps_cpu_powered(config: &RtcSleepConfig) -> bool {
+    cfg_select! {
+        sleep_keeps_cpu_powered_for_usb_serial_jtag => config.keep_usb_serial_jtag_connected,
+        sleep_keeps_usb_serial_jtag => {
+            config.keep_usb_serial_jtag_connected && crate::debugger::debugger_connected()
+        }
+        _ => {
+            let _ = config;
+            false
+        }
+    }
+}
+
 /// Requests the sleep, and returns whether the hardware rejected the request.
 ///
 /// This part switches the CPU clock, and it can suspend the caches or power down the CPU. The code
@@ -695,6 +768,8 @@ fn sleep_transition(
         cpu_retention::prepare_cpu_retention(retention_buffer);
 
         let saved = config.start_sleep(wakeup_mask, reject_mask);
+        #[cfg(sleep_keeps_usb_serial_jtag)]
+        let usb_serial_jtag = usb_serial_jtag::disconnect_for_sleep(config, kind);
         // After the CPU clock switch, because the RC_FAST disable path writes `CK8M_WAIT`.
         #[cfg(not(soc_has_pmu))]
         wakeup_waits.write();
@@ -738,6 +813,10 @@ fn sleep_transition(
         }
 
         config.finish_sleep();
+        #[cfg(sleep_keeps_usb_serial_jtag)]
+        if let Some(usb_serial_jtag) = usb_serial_jtag {
+            usb_serial_jtag.reconnect();
+        }
         saved.restore();
 
         rejected
