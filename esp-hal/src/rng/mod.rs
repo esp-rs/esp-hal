@@ -120,6 +120,33 @@ impl Rng {
     }
 
     #[procmacros::doc_replace]
+    /// Reads a `u32` integer from `RNG` without throttling.
+    ///
+    /// Unlike [Rng::random], this does not ensure that enough APB cycles
+    /// have passed since the last read. Therefore you should only call it
+    /// infrequently (<5 MHz).
+    ///
+    /// # Examples
+    ///
+    /// ```rust, no_run
+    /// # {before_snippet}
+    /// use esp_hal::{delay::Delay, rng::Rng};
+    ///
+    /// let rng = Rng::new();
+    /// let delay = Delay::new();
+    /// loop {
+    ///     let random_number = rng.random_unthrottled();
+    ///     delay.delay_millis(1);
+    /// }
+    /// # {after_snippet}
+    /// ```
+    #[inline]
+    #[instability::unstable]
+    pub fn random_unthrottled(&self) -> u32 {
+        ll::read_unthrottled()
+    }
+
+    #[procmacros::doc_replace]
     /// Reads enough bytes from hardware random number generator to fill
     /// `buffer`.
     ///
