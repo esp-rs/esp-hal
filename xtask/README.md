@@ -131,7 +131,7 @@ cargo xfmt                   # cargo alias for `xtask fmt`
 
 To start the release process, run `cargo xrelease plan` to prepare all crates, or `cargo xrelease plan <a space-separated list of crates>` to release a specific crate and its dependencies.
 
-For example, to release `esp-println`, run `cargo xrelease plan esp-println`.
+For example, to release `esp-alloc`, run `cargo xrelease plan esp-alloc`.
 
 The release is a multi-step process. Each step in the process will tell you what to do next.
 

@@ -149,10 +149,9 @@ fn main() -> ! {
             // `New` is the state a rollback-enabled bootloader changes to
             // `PendingVerify` on the next boot. The default `espflash`
             // bootloader leaves `New` unchanged.
-            log::info!("Changing OTA slot and setting the state to NEW");
+            log::info!("Changing OTA slot with the state NEW");
 
-            ota.activate_next_partition().unwrap();
-            ota.set_current_ota_state(esp_bootloader_esp_idf::ota::OtaImageState::New)
+            ota.activate_next_partition(esp_bootloader_esp_idf::ota::OtaImageState::New)
                 .unwrap();
         }
     }

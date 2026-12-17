@@ -49,11 +49,9 @@ jobs:
               [/esp-ieee802154/i, "package:esp-ieee802154"],
               [/esp-lp-hal/i, "package:esp-lp-hal"],
               [/metadata/i, "package:esp-metadata"],
-              [/println/i, "package:esp-println"],
               [/\b(?:radio|esp[-_ ]?radio|wi[-_ ]?fi|ble|bluetooth|esp[-_ ]?now)\b/i, "package:esp-radio"],
               [/riscv-rt/i, "package:esp-riscv-rt"],
               [/esp-rom-sys/i, "package:esp-rom-sys"],
-              [/storage/i, "package:esp-storage"],
               [/xtensa-lx-rt/i, "package:xtensa-lx-rt"],
               [/xtensa-lx(?!-rt)/i, "package:xtensa-lx"],
 
