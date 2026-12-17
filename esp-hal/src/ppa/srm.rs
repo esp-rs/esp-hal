@@ -14,12 +14,12 @@
 //! ## Configuration
 //!
 //! [`Config`] selects the transformation, source region of interest, byte or channel swaps,
-//! alpha update, and grayscale weights. [`Input`] and [`Output`] describe the images.
+//! alpha update, YUV color space parameters, and grayscale weights. [`Input`] and [`Output`]
+//! describe the images.
 //!
 //! Image buffers must meet the following requirements:
 //!
-//! - Each buffer must contain at least `width * height * format.bytes_per_pixel()` bytes for its
-//!   image size.
+//! - Each buffer must contain at least `format.buffer_len(size)` bytes for its image size.
 //! - Buffers must be entirely within internal RAM or initialized PSRAM.
 //! - __output_alignment__
 //!
@@ -87,7 +87,6 @@ const MAX_DIMENSION: usize = 0x3fff;
 // SRM output dimensions are limited to 13 bits.
 const MAX_SRM_DIMENSION: usize = 0x1fff;
 const SRM_TRIGGER: u8 = 1;
-const INPUT_BLOCK_HEIGHT: u16 = 34;
 const OUTPUT_BLOCK_SIZE: Size = Size {
     width: 2,
     height: 2,
@@ -124,6 +123,32 @@ pub struct Offset {
     pub x: usize,
     /// Vertical offset in pixels.
     pub y: usize,
+}
+
+/// YUV color value range.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+#[instability::unstable]
+pub enum ColorRange {
+    /// Limited (narrow) range: Y in `16..=235`, U and V in `16..=240`.
+    #[default]
+    Limited,
+    /// Full range: Y, U, and V in `0..=255`.
+    Full,
+}
+
+/// YUV color conversion standard.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+#[instability::unstable]
+pub enum ColorStandard {
+    /// ITU-R BT.601.
+    #[default]
+    Bt601,
+    /// ITU-R BT.709.
+    Bt709,
 }
 
 /// Alpha channel update mode applied to an input image.
@@ -176,10 +201,27 @@ impl Default for Rgb2Gray {
 #[non_exhaustive]
 #[instability::unstable]
 pub enum PixelFormat {
-    /// Packed UYVY 4:2:2, using limited-range BT.601 color conversion.
+    /// Packed UYVY 4:2:2.
     ///
     /// Widths, horizontal offsets, and region widths must be even.
     Uyvy422,
+    /// Packed VYUY 4:2:2 (input only).
+    ///
+    /// Widths, horizontal offsets, and region widths must be even.
+    Vyuy422,
+    /// Packed YUYV 4:2:2 (input only).
+    ///
+    /// Widths, horizontal offsets, and region widths must be even.
+    Yuyv422,
+    /// Packed YVYU 4:2:2 (input only).
+    ///
+    /// Widths, horizontal offsets, and region widths must be even.
+    Yvyu422,
+    /// Packed YUV 4:2:0 (12 bits per pixel).
+    ///
+    /// Each 2x2 block stores `Cb, Y00, Y01` in the first row and `Cr, Y10, Y11` in the second.
+    /// Widths, heights, offsets, and region dimensions must all be even.
+    Yuv420,
     /// RGB565 in native byte order.
     ///
     /// Conversion to 8-bit channels fills the least significant bits with zeros.
@@ -195,44 +237,121 @@ pub enum PixelFormat {
     Gray8,
 }
 
+struct FormatInfo {
+    bits_per_pixel: usize,
+    dma_pixel_size: u32,
+    color_mode: u8,
+    yuv422_rx_byte_order: u8,
+    alignment: (usize, usize),
+    // DMA2D port block size for a 32x32 SRM macroblock.
+    // See <https://github.com/espressif/esp-idf/blob/ce2100de51a4d9a372f26578fd2ee763ca4b1279/components/esp_hal_ppa/esp32s31/include/hal/ppa_ll.h#L586-L605>.
+    input_block_size: (u16, u16),
+    output_supported: bool,
+    byte_swap_supported: bool,
+    rgb_swap_supported: bool,
+}
+
 impl PixelFormat {
-    /// Returns the number of bytes per pixel.
+    /// Returns the number of bits per pixel.
     #[instability::unstable]
-    pub fn bytes_per_pixel(self) -> usize {
-        match self {
-            Self::Gray8 => 1,
-            Self::Rgb565 | Self::Uyvy422 => 2,
-            Self::Rgb888 => 3,
-            Self::Argb8888 => 4,
-        }
+    pub fn bits_per_pixel(self) -> usize {
+        self.info().bits_per_pixel
     }
 
-    fn dma_pixel_size(self) -> u32 {
-        match self {
-            Self::Gray8 => 1,
-            Self::Rgb565 | Self::Uyvy422 => 3,
-            Self::Rgb888 => 4,
-            Self::Argb8888 => 5,
+    /// Returns the minimum buffer length in bytes for an image of `size`, or `None` if the
+    /// dimensions do not satisfy the format's alignment requirements or the length overflows.
+    #[instability::unstable]
+    pub fn buffer_len(self, size: Size) -> Option<usize> {
+        let info = self.info();
+        let (align_x, align_y) = info.alignment;
+        if !size.width.is_multiple_of(align_x) || !size.height.is_multiple_of(align_y) {
+            return None;
         }
+        let bits = size
+            .width
+            .checked_mul(size.height)?
+            .checked_mul(info.bits_per_pixel)?;
+        if !bits.is_multiple_of(8) {
+            return None;
+        }
+        Some(bits / 8)
     }
 
-    fn color_mode(self) -> u8 {
-        match self {
-            Self::Uyvy422 => 9,
-            Self::Rgb565 => 2,
-            Self::Rgb888 => 1,
-            Self::Argb8888 => 0,
-            Self::Gray8 => 12,
+    const fn info(self) -> FormatInfo {
+        const fn yuv422(yuv422_rx_byte_order: u8, output_supported: bool) -> FormatInfo {
+            FormatInfo {
+                bits_per_pixel: 16,
+                dma_pixel_size: 3,
+                color_mode: 9,
+                yuv422_rx_byte_order,
+                alignment: (2, 1),
+                input_block_size: (36, 34),
+                output_supported,
+                byte_swap_supported: false,
+                rgb_swap_supported: false,
+            }
         }
-    }
 
-    fn input_block_width(self) -> u16 {
-        // A 32-pixel SRM block uses an input block width of 34 pixels,
-        // or 36 for packed YUV422.
-        // See <https://github.com/espressif/esp-idf/blob/ce2100de51a4d9a372f26578fd2ee763ca4b1279/components/esp_hal_ppa/esp32s31/include/hal/ppa_ll.h#L586-L605>.
         match self {
-            Self::Uyvy422 => 36,
-            Self::Rgb565 | Self::Rgb888 | Self::Argb8888 | Self::Gray8 => 34,
+            Self::Uyvy422 => yuv422(0, true),
+            Self::Vyuy422 => yuv422(1, false),
+            Self::Yuyv422 => yuv422(2, false),
+            Self::Yvyu422 => yuv422(3, false),
+            Self::Yuv420 => FormatInfo {
+                bits_per_pixel: 12,
+                dma_pixel_size: 2,
+                color_mode: 8,
+                yuv422_rx_byte_order: 0,
+                alignment: (2, 2),
+                input_block_size: (36, 36),
+                output_supported: true,
+                byte_swap_supported: false,
+                rgb_swap_supported: false,
+            },
+            Self::Rgb565 => FormatInfo {
+                bits_per_pixel: 16,
+                dma_pixel_size: 3,
+                color_mode: 2,
+                yuv422_rx_byte_order: 0,
+                alignment: (1, 1),
+                input_block_size: (34, 34),
+                output_supported: true,
+                byte_swap_supported: true,
+                rgb_swap_supported: true,
+            },
+            Self::Rgb888 => FormatInfo {
+                bits_per_pixel: 24,
+                dma_pixel_size: 4,
+                color_mode: 1,
+                yuv422_rx_byte_order: 0,
+                alignment: (1, 1),
+                input_block_size: (34, 34),
+                output_supported: true,
+                byte_swap_supported: false,
+                rgb_swap_supported: true,
+            },
+            Self::Argb8888 => FormatInfo {
+                bits_per_pixel: 32,
+                dma_pixel_size: 5,
+                color_mode: 0,
+                yuv422_rx_byte_order: 0,
+                alignment: (1, 1),
+                input_block_size: (34, 34),
+                output_supported: true,
+                byte_swap_supported: true,
+                rgb_swap_supported: true,
+            },
+            Self::Gray8 => FormatInfo {
+                bits_per_pixel: 8,
+                dma_pixel_size: 1,
+                color_mode: 12,
+                yuv422_rx_byte_order: 0,
+                alignment: (1, 1),
+                input_block_size: (34, 34),
+                output_supported: true,
+                byte_swap_supported: false,
+                rgb_swap_supported: false,
+            },
         }
     }
 }
@@ -306,6 +425,14 @@ pub struct Config {
     byte_swap: bool,
     /// Alpha channel update applied to the input image.
     alpha_update: AlphaUpdate,
+    /// Color value range of YUV input. Ignored for non-YUV inputs.
+    input_yuv_range: ColorRange,
+    /// Color conversion standard of YUV input. Ignored for non-YUV inputs.
+    input_yuv_standard: ColorStandard,
+    /// Color value range of YUV output. Ignored for non-YUV outputs.
+    output_yuv_range: ColorRange,
+    /// Color conversion standard of YUV output. Ignored for non-YUV outputs.
+    output_yuv_standard: ColorStandard,
     /// Weights used when converting RGB inputs to [`PixelFormat::Gray8`].
     rgb2gray: Rgb2Gray,
 }
@@ -323,6 +450,10 @@ impl Default for Config {
             rgb_swap: false,
             byte_swap: false,
             alpha_update: AlphaUpdate::default(),
+            input_yuv_range: ColorRange::default(),
+            input_yuv_standard: ColorStandard::default(),
+            output_yuv_range: ColorRange::default(),
+            output_yuv_standard: ColorStandard::default(),
             rgb2gray: Rgb2Gray::default(),
         }
     }
@@ -405,7 +536,7 @@ pub enum Error {
     InvalidSize,
     /// A scaling factor is outside the supported range or is NaN.
     InvalidScale,
-    /// An unsupported swap or grayscale weight configuration.
+    /// An unsupported format, swap, or grayscale weight configuration.
     InvalidConfig,
     /// A destination address or length does not meet the [buffer requirements][self].
     UnalignedBuffer,
@@ -480,7 +611,7 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidConfig`] when swap or grayscale weight configuration is invalid.
+    /// - [`Error::InvalidConfig`] when format, swap, or grayscale weights are invalid.
     /// - [`Error::InvalidSize`] when dimensions, offsets, regions, or buffer lengths are invalid.
     /// - [`Error::InvalidScale`] when a scaling factor is invalid.
     /// - [`Error::UnalignedBuffer`] when a destination address or length is unaligned.
@@ -495,7 +626,7 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
         output: Output<'_>,
         config: Config,
     ) -> Result<(), Error> {
-        validate_config(input.format, &config)?;
+        validate_config(input.format, output.format, &config)?;
         let (crop_size, scale_x, scale_y) = validate_geometry(&input, &output, &config)?;
         validate_memory(input.data, output.data)?;
 
@@ -534,10 +665,12 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             w.in_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
             w.indscr_burst_en_ch().set_bit()
         });
+        let input_info = input.format.info();
+        let output_info = output.format.info();
+        let (block_w, block_h) = input_info.input_block_size;
         dma.out_dscr_port_blk_ch(tx_channel).write(|w| unsafe {
-            w.out_dscr_port_blk_h_ch()
-                .bits(input.format.input_block_width());
-            w.out_dscr_port_blk_v_ch().bits(INPUT_BLOCK_HEIGHT)
+            w.out_dscr_port_blk_h_ch().bits(block_w);
+            w.out_dscr_port_blk_v_ch().bits(block_h)
         });
         ppa.srm_byte_order().write(|w| {
             w.srm_bk_size_sel().clear_bit();
@@ -545,13 +678,18 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             w.srm_rx_rgb_swap_en().bit(config.rgb_swap)
         });
         ppa.srm_color_mode().write(|w| unsafe {
-            w.srm_rx_cm().bits(input.format.color_mode());
-            w.srm_tx_cm().bits(output.format.color_mode());
-            w.yuv_rx_range().clear_bit();
-            w.yuv2rgb_protocal().clear_bit();
-            w.yuv_tx_range().clear_bit();
-            w.rgb2yuv_protocal().clear_bit();
-            w.yuv422_rx_byte_order().bits(0)
+            w.srm_rx_cm().bits(input_info.color_mode);
+            w.srm_tx_cm().bits(output_info.color_mode);
+            w.yuv_rx_range()
+                .bit(config.input_yuv_range == ColorRange::Full);
+            w.yuv2rgb_protocal()
+                .bit(config.input_yuv_standard == ColorStandard::Bt709);
+            w.yuv_tx_range()
+                .bit(config.output_yuv_range == ColorRange::Full);
+            w.rgb2yuv_protocal()
+                .bit(config.output_yuv_standard == ColorStandard::Bt709);
+            w.yuv422_rx_byte_order()
+                .bits(input_info.yuv422_rx_byte_order)
         });
         let (alpha_mod, alpha_fix, alpha_inv) = match config.alpha_update {
             AlphaUpdate::Preserve => (0, 0, false),
@@ -655,20 +793,24 @@ fn scale_q4(factor: f32) -> Result<u16, Error> {
     Ok((factor * 16.0) as u16)
 }
 
-fn validate_config(input_format: PixelFormat, config: &Config) -> Result<(), Error> {
+fn validate_config(
+    input_format: PixelFormat,
+    output_format: PixelFormat,
+    config: &Config,
+) -> Result<(), Error> {
+    let input_info = input_format.info();
+    let output_info = output_format.info();
+    if !output_info.output_supported {
+        return Err(Error::InvalidConfig);
+    }
     let Rgb2Gray { r, g, b } = config.rgb2gray;
     if r as u16 + g as u16 + b as u16 != 256 {
         return Err(Error::InvalidConfig);
     }
-    if config.byte_swap && !matches!(input_format, PixelFormat::Rgb565 | PixelFormat::Argb8888) {
+    if config.byte_swap && !input_info.byte_swap_supported {
         return Err(Error::InvalidConfig);
     }
-    if config.rgb_swap
-        && !matches!(
-            input_format,
-            PixelFormat::Rgb565 | PixelFormat::Rgb888 | PixelFormat::Argb8888
-        )
-    {
+    if config.rgb_swap && !input_info.rgb_swap_supported {
         return Err(Error::InvalidConfig);
     }
     Ok(())
@@ -681,24 +823,21 @@ fn validate_region(
     data_len: usize,
     format: PixelFormat,
 ) -> Result<(), Error> {
+    let (align_x, align_y) = format.info().alignment;
     if !image.is_valid(MAX_DIMENSION)
         || !block.is_valid(MAX_DIMENSION)
         || !fits_in_image(image, block, offset)
     {
         return Err(Error::InvalidSize);
     }
-    let required = image
-        .width
-        .checked_mul(image.height)
-        .and_then(|pixels| pixels.checked_mul(format.bytes_per_pixel()))
-        .ok_or(Error::InvalidSize)?;
+    let required = format.buffer_len(image).ok_or(Error::InvalidSize)?;
     if data_len < required {
         return Err(Error::InvalidSize);
     }
-    if format == PixelFormat::Uyvy422
-        && (!image.width.is_multiple_of(2)
-            || !block.width.is_multiple_of(2)
-            || !offset.x.is_multiple_of(2))
+    if !block.width.is_multiple_of(align_x)
+        || !offset.x.is_multiple_of(align_x)
+        || !block.height.is_multiple_of(align_y)
+        || !offset.y.is_multiple_of(align_y)
     {
         return Err(Error::InvalidSize);
     }
@@ -816,7 +955,7 @@ impl Descriptor {
             block.height as u32 | ((block.width as u32) << 14) | DMA2D | EOF | OWNER,
             picture.height as u32
                 | ((picture.width as u32) << 14)
-                | (format.dma_pixel_size() << 28),
+                | (format.info().dma_pixel_size << 28),
             offset.y as u32 | ((offset.x as u32) << 14),
             buffer as u32,
             0,

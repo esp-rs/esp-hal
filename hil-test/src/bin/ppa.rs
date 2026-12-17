@@ -14,6 +14,8 @@ use esp_hal::{
     peripherals::{DMA2D, DMA2D_RX_CH0, DMA2D_RX_CH2, DMA2D_TX_CH0, DMA2D_TX_CH1, PPA, TIMG0},
     ppa::srm::{
         AlphaUpdate,
+        ColorRange,
+        ColorStandard,
         Config,
         Error,
         Input,
@@ -412,11 +414,10 @@ mod tests {
             (PixelFormat::Rgb888, PixelFormat::Argb8888),
             (PixelFormat::Rgb888, PixelFormat::Uyvy422),
         ] {
-            let source = &mut ctx.source[..PIXELS * input_format.bytes_per_pixel()];
-            for (i, pixel) in source
-                .chunks_exact_mut(input_format.bytes_per_pixel())
-                .enumerate()
-            {
+            let in_bpp = input_format.bits_per_pixel() / 8;
+            let out_bpp = output_format.bits_per_pixel() / 8;
+            let source = &mut ctx.source[..PIXELS * in_bpp];
+            for (i, pixel) in source.chunks_exact_mut(in_bpp).enumerate() {
                 match input_format {
                     PixelFormat::Argb8888 => pixel.copy_from_slice(&[
                         i as u8,
@@ -430,7 +431,7 @@ mod tests {
                     _ => unreachable!(),
                 }
             }
-            let destination = &mut ctx.destination[..PIXELS * output_format.bytes_per_pixel()];
+            let destination = &mut ctx.destination[..PIXELS * out_bpp];
             destination.fill(0xa5);
             srm.run(
                 Input {
@@ -448,8 +449,8 @@ mod tests {
             )
             .unwrap();
             for (i, (input, output)) in source
-                .chunks_exact(input_format.bytes_per_pixel())
-                .zip(destination.chunks_exact(output_format.bytes_per_pixel()))
+                .chunks_exact(in_bpp)
+                .zip(destination.chunks_exact(out_bpp))
                 .enumerate()
             {
                 match output_format {
@@ -1408,5 +1409,227 @@ mod tests {
                 Err(Error::InvalidConfig),
             );
         }
+    }
+
+    #[test]
+    fn test_srm_yuv_formats_and_standards(mut ctx: Context) {
+        const SIDE: usize = 16;
+        const PIXELS: usize = SIDE * SIDE;
+        let size = Size {
+            width: SIDE,
+            height: SIDE,
+        };
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
+
+        // Solid red in limited-range BT.601 (Y=82, U=90, V=240 -> RGB565 0xf800).
+        for (format, pair) in [
+            (PixelFormat::Uyvy422, [90, 82, 240, 82]),
+            (PixelFormat::Vyuy422, [240, 82, 90, 82]),
+            (PixelFormat::Yuyv422, [82, 90, 82, 240]),
+            (PixelFormat::Yvyu422, [82, 240, 82, 90]),
+        ] {
+            let src = &mut ctx.source[..PIXELS * 2];
+            for chunk in src.chunks_exact_mut(4) {
+                chunk.copy_from_slice(&pair);
+            }
+            let dst = &mut ctx.destination[..PIXELS * 2];
+            srm.run(
+                Input {
+                    data: src,
+                    size,
+                    format,
+                },
+                Output {
+                    data: dst,
+                    size,
+                    format: PixelFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            )
+            .unwrap();
+            for px in dst.chunks_exact(2) {
+                let actual = u16::from_le_bytes([px[0], px[1]]);
+                assert_eq!(actual, 0xf800, "YUV422 {format:?}");
+            }
+        }
+
+        for format in [
+            PixelFormat::Vyuy422,
+            PixelFormat::Yuyv422,
+            PixelFormat::Yvyu422,
+        ] {
+            assert_eq!(
+                srm.run(
+                    Input {
+                        data: ctx.source,
+                        size,
+                        format: PixelFormat::Rgb888,
+                    },
+                    Output {
+                        data: ctx.destination,
+                        size,
+                        format,
+                        offset: Offset::default(),
+                    },
+                    Config::default(),
+                ),
+                Err(Error::InvalidConfig),
+            );
+        }
+
+        const OUTER: [u8; 3] = [40, 180, 90];
+        const INNER: [u8; 3] = [200, 60, 140];
+        let src_rgb = &mut ctx.source[..PIXELS * 3];
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let color = if (4..12).contains(&x) && (4..12).contains(&y) {
+                    INNER
+                } else {
+                    OUTER
+                };
+                let idx = (y * SIDE + x) * 3;
+                src_rgb[idx..idx + 3].copy_from_slice(&color);
+            }
+        }
+        assert_eq!(
+            PixelFormat::Yuv420.buffer_len(Size {
+                width: 3,
+                height: 2,
+            }),
+            None,
+        );
+        let yuv420_len = PixelFormat::Yuv420.buffer_len(size).unwrap();
+        let dst_420 = &mut ctx.destination[..yuv420_len.next_multiple_of(SRAM_ALIGNMENT)];
+        srm.run(
+            Input {
+                data: src_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+            },
+            Output {
+                data: dst_420,
+                size,
+                format: PixelFormat::Yuv420,
+                offset: Offset::default(),
+            },
+            Config::default()
+                .with_output_yuv_range(ColorRange::Full)
+                .with_output_yuv_standard(ColorStandard::Bt709),
+        )
+        .unwrap();
+        let src_420 = &mut ctx.source[..yuv420_len];
+        src_420.copy_from_slice(&dst_420[..yuv420_len]);
+        let dst_back = &mut ctx.destination[..PIXELS * 3];
+        srm.run(
+            Input {
+                data: src_420,
+                size,
+                format: PixelFormat::Yuv420,
+            },
+            Output {
+                data: dst_back,
+                size,
+                format: PixelFormat::Rgb888,
+                offset: Offset::default(),
+            },
+            Config::default()
+                .with_input_yuv_range(ColorRange::Full)
+                .with_input_yuv_standard(ColorStandard::Bt709),
+        )
+        .unwrap();
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let expected = if (4..12).contains(&x) && (4..12).contains(&y) {
+                    INNER
+                } else {
+                    OUTER
+                };
+                let idx = (y * SIDE + x) * 3;
+                let px = &dst_back[idx..idx + 3];
+                assert!(
+                    px[0].abs_diff(expected[0]) <= 6
+                        && px[1].abs_diff(expected[1]) <= 6
+                        && px[2].abs_diff(expected[2]) <= 6,
+                    "YUV420 round-trip ({x}, {y}): {px:?} != {expected:?}",
+                );
+            }
+        }
+        // Cropped YUV420 input selects the distinct inner 8x8 block; odd crop offset fails.
+        let crop_size = Size {
+            width: 8,
+            height: 8,
+        };
+        let crop_len = PixelFormat::Rgb888.buffer_len(crop_size).unwrap();
+        let dst_crop = &mut dst_back[..crop_len.next_multiple_of(SRAM_ALIGNMENT)];
+        srm.run(
+            Input {
+                data: src_420,
+                size,
+                format: PixelFormat::Yuv420,
+            },
+            Output {
+                data: dst_crop,
+                size: crop_size,
+                format: PixelFormat::Rgb888,
+                offset: Offset::default(),
+            },
+            Config::default()
+                .with_crop_offset(Offset { x: 4, y: 4 })
+                .with_crop_size(crop_size)
+                .with_input_yuv_range(ColorRange::Full)
+                .with_input_yuv_standard(ColorStandard::Bt709),
+        )
+        .unwrap();
+        for px in dst_crop[..crop_len].chunks_exact(3) {
+            assert!(
+                px[0].abs_diff(INNER[0]) <= 6
+                    && px[1].abs_diff(INNER[1]) <= 6
+                    && px[2].abs_diff(INNER[2]) <= 6,
+                "YUV420 crop: {px:?}",
+            );
+        }
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: src_420,
+                    size,
+                    format: PixelFormat::Yuv420,
+                },
+                Output {
+                    data: dst_crop,
+                    size: crop_size,
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default()
+                    .with_crop_offset(Offset { x: 3, y: 4 })
+                    .with_crop_size(crop_size),
+            ),
+            Err(Error::InvalidSize),
+        );
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: src_420,
+                    size: Size {
+                        width: SIDE,
+                        height: SIDE - 1,
+                    },
+                    format: PixelFormat::Yuv420,
+                },
+                Output {
+                    data: dst_back,
+                    size: Size {
+                        width: SIDE,
+                        height: SIDE - 1,
+                    },
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            ),
+            Err(Error::InvalidSize),
+        );
     }
 }
