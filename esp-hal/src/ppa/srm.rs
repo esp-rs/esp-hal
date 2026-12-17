@@ -75,6 +75,7 @@ use crate::{
         BURST_128_BYTES,
         Channels,
         MACRO_BLOCK_NONE,
+        YuvStandard,
         invalidate,
         writeback,
     },
@@ -222,6 +223,10 @@ pub enum PixelFormat {
     /// Each 2x2 block stores `Cb, Y00, Y01` in the first row and `Cr, Y10, Y11` in the second.
     /// Widths, heights, offsets, and region dimensions must all be even.
     Yuv420,
+    /// Packed YUV 4:4:4, stored as V, U, Y bytes (input only, limited range only).
+    ///
+    /// Converted to RGB888 by the 2D-DMA transmit color-space converter before SRM processing.
+    Yuv444,
     /// RGB565 in native byte order.
     ///
     /// Conversion to 8-bit channels fills the least significant bits with zeros.
@@ -305,6 +310,18 @@ impl PixelFormat {
                 alignment: (2, 2),
                 input_block_size: (36, 36),
                 output_supported: true,
+                byte_swap_supported: false,
+                rgb_swap_supported: false,
+            },
+            // SRM sees RGB888 (color_mode = 1) after DMA2D TX CSC.
+            Self::Yuv444 => FormatInfo {
+                bits_per_pixel: 24,
+                dma_pixel_size: 4,
+                color_mode: 1,
+                yuv422_rx_byte_order: 0,
+                alignment: (1, 1),
+                input_block_size: (34, 34),
+                output_supported: false,
                 byte_swap_supported: false,
                 rgb_swap_supported: false,
             },
@@ -426,6 +443,8 @@ pub struct Config {
     /// Alpha channel update applied to the input image.
     alpha_update: AlphaUpdate,
     /// Color value range of YUV input. Ignored for non-YUV inputs.
+    ///
+    /// [`PixelFormat::Yuv444`] only supports [`ColorRange::Limited`].
     input_yuv_range: ColorRange,
     /// Color conversion standard of YUV input. Ignored for non-YUV inputs.
     input_yuv_standard: ColorStandard,
@@ -536,7 +555,7 @@ pub enum Error {
     InvalidSize,
     /// A scaling factor is outside the supported range or is NaN.
     InvalidScale,
-    /// An unsupported format, swap, or grayscale weight configuration.
+    /// An unsupported format, swap, color conversion, or grayscale weight configuration.
     InvalidConfig,
     /// A destination address or length does not meet the [buffer requirements][self].
     UnalignedBuffer,
@@ -611,7 +630,7 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidConfig`] when format, swap, or grayscale weights are invalid.
+    /// - [`Error::InvalidConfig`] when format, swap, color range, or grayscale weights are invalid.
     /// - [`Error::InvalidSize`] when dimensions, offsets, regions, or buffer lengths are invalid.
     /// - [`Error::InvalidScale`] when a scaling factor is invalid.
     /// - [`Error::UnalignedBuffer`] when a destination address or length is unaligned.
@@ -672,6 +691,13 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             w.out_dscr_port_blk_h_ch().bits(block_w);
             w.out_dscr_port_blk_v_ch().bits(block_h)
         });
+        if input.format == PixelFormat::Yuv444 {
+            let standard = match config.input_yuv_standard {
+                ColorStandard::Bt601 => YuvStandard::Bt601,
+                ColorStandard::Bt709 => YuvStandard::Bt709,
+            };
+            self.channels.configure_tx_yuv444_to_rgb888(standard);
+        }
         #[cfg(esp32p4)]
         let bypass_mb_order = needs_macro_block_order_bypass(
             crop_size,
@@ -815,6 +841,9 @@ fn validate_config(
     }
     let Rgb2Gray { r, g, b } = config.rgb2gray;
     if r as u16 + g as u16 + b as u16 != 256 {
+        return Err(Error::InvalidConfig);
+    }
+    if input_format == PixelFormat::Yuv444 && config.input_yuv_range == ColorRange::Full {
         return Err(Error::InvalidConfig);
     }
     if config.byte_swap && !input_info.byte_swap_supported {

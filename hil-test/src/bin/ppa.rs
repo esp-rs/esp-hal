@@ -1695,4 +1695,108 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_srm_yuv444(mut ctx: Context) {
+        const SIDE: usize = 16;
+        const PIXELS: usize = SIDE * SIDE;
+        let size = Size {
+            width: SIDE,
+            height: SIDE,
+        };
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
+
+        // Solid red in limited-range BT.601 and BT.709 (V, U, Y byte order).
+        for (standard, vuy) in [
+            (ColorStandard::Bt601, [240, 90, 82]),
+            (ColorStandard::Bt709, [240, 102, 63]),
+        ] {
+            let src_444 = &mut ctx.source[..PIXELS * 3];
+            for px in src_444.chunks_exact_mut(3) {
+                px.copy_from_slice(&vuy);
+            }
+            let dst_rgb = &mut ctx.destination[..PIXELS * 3];
+            srm.run(
+                Input {
+                    data: src_444,
+                    size,
+                    format: PixelFormat::Yuv444,
+                },
+                Output {
+                    data: dst_rgb,
+                    size,
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default().with_input_yuv_standard(standard),
+            )
+            .unwrap();
+            for px in dst_rgb.chunks_exact(3) {
+                assert!(
+                    px[0] <= 4 && px[1] <= 4 && px[2] >= 250,
+                    "YUV444 {standard:?} -> RGB888: {px:?}",
+                );
+            }
+        }
+
+        // Verify DMA2D TX CSC is cleared before a subsequent RGB888 transfer on the same channel.
+        let src_rgb = &mut ctx.source[..PIXELS * 3];
+        for px in src_rgb.chunks_exact_mut(3) {
+            px.copy_from_slice(&[10, 120, 230]);
+        }
+        let dst_rgb = &mut ctx.destination[..PIXELS * 3];
+        dst_rgb.fill(0);
+        srm.run(
+            Input {
+                data: src_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+            },
+            Output {
+                data: dst_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+                offset: Offset::default(),
+            },
+            Config::default(),
+        )
+        .unwrap();
+        assert_eq!(dst_rgb, src_rgb);
+
+        // Yuv444 is input-only and limited-range only.
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: src_rgb,
+                    size,
+                    format: PixelFormat::Rgb888,
+                },
+                Output {
+                    data: dst_rgb,
+                    size,
+                    format: PixelFormat::Yuv444,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            ),
+            Err(Error::InvalidConfig),
+        );
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: src_rgb,
+                    size,
+                    format: PixelFormat::Yuv444,
+                },
+                Output {
+                    data: dst_rgb,
+                    size,
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default().with_input_yuv_range(ColorRange::Full),
+            ),
+            Err(Error::InvalidConfig),
+        );
+    }
 }
