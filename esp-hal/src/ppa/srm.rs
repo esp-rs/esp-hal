@@ -8,12 +8,13 @@
 //!
 //! ## Overview
 //!
-//! The SRM engine scales, rotates, mirrors, and converts images using the pixel
+//! The SRM engine scales, rotates, mirrors, crops, and converts images using the pixel
 //! processing accelerator (PPA) and 2D-DMA.
 //!
 //! ## Configuration
 //!
-//! [`Config`] selects the transformation. [`Input`] and [`Output`] describe the images.
+//! [`Config`] selects the transformation, source region of interest, byte or channel swaps,
+//! alpha update, and grayscale weights. [`Input`] and [`Output`] describe the images.
 //!
 //! Image buffers must meet the following requirements:
 //!
@@ -114,7 +115,7 @@ impl Size {
     }
 }
 
-/// Position within a destination image, in pixels.
+/// Position within an image, in pixels.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
@@ -125,6 +126,50 @@ pub struct Offset {
     pub y: usize,
 }
 
+/// Alpha channel update mode applied to an input image.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+#[instability::unstable]
+pub enum AlphaUpdate {
+    /// Keeps the input alpha channel unchanged.
+    #[default]
+    Preserve,
+    /// Replaces every pixel's alpha channel with a fixed value.
+    Replace(u8),
+    /// Scales every pixel's alpha channel by `factor / 256`.
+    ///
+    /// A factor of `0` sets every pixel's alpha to `0` (fully transparent).
+    Scale(u8),
+    /// Inverts every pixel's alpha channel (`255 - alpha`).
+    Invert,
+}
+
+/// RGB-to-grayscale conversion weights.
+///
+/// The hardware computes `(r * R + g * G + b * B) >> 8`. The three weights must sum to `256`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub struct Rgb2Gray {
+    /// Red channel weight.
+    pub r: u8,
+    /// Green channel weight.
+    pub g: u8,
+    /// Blue channel weight.
+    pub b: u8,
+}
+
+impl Default for Rgb2Gray {
+    fn default() -> Self {
+        Self {
+            r: 85,
+            g: 86,
+            b: 85,
+        }
+    }
+}
+
 /// Pixel formats supported by the PPA SRM operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -133,8 +178,7 @@ pub struct Offset {
 pub enum PixelFormat {
     /// Packed UYVY 4:2:2, using limited-range BT.601 color conversion.
     ///
-    /// Input widths must be even. Output widths, horizontal offsets, and transformed region
-    /// widths must be even.
+    /// Widths, horizontal offsets, and region widths must be even.
     Uyvy422,
     /// RGB565 in native byte order.
     ///
@@ -144,9 +188,10 @@ pub enum PixelFormat {
     Rgb888,
     /// ARGB8888 in native byte order, stored as B, G, R, A bytes.
     ///
-    /// Input alpha is preserved. Inputs without alpha are treated as opaque.
+    /// Input alpha is preserved unless updated via [`Config::with_alpha_update`]. Inputs without
+    /// alpha are treated as opaque.
     Argb8888,
-    /// One byte per pixel, using `(85 * R + 86 * G + 85 * B) >> 8` for RGB input.
+    /// One byte per pixel, using [`Rgb2Gray`] weights for RGB input.
     Gray8,
 }
 
@@ -251,6 +296,18 @@ pub struct Config {
     mirror_x: bool,
     /// Vertical mirroring.
     mirror_y: bool,
+    /// Top-left offset of the source region to crop.
+    crop_offset: Offset,
+    /// Dimensions of the source region to crop. When `None`, the full source image is used.
+    crop_size: Option<Size>,
+    /// Swaps red and blue channels on RGB565, RGB888, or ARGB8888 inputs.
+    rgb_swap: bool,
+    /// Swaps byte order on RGB565 or ARGB8888 inputs.
+    byte_swap: bool,
+    /// Alpha channel update applied to the input image.
+    alpha_update: AlphaUpdate,
+    /// Weights used when converting RGB inputs to [`PixelFormat::Gray8`].
+    rgb2gray: Rgb2Gray,
 }
 
 impl Default for Config {
@@ -261,38 +318,50 @@ impl Default for Config {
             scale_y: 1.0,
             mirror_x: false,
             mirror_y: false,
+            crop_offset: Offset::default(),
+            crop_size: None,
+            rgb_swap: false,
+            byte_swap: false,
+            alpha_update: AlphaUpdate::default(),
+            rgb2gray: Rgb2Gray::default(),
         }
     }
 }
 
 impl Config {
-    /// Returns the transformed image dimensions.
+    /// Returns the transformed image dimensions for a source image of `size`.
     ///
-    /// Scaled dimensions are rounded down to whole pixels and exchanged for 90-degree and
-    /// 270-degree rotations.
+    /// The source region ([`Self::crop_size`], or the full image when `None`) must fit within
+    /// `size` at [`Self::crop_offset`]. Scaled dimensions are rounded down to whole pixels and
+    /// exchanged for 90-degree and 270-degree rotations.
     ///
     /// # Errors
     ///
     /// - [`Error::InvalidScale`] when a scaling factor is invalid.
-    /// - [`Error::InvalidSize`] when the source or transformed dimensions are invalid.
+    /// - [`Error::InvalidSize`] when the source, region, or transformed dimensions are invalid.
     #[instability::unstable]
     pub fn output_size(&self, size: Size) -> Result<Size, Error> {
-        if !size.is_valid(MAX_DIMENSION) {
-            return Err(Error::InvalidSize);
-        }
-        if !(1.0 / 16.0..256.0).contains(&self.scale_x)
-            || !(1.0 / 16.0..256.0).contains(&self.scale_y)
+        self.output_size_and_scale(size).map(|(size, _, _)| size)
+    }
+
+    fn output_size_and_scale(&self, size: Size) -> Result<(Size, u16, u16), Error> {
+        let source = self.crop_size.unwrap_or(size);
+        if !size.is_valid(MAX_DIMENSION)
+            || !source.is_valid(MAX_DIMENSION)
+            || !fits_in_image(size, source, self.crop_offset)
         {
-            return Err(Error::InvalidScale);
-        }
-        let size = self.rotation.output_size(Size {
-            width: size.width * (self.scale_x * 16.0) as usize / 16,
-            height: size.height * (self.scale_y * 16.0) as usize / 16,
-        });
-        if !size.is_valid(MAX_SRM_DIMENSION) {
             return Err(Error::InvalidSize);
         }
-        Ok(size)
+        let scale_x = scale_q4(self.scale_x)?;
+        let scale_y = scale_q4(self.scale_y)?;
+        let transformed = self.rotation.output_size(Size {
+            width: source.width * scale_x as usize / 16,
+            height: source.height * scale_y as usize / 16,
+        });
+        if !transformed.is_valid(MAX_SRM_DIMENSION) {
+            return Err(Error::InvalidSize);
+        }
+        Ok((transformed, scale_x, scale_y))
     }
 }
 
@@ -303,7 +372,7 @@ impl Config {
 pub struct Input<'a> {
     /// Source pixels. See the [buffer requirements][self].
     pub data: &'a [u8],
-    /// Source image dimensions.
+    /// Full source image dimensions.
     pub size: Size,
     /// Pixel format.
     pub format: PixelFormat,
@@ -332,10 +401,12 @@ pub struct Output<'a> {
 #[non_exhaustive]
 #[instability::unstable]
 pub enum Error {
-    /// Invalid image dimensions, destination offset, or buffer length.
+    /// Invalid image dimensions, offset, region, or buffer length.
     InvalidSize,
     /// A scaling factor is outside the supported range or is NaN.
     InvalidScale,
+    /// An unsupported swap or grayscale weight configuration.
+    InvalidConfig,
     /// A destination address or length does not meet the [buffer requirements][self].
     UnalignedBuffer,
     /// A buffer is outside internal RAM or initialized PSRAM.
@@ -349,8 +420,11 @@ impl core::error::Error for Error {}
 impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::InvalidSize => f.write_str("invalid image dimensions, offset, or buffer length"),
+            Self::InvalidSize => {
+                f.write_str("invalid image dimensions, offset, region, or buffer length")
+            }
             Self::InvalidScale => f.write_str("invalid scaling factor"),
+            Self::InvalidConfig => f.write_str("invalid SRM configuration"),
             Self::UnalignedBuffer => {
                 f.write_str("destination address or length is not cache-line aligned")
             }
@@ -397,7 +471,7 @@ impl<'d> Srm<'d, Blocking> {
 }
 
 impl<Dm: DriverMode> Srm<'_, Dm> {
-    /// Scales, rotates, mirrors, and converts a source image into a destination region.
+    /// Scales, rotates, mirrors, crops, and converts a source image into a destination region.
     ///
     /// The requirements for images and transformations are in [`Input`], [`Output`], and
     /// [`Config`]. Buffers must also meet the [module-level requirements][self].
@@ -406,7 +480,8 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidSize`] when dimensions, offsets, or buffer lengths are invalid.
+    /// - [`Error::InvalidConfig`] when swap or grayscale weight configuration is invalid.
+    /// - [`Error::InvalidSize`] when dimensions, offsets, regions, or buffer lengths are invalid.
     /// - [`Error::InvalidScale`] when a scaling factor is invalid.
     /// - [`Error::UnalignedBuffer`] when a destination address or length is unaligned.
     /// - [`Error::UnsupportedMemoryRegion`] when a buffer is outside the supported memory regions.
@@ -420,53 +495,15 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
         output: Output<'_>,
         config: Config,
     ) -> Result<(), Error> {
-        let transformed = config.output_size(input.size)?;
-        if !output.size.is_valid(MAX_DIMENSION)
-            || input.data.len()
-                < input.size.width * input.size.height * input.format.bytes_per_pixel()
-            || output.data.len()
-                < output.size.width * output.size.height * output.format.bytes_per_pixel()
-        {
-            return Err(Error::InvalidSize);
-        }
-        if input.format == PixelFormat::Uyvy422 && !input.size.width.is_multiple_of(2) {
-            return Err(Error::InvalidSize);
-        }
-        if output.format == PixelFormat::Uyvy422
-            && (!output.size.width.is_multiple_of(2)
-                || !output.offset.x.is_multiple_of(2)
-                || !transformed.width.is_multiple_of(2))
-        {
-            return Err(Error::InvalidSize);
-        }
-        if output.offset.x > output.size.width
-            || output.offset.y > output.size.height
-            || transformed.width > output.size.width - output.offset.x
-            || transformed.height > output.size.height - output.offset.y
-        {
-            return Err(Error::InvalidSize);
-        }
-        if !(is_slice_in_dram(input.data) || is_slice_in_psram(input.data))
-            || !(is_slice_in_dram(output.data) || is_slice_in_psram(output.data))
-        {
-            return Err(Error::UnsupportedMemoryRegion);
-        }
-        let output_address = output.data.as_ptr() as usize;
-        if region_needs_cache_op(output_address, output.data.len()) {
-            let alignment =
-                region_dma_alignment(output_address).ok_or(Error::UnsupportedMemoryRegion)?;
-            if !output_address.is_multiple_of(alignment)
-                || !output.data.len().is_multiple_of(alignment)
-            {
-                return Err(Error::UnalignedBuffer);
-            }
-        }
+        validate_config(input.format, &config)?;
+        let (crop_size, scale_x, scale_y) = validate_geometry(&input, &output, &config)?;
+        validate_memory(input.data, output.data)?;
 
         let mut tx = Descriptor::new(
             input.data.as_ptr(),
             input.size,
-            input.size,
-            Offset::default(),
+            crop_size,
+            config.crop_offset,
             input.format,
         );
         let mut rx = Descriptor::new(
@@ -502,8 +539,11 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
                 .bits(input.format.input_block_width());
             w.out_dscr_port_blk_v_ch().bits(INPUT_BLOCK_HEIGHT)
         });
-        ppa.srm_byte_order()
-            .write(|w| w.srm_bk_size_sel().clear_bit());
+        ppa.srm_byte_order().write(|w| {
+            w.srm_bk_size_sel().clear_bit();
+            w.srm_rx_byte_swap_en().bit(config.byte_swap);
+            w.srm_rx_rgb_swap_en().bit(config.rgb_swap)
+        });
         ppa.srm_color_mode().write(|w| unsafe {
             w.srm_rx_cm().bits(input.format.color_mode());
             w.srm_tx_cm().bits(output.format.color_mode());
@@ -513,10 +553,22 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             w.rgb2yuv_protocal().clear_bit();
             w.yuv422_rx_byte_order().bits(0)
         });
-        ppa.srm_fix_alpha().reset();
-        ppa.rgb2gray().reset();
-        let scale_x = (config.scale_x * 16.0) as u16;
-        let scale_y = (config.scale_y * 16.0) as u16;
+        let (alpha_mod, alpha_fix, alpha_inv) = match config.alpha_update {
+            AlphaUpdate::Preserve => (0, 0, false),
+            AlphaUpdate::Replace(value) => (1, value, false),
+            AlphaUpdate::Scale(factor) => (2, factor, false),
+            AlphaUpdate::Invert => (0, 0, true),
+        };
+        ppa.srm_fix_alpha().write(|w| unsafe {
+            w.srm_rx_alpha_mod().bits(alpha_mod);
+            w.srm_rx_fix_alpha().bits(alpha_fix);
+            w.srm_rx_alpha_inv().bit(alpha_inv)
+        });
+        ppa.rgb2gray().write(|w| unsafe {
+            w.r().bits(config.rgb2gray.r);
+            w.g().bits(config.rgb2gray.g);
+            w.b().bits(config.rgb2gray.b)
+        });
         ppa.srm_scal_rotate().write(|w| unsafe {
             w.srm_scal_x_int().bits((scale_x >> 4) as u8);
             w.srm_scal_x_frag().bits((scale_x & 15) as u8);
@@ -587,6 +639,111 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             }
         }
     }
+}
+
+fn fits_in_image(image: Size, block: Size, offset: Offset) -> bool {
+    offset.x <= image.width
+        && offset.y <= image.height
+        && block.width <= image.width - offset.x
+        && block.height <= image.height - offset.y
+}
+
+fn scale_q4(factor: f32) -> Result<u16, Error> {
+    if !(1.0 / 16.0..256.0).contains(&factor) {
+        return Err(Error::InvalidScale);
+    }
+    Ok((factor * 16.0) as u16)
+}
+
+fn validate_config(input_format: PixelFormat, config: &Config) -> Result<(), Error> {
+    let Rgb2Gray { r, g, b } = config.rgb2gray;
+    if r as u16 + g as u16 + b as u16 != 256 {
+        return Err(Error::InvalidConfig);
+    }
+    if config.byte_swap && !matches!(input_format, PixelFormat::Rgb565 | PixelFormat::Argb8888) {
+        return Err(Error::InvalidConfig);
+    }
+    if config.rgb_swap
+        && !matches!(
+            input_format,
+            PixelFormat::Rgb565 | PixelFormat::Rgb888 | PixelFormat::Argb8888
+        )
+    {
+        return Err(Error::InvalidConfig);
+    }
+    Ok(())
+}
+
+fn validate_region(
+    image: Size,
+    block: Size,
+    offset: Offset,
+    data_len: usize,
+    format: PixelFormat,
+) -> Result<(), Error> {
+    if !image.is_valid(MAX_DIMENSION)
+        || !block.is_valid(MAX_DIMENSION)
+        || !fits_in_image(image, block, offset)
+    {
+        return Err(Error::InvalidSize);
+    }
+    let required = image
+        .width
+        .checked_mul(image.height)
+        .and_then(|pixels| pixels.checked_mul(format.bytes_per_pixel()))
+        .ok_or(Error::InvalidSize)?;
+    if data_len < required {
+        return Err(Error::InvalidSize);
+    }
+    if format == PixelFormat::Uyvy422
+        && (!image.width.is_multiple_of(2)
+            || !block.width.is_multiple_of(2)
+            || !offset.x.is_multiple_of(2))
+    {
+        return Err(Error::InvalidSize);
+    }
+    Ok(())
+}
+
+fn validate_geometry(
+    input: &Input<'_>,
+    output: &Output<'_>,
+    config: &Config,
+) -> Result<(Size, u16, u16), Error> {
+    let crop_size = config.crop_size.unwrap_or(input.size);
+    let (transformed, scale_x, scale_y) = config.output_size_and_scale(input.size)?;
+    validate_region(
+        input.size,
+        crop_size,
+        config.crop_offset,
+        input.data.len(),
+        input.format,
+    )?;
+    validate_region(
+        output.size,
+        transformed,
+        output.offset,
+        output.data.len(),
+        output.format,
+    )?;
+    Ok((crop_size, scale_x, scale_y))
+}
+
+fn validate_memory(input: &[u8], output: &[u8]) -> Result<(), Error> {
+    if !(is_slice_in_dram(input) || is_slice_in_psram(input))
+        || !(is_slice_in_dram(output) || is_slice_in_psram(output))
+    {
+        return Err(Error::UnsupportedMemoryRegion);
+    }
+    let output_address = output.as_ptr() as usize;
+    if region_needs_cache_op(output_address, output.len()) {
+        let alignment =
+            region_dma_alignment(output_address).ok_or(Error::UnsupportedMemoryRegion)?;
+        if !output_address.is_multiple_of(alignment) || !output.len().is_multiple_of(alignment) {
+            return Err(Error::UnalignedBuffer);
+        }
+    }
+    Ok(())
 }
 
 cfg_select! {
