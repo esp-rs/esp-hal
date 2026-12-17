@@ -138,6 +138,8 @@ pub enum AlphaUpdate {
     /// Replaces every pixel's alpha channel with a fixed value.
     Replace(u8),
     /// Scales every pixel's alpha channel by `factor / 256`.
+    ///
+    /// A factor of `0` sets every pixel's alpha to `0` (fully transparent).
     Scale(u8),
     /// Inverts every pixel's alpha channel (`255 - alpha`).
     Invert,
@@ -294,10 +296,10 @@ pub struct Config {
     mirror_x: bool,
     /// Vertical mirroring.
     mirror_y: bool,
-    /// Top-left offset of the source region to process.
-    input_offset: Offset,
-    /// Dimensions of the source region to process. When `None`, the full source image is used.
-    input_block: Option<Size>,
+    /// Top-left offset of the source region to crop.
+    crop_offset: Offset,
+    /// Dimensions of the source region to crop. When `None`, the full source image is used.
+    crop_size: Option<Size>,
     /// Swaps red and blue channels on RGB565, RGB888, or ARGB8888 inputs.
     rgb_swap: bool,
     /// Swaps byte order on RGB565 or ARGB8888 inputs.
@@ -316,8 +318,8 @@ impl Default for Config {
             scale_y: 1.0,
             mirror_x: false,
             mirror_y: false,
-            input_offset: Offset::default(),
-            input_block: None,
+            crop_offset: Offset::default(),
+            crop_size: None,
             rgb_swap: false,
             byte_swap: false,
             alpha_update: AlphaUpdate::default(),
@@ -329,8 +331,8 @@ impl Default for Config {
 impl Config {
     /// Returns the transformed image dimensions for a source image of `size`.
     ///
-    /// The source region ([`Self::input_block`], or the full image when `None`) must fit within
-    /// `size` at [`Self::input_offset`]. Scaled dimensions are rounded down to whole pixels and
+    /// The source region ([`Self::crop_size`], or the full image when `None`) must fit within
+    /// `size` at [`Self::crop_offset`]. Scaled dimensions are rounded down to whole pixels and
     /// exchanged for 90-degree and 270-degree rotations.
     ///
     /// # Errors
@@ -343,10 +345,10 @@ impl Config {
     }
 
     fn output_size_and_scale(&self, size: Size) -> Result<(Size, u16, u16), Error> {
-        let source = self.input_block.unwrap_or(size);
+        let source = self.crop_size.unwrap_or(size);
         if !size.is_valid(MAX_DIMENSION)
             || !source.is_valid(MAX_DIMENSION)
-            || !fits_in_image(size, source, self.input_offset)
+            || !fits_in_image(size, source, self.crop_offset)
         {
             return Err(Error::InvalidSize);
         }
@@ -494,14 +496,14 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
         config: Config,
     ) -> Result<(), Error> {
         validate_config(input.format, &config)?;
-        let (input_block, scale_x, scale_y) = validate_geometry(&input, &output, &config)?;
+        let (crop_size, scale_x, scale_y) = validate_geometry(&input, &output, &config)?;
         validate_memory(input.data, output.data)?;
 
         let mut tx = Descriptor::new(
             input.data.as_ptr(),
             input.size,
-            input_block,
-            config.input_offset,
+            crop_size,
+            config.crop_offset,
             input.format,
         );
         let mut rx = Descriptor::new(
@@ -708,12 +710,12 @@ fn validate_geometry(
     output: &Output<'_>,
     config: &Config,
 ) -> Result<(Size, u16, u16), Error> {
-    let input_block = config.input_block.unwrap_or(input.size);
+    let crop_size = config.crop_size.unwrap_or(input.size);
     let (transformed, scale_x, scale_y) = config.output_size_and_scale(input.size)?;
     validate_region(
         input.size,
-        input_block,
-        config.input_offset,
+        crop_size,
+        config.crop_offset,
         input.data.len(),
         input.format,
     )?;
@@ -724,7 +726,7 @@ fn validate_geometry(
         output.data.len(),
         output.format,
     )?;
-    Ok((input_block, scale_x, scale_y))
+    Ok((crop_size, scale_x, scale_y))
 }
 
 fn validate_memory(input: &[u8], output: &[u8]) -> Result<(), Error> {

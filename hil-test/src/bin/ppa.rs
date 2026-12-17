@@ -1202,20 +1202,20 @@ mod tests {
         fill_source(ctx.source, SOURCE_SIZE, PixelFormat::Rgb565);
         let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         let crop_offset = Offset { x: 7, y: 5 };
-        let crop_block = Size {
+        let crop_size = Size {
             width: 23,
             height: 19,
         };
         let config = Config::default()
-            .with_input_offset(crop_offset)
-            .with_input_block(crop_block)
+            .with_crop_offset(crop_offset)
+            .with_crop_size(crop_size)
             .with_rotation(Rotation::Degrees90);
         let out_size = config.output_size(SOURCE_SIZE).unwrap();
         assert_eq!(
             out_size,
             Size {
-                width: crop_block.height,
-                height: crop_block.width,
+                width: crop_size.height,
+                height: crop_size.width,
             }
         );
         ctx.destination.fill(0xa5);
@@ -1244,7 +1244,7 @@ mod tests {
                 {
                     let (dx, dy) = (x - OFFSET.x, y - OFFSET.y);
                     // 90° CCW within the cropped block.
-                    let sx = crop_offset.x + (crop_block.width - 1 - dy);
+                    let sx = crop_offset.x + (crop_size.width - 1 - dy);
                     let sy = crop_offset.y + dx;
                     rgb565(sx, sy)
                 } else {
@@ -1257,8 +1257,8 @@ mod tests {
         }
         assert_eq!(
             Config::default()
-                .with_input_offset(Offset { x: 60, y: 0 })
-                .with_input_block(Size {
+                .with_crop_offset(Offset { x: 60, y: 0 })
+                .with_crop_size(Size {
                     width: 8,
                     height: 8,
                 })
