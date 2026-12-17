@@ -153,7 +153,7 @@ peripherals = [
 # {include clocks.toml}
 
 [device.interrupts]
-support_status = "partial"
+support_status = { status = "partial", issue = 6764 }
 # 169 interrupt sources => ceil(169/32) = 6 status words
 status_registers = 6
 software_interrupt_count = 4
@@ -364,7 +364,7 @@ engines = [
 ]
 
 [device.ecc]
-support_status = "partial"
+support_status = { status = "partial", issue = 7133 }
 working_modes = [
     { id = 0, mode = "affine_point_multiplication" },
     { id = 2, mode = "affine_point_verification" },
@@ -399,7 +399,7 @@ key_length = { options = [
 ] }
 
 [device.rsa]
-support_status = "partial"
+support_status = { status = "partial", issue = 7134 }
 version = 3 # v3-shaped, but contains RSA_CLK_FORCE_ON_REG
 size_increment = 32
 memory_size_bytes = 512
@@ -445,7 +445,7 @@ support_status = "not_supported"
 [device.bit_scrambler]
 support_status = "not_supported"
 [device.dac]
-support_status = "partial"
+support_status = { status = "partial", issue = 6752 }
 version = 2
 channel_count = 2
 resolution = 12
@@ -539,7 +539,7 @@ output_lines = 24
 has_rgb_timing_registers = true
 
 [device.sdm]
-support_status = "partial"
+support_status = { status = "partial", issue = 7132 }
 channel_count = 8
 
 [device.temp_sensor]
@@ -560,7 +560,7 @@ combined_uart_selector_field = true
 support_status = "not_supported"
 
 [device.rmt]
-support_status = "partial"
+support_status = { status = "partial", issue = 7131 }
 ram_start = 0x20355800
 channel_ram_size = 48
 channels = ["Tx", "Tx", "Tx", "Tx", "Rx", "Rx", "Rx", "Rx"]
@@ -645,7 +645,7 @@ supports_code_in_psram = true
 separate_window = true
 
 [device.dma2d]
-support_status = "partial"
+support_status = { status = "partial", issue = 7137 }
 tx_channel_count = 4
 rx_channel_count = 3
 
@@ -656,7 +656,7 @@ support_status = { status = "partial", issue = 6772 }
 support_status = "not_supported"
 
 [device.cordic]
-support_status = "partial"
+support_status = { status = "partial", issue = 7136 }
 
 [device.jpeg]
-support_status = "partial"
+support_status = { status = "partial", issue = 7135 }

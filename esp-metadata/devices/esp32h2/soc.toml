@@ -150,7 +150,7 @@ has_sp_monitor = true
 has_region_monitor = true
 
 [device.dma]
-support_status = "partial"
+support_status = { status = "partial", issue = 6754 }
 gdma_version = 1
 separate_in_out_interrupts = true
 engines = [
@@ -177,7 +177,7 @@ engines = [
 ]
 
 [device.ecc]
-support_status = "partial"
+support_status = { status = "partial", issue = 7133 }
 working_modes = [
     { id = 0, mode = "affine_point_multiplication" },
     { id = 2, mode = "affine_point_verification" },
@@ -238,7 +238,7 @@ instances = [
 ]
 
 [device.interrupts]
-support_status = "partial"
+support_status = { status = "partial", issue = 6764 }
 status_registers = 2
 software_interrupt_count = 4
 controller = { Riscv = { flavour = "plic", interrupts = 32, priority_levels = 15 } }
@@ -247,7 +247,7 @@ controller = { Riscv = { flavour = "plic", interrupts = 32, priority_levels = 15
 context_switch_source = "clint"
 
 [device.rmt]
-support_status = "partial"
+support_status = { status = "partial", issue = 7131 }
 ram_start = 0x60007400
 channel_ram_size = 48
 channels = ["Tx", "Tx", "Rx", "Rx"]
@@ -261,7 +261,7 @@ has_rx_demodulation = true
 
 [device.rsa]
 version = 3
-support_status = "partial"
+support_status = { status = "partial", issue = 7134 }
 size_increment = 32
 memory_size_bytes = 384
 
@@ -270,7 +270,7 @@ support_status = { status = "partial", issue = 6775 }
 algo = { sha1 = 0, sha224 = 1, sha256 = 2 }
 
 [device.sdm]
-support_status = "partial"
+support_status = { status = "partial", issue = 7132 }
 channel_count = 4
 
 [device.ecdsa]

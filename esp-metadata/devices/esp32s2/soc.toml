@@ -126,7 +126,7 @@ channel_count = 2
 resolution = 8
 
 [device.dma]
-support_status = "partial"
+support_status = { status = "partial", issue = 6754 }
 ext_mem_configurable_block_size = true
 # With 64 B blocks, the DMA moves only the first 32 bytes of each block. With 32 B blocks, a
 # full-duplex SPI transfer with both buffers in PSRAM loses data after a transfer that used a
@@ -222,7 +222,7 @@ controller = "Xtensa"
 context_switch_source = "software0"
 
 [device.rmt]
-support_status = "partial"
+support_status = { status = "partial", issue = 7131 }
 ram_start = 0x3f416400
 channel_ram_size = 64
 channels = ["RxTx", "RxTx", "RxTx", "RxTx"]
@@ -235,7 +235,7 @@ has_per_channel_clock = true
 
 [device.rsa]
 version = 2
-support_status = "partial"
+support_status = { status = "partial", issue = 7134 }
 size_increment = 32
 memory_size_bytes = 512
 
@@ -244,7 +244,7 @@ support_status = { status = "partial", issue = 6775 }
 algo = { sha1 = 0, sha224 = 1, sha256 = 2, sha384 = 3, sha512 = 4, sha512_224 = 5, sha512_256 = 6, sha512_t = 7 }
 
 [device.sdm]
-support_status = "partial"
+support_status = { status = "partial", issue = 7132 }
 channel_count = 8
 
 [device.spi_master]

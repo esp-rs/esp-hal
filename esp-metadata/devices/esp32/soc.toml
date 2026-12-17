@@ -113,7 +113,7 @@ instances = [
 ]
 
 [device.aes]
-support_status = "partial"
+support_status = { status = "partial", issue = 6748 }
 has_split_text_registers = false
 endianness_configurable = true
 key_length = { options = [
@@ -129,7 +129,7 @@ channel_count = 2
 resolution = 8
 
 [device.dma]
-support_status = "partial"
+support_status = { status = "partial", issue = 6754 }
 engines = [
     {
         name = "SPI_DMA",
@@ -192,7 +192,7 @@ controller = "Xtensa"
 context_switch_source = "ipc"
 
 [device.rmt]
-support_status = "partial"
+support_status = { status = "partial", issue = 7131 }
 ram_start = 0x3ff56800
 channel_ram_size = 64
 channels = ["RxTx", "RxTx", "RxTx", "RxTx", "RxTx", "RxTx", "RxTx", "RxTx"]
@@ -200,16 +200,16 @@ has_per_channel_clock = true
 
 [device.rsa]
 version = 1
-support_status = "partial"
+support_status = { status = "partial", issue = 7134 }
 size_increment = 512
 memory_size_bytes = 512
 
 [device.sha]
-support_status = "partial"
+support_status = { status = "partial", issue = 6775 }
 algo = { sha1 = 0, sha256 = 0, sha384 = 0, sha512 = 0 } # fake mode bits, ESP32 has separate register sets
 
 [device.sdm]
-support_status = "partial"
+support_status = { status = "partial", issue = 7132 }
 channel_count = 8
 
 [device.spi_master]
