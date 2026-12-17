@@ -121,7 +121,7 @@ peripherals = [
 # {include clocks.toml}
 
 [device.interrupts]
-support_status = "partial"
+support_status = { status = "partial", issue = 6764 }
 status_registers = 3
 software_interrupt_count = 4
 controller = { Riscv = { flavour = "plic", interrupts = 32, priority_levels = 15 } }
