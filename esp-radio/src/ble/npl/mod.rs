@@ -19,7 +19,7 @@ use crate::{
 #[cfg_attr(esp32c5, path = "os_adapter_esp32c5.rs")]
 #[cfg_attr(esp32c6, path = "os_adapter_esp32c6.rs")]
 #[cfg_attr(esp32c61, path = "os_adapter_esp32c61.rs")]
-#[cfg_attr(any(esp32h2, esp32h21), path = "os_adapter_esp32h2.rs")]
+#[cfg_attr(any(esp32h2, esp32h21), path = "os_adapter_esp32h2_h21.rs")]
 pub(crate) mod chip_specific;
 mod os_mempool;
 

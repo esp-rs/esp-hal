@@ -6,7 +6,7 @@ use esp_sync::NonReentrantMutex;
 #[cfg_attr(esp32c5, path = "clocks_ll/esp32c5.rs")]
 #[cfg_attr(esp32c6, path = "clocks_ll/esp32c6.rs")]
 #[cfg_attr(esp32c61, path = "clocks_ll/esp32c61.rs")]
-#[cfg_attr(any(esp32h2, esp32h21), path = "clocks_ll/esp32h2.rs")]
+#[cfg_attr(any(esp32h2, esp32h21), path = "clocks_ll/esp32h2_h21.rs")]
 #[cfg_attr(esp32h4, path = "clocks_ll/esp32h4.rs")]
 #[cfg_attr(esp32s2, path = "clocks_ll/esp32s2.rs")]
 #[cfg_attr(esp32s3, path = "clocks_ll/esp32s3.rs")]
