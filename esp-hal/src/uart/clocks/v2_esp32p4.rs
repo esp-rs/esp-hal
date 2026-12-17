@@ -40,7 +40,7 @@ impl UartInstance {
         }
     }
 
-    #[cfg(sleep_driver_supported)]
+    #[cfg(all(sleep_driver_supported, keep_uart0_enabled))]
     pub(crate) fn uart0_function_clock_enabled() -> bool {
         HP_SYS_CLKRST::regs()
             .peri_clk_ctrl110()
