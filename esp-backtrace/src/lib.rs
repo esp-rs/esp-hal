@@ -35,8 +35,6 @@ extern crate esp_metadata_generated;
 
 #[cfg(feature = "defmt")]
 use defmt as _;
-#[cfg(feature = "println")]
-use esp_println as _;
 #[cfg(feature = "log-04")]
 use log_04 as _;
 
@@ -71,11 +69,6 @@ impl BacktraceFrame {
     }
 }
 
-#[cfg(feature = "panic-handler")]
-const RESET: &str = "\u{001B}[0m";
-#[cfg(feature = "panic-handler")]
-const RED: &str = "\u{001B}[31m";
-
 #[cfg(all(feature = "panic-handler", feature = "defmt"))]
 macro_rules! println {
     ($($arg:tt)*) => {
@@ -98,21 +91,6 @@ macro_rules! println {
 #[cfg(all(feature = "panic-handler", feature = "log-04", stack_dump))]
 pub(crate) use println;
 
-#[cfg(all(feature = "panic-handler", feature = "println"))]
-macro_rules! println {
-    ($($arg:tt)*) => {
-        esp_println::println!($($arg)*);
-    };
-}
-
-#[cfg(feature = "panic-handler")]
-fn set_color_code(_code: &str) {
-    #[cfg(all(feature = "colors", feature = "println"))]
-    {
-        println!("{}", _code);
-    }
-}
-
 #[cfg_attr(target_arch = "riscv32", path = "riscv.rs")]
 #[cfg_attr(target_arch = "xtensa", path = "xtensa.rs")]
 pub(crate) mod arch;
@@ -122,12 +100,10 @@ pub(crate) mod arch;
 fn panic_handler(info: &core::panic::PanicInfo) -> ! {
     pre_backtrace();
 
-    set_color_code(RED);
     println!("");
     println!("====================== PANIC ======================");
 
     println!("{}", info);
-    set_color_code(RESET);
 
     cfg_select! {
         not(stack_dump) => {

@@ -33,13 +33,13 @@ If CI testing or debugger are in scope, the new chip must also be supported in [
 
 As a reference, see the [PR](https://github.com/probe-rs/probe-rs/pull/3635), which added `ESP32-C5` support.
 
-Adding probe-rs support requires a flash loader. You will need to use `esp-flash-loader` to add one. This project has a [guide](https://github.com/esp-rs/esp-flash-loader?tab=readme-ov-file#adding-new-chips) on how to add new chips and build a flash loader. 
+Adding probe-rs support requires a flash loader. You will need to use `esp-flash-loader` to add one. This project has a [guide](https://github.com/esp-rs/esp-flash-loader?tab=readme-ov-file#adding-new-chips) on how to add new chips and build a flash loader.
 
 Once completed, probe-rs can be used for flashing, debugging, and automated tests.
 
 ## PAC And Chip Lists
 
-`esp-hal`, `esp-rom-sys` and `esp-storage` depend on the chip's PAC from [`esp-pacs`](https://github.com/esp-rs/esp-pacs). Until it is on crates.io, use a git dependency with a fixed `rev`.
+`esp-hal` and `esp-rom-sys` depend on the chip's PAC from [`esp-pacs`](https://github.com/esp-rs/esp-pacs). Until it is on crates.io, use a git dependency with a fixed `rev`.
 
 Add the chip to:
 
@@ -239,7 +239,7 @@ In `rtc_cntl/mod.rs`, ensure watchdog-related functionality (`feed()`, `wakeup_c
 
 ## Auxiliary Crates
 
-Add the chip feature to `esp-alloc`, `esp-backtrace`, `esp-bootloader-esp-idf`, `esp-log`, `esp-println`, `esp-rom-sys`, `esp-rtos`, `esp-storage` and `esp-sync`. In most of them a feature is enough. Chip-specific code is in `esp-println` (`src/lib.rs`), `esp-storage` (`src/mmu.rs`) and `esp-rom-sys` (`src/rom/mod.rs`). Verify these values against ESP-IDF.
+Add the chip feature to `esp-alloc`, `esp-backtrace`, `esp-bootloader-esp-idf`, `esp-log`, `esp-rom-sys`, `esp-rtos` and `esp-sync`. In most of them a feature is enough. Chip-specific code is in `esp-rom-sys` (`src/rom/mod.rs`). Verify these values against ESP-IDF.
 
 `esp-bootloader-direct-boot` is optional. Copy its feature and `ld/<chip>/` from the reference chip. If the ROM leaves PMA entries enabled (see ESP-IDF's `cpu_region_protect.c`), set `configures_pma = true` in the chip's `[device.rom]` metadata and add the chip to `src/riscv/pma.rs`. Otherwise the chip hangs at the first `#[ram]` function.
 

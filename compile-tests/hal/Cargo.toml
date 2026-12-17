@@ -10,17 +10,12 @@ publish = false
 esp-hal = { version = "1.3" }
 esp-backtrace = { version = "0.21", features = [
     "panic-handler",
-    "println",
+    "log-04",
 ] }
 esp-bootloader-esp-idf = { version = "0.7" }
-esp-println = { version = "0.19" }
 
 [profile.release]
 debug            = true
 debug-assertions = true
 lto              = "fat"
 codegen-units    = 1
-
-[package.metadata.cargo-machete]
-# esp-println is pulled in only as esp-backtrace's print backend.
-ignored = ["esp-println"]

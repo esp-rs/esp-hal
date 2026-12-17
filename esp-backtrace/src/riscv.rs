@@ -66,7 +66,7 @@ pub(crate) fn backtrace_internal(fp: u32, suppress: u32) -> Backtrace {
 #[cfg(all(stack_dump, feature = "panic-handler"))]
 pub(super) fn dump_stack() {
     cfg_select! {
-        any(feature = "println", feature = "log-04") => {
+        feature = "log-04" => {
             const MAX_STACK_DUMP_SIZE: u32 = match () {
                 _ if cfg!(stack_dump_max_size_4k) => 4 * 1024,
                 _ if cfg!(stack_dump_max_size_8k) => 8 * 1024,
@@ -93,22 +93,10 @@ pub(super) fn dump_stack() {
                 sp + MAX_STACK_DUMP_SIZE,
             );
 
-            cfg_select! {
-                feature = "log-04" => {
-                    // espflash only decodes a line that starts with `STACKDUMP: `, so the dump
-                    // starts after the record's level prefix on a new line. The trailing space
-                    // keeps a color reset out of the hex field.
-                    super::println!("\n{} ", StackDump { pc, sp, end });
-                }
-                _ => {
-                    esp_println::print!("STACKDUMP: {:08x} ", pc);
-                    for address in sp..end {
-                        let byte = unsafe { (address as *const u8).read_volatile() };
-                        esp_println::print!("{:02x}", byte);
-                    }
-                    esp_println::println!();
-                }
-            }
+            // espflash only decodes a line that starts with `STACKDUMP: `, so the dump
+            // starts after the record's level prefix on a new line. The trailing space
+            // keeps a color reset out of the hex field.
+            super::println!("\n{} ", StackDump { pc, sp, end });
         }
         _ => {
             super::println!("Stack dumps are not supported with DEFMT.");
@@ -135,7 +123,7 @@ impl core::fmt::Display for StackDump {
     }
 }
 
-#[cfg(all(stack_dump, feature = "panic-handler"))]
+#[cfg(all(stack_dump, feature = "panic-handler", feature = "log-04"))]
 core::arch::global_asm!(
     "
 .globl __get_pc_sp
