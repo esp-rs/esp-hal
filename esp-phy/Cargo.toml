@@ -41,18 +41,18 @@ esp-sync = { version = "0.4.0", path = "../esp-sync" }
 mutex-traits = "1.0.1"
 
 # Make sure these are aligned with esp-radio's dependencies, too!
-esp-wifi-sys-esp32 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32c2 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32c3 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32c5 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32c6 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32c61 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32h2 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32h21 = { version = "0.4.0", optional = true, git = "https://github.com/JurajSadel/esp-wifi-sys", branch = "esp32h21" }
-esp-wifi-sys-esp32h4 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32s2 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32s3 = { version = "0.4.0", optional = true }
-esp-wifi-sys-esp32s31 = { version = "0.4.0", optional = true }
+esp-wifi-sys-esp32 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32c2 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32c3 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32c5 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32c6 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32c61 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32h2 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32h21 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32h4 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32s2 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32s3 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
+esp-wifi-sys-esp32s31 = { version = "0.4.0", optional = true, git = "https://github.com/esp-rs/esp-wifi-sys", rev = "86817c270ca5d63582fcf9b4d12935dcabcd7cca" }
 
 esp32   = { version = "0.43", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "13ec0a865466c6cc768a8c45216512125719be63" }
 esp32c2 = { version = "0.32", features = ["critical-section"], optional = true, git = "https://github.com/esp-rs/esp-pacs.git", rev = "13ec0a865466c6cc768a8c45216512125719be63" }
