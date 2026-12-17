@@ -42,7 +42,7 @@ async fn main(_spawner: Spawner) {
     log::info!("Start sleep");
     delay.delay_millis(100);
 
-    lpwr.sleep_light(RtcSleepConfig::default());
+    lpwr.sleep_light(light_sleep_config());
     delay.delay_millis(100);
 
     log::info!("Done sleeping");
@@ -63,4 +63,17 @@ async fn main(_spawner: Spawner) {
     }
 
     log::info!("Test done");
+}
+
+/// The ESP32-C3 and ESP32-S3 refuse light sleep while a USB host is connected, so the light sleep
+/// disconnects USB Serial/JTAG there.
+fn light_sleep_config() -> RtcSleepConfig {
+    cfg_select! {
+        any(esp32c3, esp32s3) => {
+            let mut config = RtcSleepConfig::default();
+            config.set_keep_usb_serial_jtag_connected(false);
+            config
+        }
+        _ => RtcSleepConfig::default(),
+    }
 }

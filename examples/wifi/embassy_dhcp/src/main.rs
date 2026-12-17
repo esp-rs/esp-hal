@@ -21,8 +21,10 @@
 //! - `ENHANCED_LIGHT_SLEEP` lets the modem receive beacons while the CPU stays in light sleep. Only
 //!   the ESP32-C5, -C6, -C61 and -S31 support this.
 //!
-//! The USB Serial/JTAG console stops while the chip is in light sleep. Use the UART port to see
-//! the output.
+//! While a USB host is connected to USB Serial/JTAG, the ESP32-C3 and ESP32-S3 do not enter light
+//! sleep by default, so `LIGHT_SLEEP` saves no current there. Use the UART port, or pass a
+//! configuration with `keep_usb_serial_jtag_connected` off to `sleep::configure_with`, to
+//! measure the saving.
 
 //% CHIP_FILTER: wifi_driver_supported
 
