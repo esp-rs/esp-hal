@@ -1478,8 +1478,10 @@ mod tests {
             );
         }
 
-        const OUTER: [u8; 3] = [40, 180, 90];
-        const INNER: [u8; 3] = [200, 60, 140];
+        // Pure red (BGR [0, 0, 255]) separates Full BT.709 (54, 99, 255) from Limited BT.709
+        // (63, 102, 240), Full BT.601 (76, 85, 255), and Limited BT.601 (82, 90, 240).
+        const OUTER: [u8; 3] = [0, 0, 255];
+        const INNER: [u8; 3] = [40, 180, 90];
         let src_rgb = &mut ctx.source[..PIXELS * 3];
         for y in 0..SIDE {
             for x in 0..SIDE {
@@ -1518,6 +1520,25 @@ mod tests {
                 .with_output_yuv_standard(ColorStandard::Bt709),
         )
         .unwrap();
+        // Verify raw Full-range BT.709 YUV420 bytes in the top-left 2x2 red block
+        // (row 0: [Cb, Y00, Y01], row 1: [Cr, Y10, Y11]).
+        let yuv420_row = SIDE * 3 / 2;
+        let [cb, y00, y01] = [dst_420[0], dst_420[1], dst_420[2]];
+        let [cr, y10, y11] = [
+            dst_420[yuv420_row],
+            dst_420[yuv420_row + 1],
+            dst_420[yuv420_row + 2],
+        ];
+        for y in [y00, y01, y10, y11] {
+            assert!(
+                y.abs_diff(54) <= 3,
+                "YUV420 Full BT.709 Y={y}, Cb={cb}, Cr={cr}",
+            );
+        }
+        assert!(
+            cb.abs_diff(99) <= 3 && cr >= 252,
+            "YUV420 Full BT.709 chroma Cb={cb}, Cr={cr}",
+        );
         let src_420 = &mut ctx.source[..yuv420_len];
         src_420.copy_from_slice(&dst_420[..yuv420_len]);
         let dst_back = &mut ctx.destination[..PIXELS * 3];
@@ -1631,5 +1652,47 @@ mod tests {
             ),
             Err(Error::InvalidSize),
         );
+
+        // Exercise ESP32-P4 DIG-734 small trailing macroblock sizes (48-bit and 1536-bit tails).
+        for tail_size in [
+            Size {
+                width: 66,
+                height: 34,
+            },
+            Size {
+                width: 64,
+                height: 34,
+            },
+        ] {
+            let src_len = PixelFormat::Rgb565.buffer_len(tail_size).unwrap();
+            let dst_len = PixelFormat::Yuv420.buffer_len(tail_size).unwrap();
+            let src = &mut ctx.source[..src_len];
+            for px in src.chunks_exact_mut(2) {
+                px.copy_from_slice(&0xf800u16.to_le_bytes());
+            }
+            let dst = &mut ctx.destination[..dst_len.next_multiple_of(SRAM_ALIGNMENT)];
+            dst.fill(0);
+            srm.run(
+                Input {
+                    data: src,
+                    size: tail_size,
+                    format: PixelFormat::Rgb565,
+                },
+                Output {
+                    data: dst,
+                    size: tail_size,
+                    format: PixelFormat::Yuv420,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            )
+            .unwrap();
+            // Trailing 2x2 block bottom row [Cr, Y10, Y11] for RGB565 red (R=248, Limited BT.601).
+            let [cr, y10, y11] = [dst[dst_len - 3], dst[dst_len - 2], dst[dst_len - 1]];
+            assert!(
+                cr.abs_diff(237) <= 4 && y10.abs_diff(80) <= 4 && y11.abs_diff(80) <= 4,
+                "DIG-734 tail {tail_size:?}: Cr={cr}, Y=({y10}, {y11})",
+            );
+        }
     }
 }

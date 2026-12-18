@@ -672,8 +672,18 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             w.out_dscr_port_blk_h_ch().bits(block_w);
             w.out_dscr_port_blk_v_ch().bits(block_h)
         });
+        #[cfg(esp32p4)]
+        let bypass_mb_order = needs_macro_block_order_bypass(
+            crop_size,
+            scale_x,
+            scale_y,
+            config.rotation,
+            output.format,
+        );
         ppa.srm_byte_order().write(|w| {
             w.srm_bk_size_sel().clear_bit();
+            #[cfg(esp32p4)]
+            w.srm_macro_bk_ro_bypass().bit(bypass_mb_order);
             w.srm_rx_byte_swap_en().bit(config.byte_swap);
             w.srm_rx_rgb_swap_en().bit(config.rgb_swap)
         });
@@ -883,6 +893,40 @@ fn validate_memory(input: &[u8], output: &[u8]) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(esp32p4)]
+fn needs_macro_block_order_bypass(
+    crop_size: Size,
+    scale_x: u16,
+    scale_y: u16,
+    rotation: Rotation,
+    output_format: PixelFormat,
+) -> bool {
+    const MACRO_BLOCK_HEIGHT: usize = 32;
+    const DMA2D_FIFO_DEPTH_BITS: usize = 12 * 128;
+
+    let (width, height, sx, sy) = match rotation {
+        Rotation::Degrees90 | Rotation::Degrees270 => {
+            (crop_size.height, crop_size.width, scale_y, scale_x)
+        }
+        Rotation::Degrees0 | Rotation::Degrees180 => {
+            (crop_size.width, crop_size.height, scale_x, scale_y)
+        }
+    };
+    let output_width = width * sx as usize / 16;
+    let width_divisor = match output_format {
+        PixelFormat::Argb8888 | PixelFormat::Rgb888 => 32,
+        _ => 64,
+    };
+    let last_width = (output_width - 1) % width_divisor + 1;
+    let last_height = ((height - 1) % MACRO_BLOCK_HEIGHT + 1) * sy as usize / 16;
+    let last_bits = last_width * last_height * output_format.bits_per_pixel();
+    // DIG-734: DMA2D can miss EOF when the trailing macroblock is no larger than its FIFO.
+    // See <https://github.com/espressif/esp-idf/blob/ce2100de51a4d9a372f26578fd2ee763ca4b1279/components/esp_driver_ppa/src/ppa_srm.c#L163-L202>
+    // and <https://github.com/espressif/esp-idf/issues/19462>.
+    (output_width > width_divisor || height > MACRO_BLOCK_HEIGHT)
+        && last_bits <= DMA2D_FIFO_DEPTH_BITS
 }
 
 cfg_select! {
