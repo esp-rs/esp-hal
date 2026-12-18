@@ -279,7 +279,7 @@ max_data_width = 8
 has_tx_cs = true
 
 [device.rmt]
-support_status = "partial"
+support_status = { status = "partial", issue = 7131 }
 ram_start = 0x6001e400
 channel_ram_size = 48
 channels = ["Tx", "Tx", "Rx", "Rx"]
@@ -361,7 +361,7 @@ instances = {
 [device.lp_timer]
 
 [device.sdm]
-support_status = "partial"
+support_status = { status = "partial", issue = 7132 }
 channel_count = 4
 
 [device.systimer]
@@ -394,7 +394,7 @@ key_length = { options = [
 support_status = { status = "not_supported", issue = 5444 }
 
 [device.ecc]
-support_status = "partial"
+support_status = { status = "partial", issue = 7133 }
 working_modes = [
     { id = 0, mode = "affine_point_multiplication" },
     { id = 2, mode = "affine_point_verification" },
@@ -507,7 +507,7 @@ support_status = "not_supported"
 channel_count = 50
 
 [device.interrupts]
-support_status = "partial"
+support_status = { status = "partial", issue = 6764 }
 # 98 interrupt sources => ceil(98/32) = 4 status words
 status_registers = 4
 software_interrupt_count = 4

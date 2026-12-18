@@ -126,7 +126,7 @@ instances = [
 ]
 
 [device.aes]
-support_status = "partial"
+support_status = { status = "partial", issue = 6748 }
 has_split_text_registers = true
 endianness_configurable = false
 dma_mode = ["ECB", "CBC", "OFB", "CTR", "CFB8", "CFB128"]
@@ -136,11 +136,11 @@ key_length = { options = [
 ] }
 
 [device.assist_debug]
-support_status = "partial"
+support_status = { status = "partial", issue = 6749 }
 has_region_monitor = true
 
 [device.dma]
-support_status = "partial"
+support_status = { status = "partial", issue = 6754 }
 gdma_version = 1
 separate_in_out_interrupts = true
 mem2mem_requires_peripheral = true
@@ -227,7 +227,7 @@ controller = "Xtensa"
 context_switch_source = "software0"
 
 [device.rmt]
-support_status = "partial"
+support_status = { status = "partial", issue = 7131 }
 ram_start = 0x60016800
 channel_ram_size = 48
 channels = ["Tx", "Tx", "Tx", "Tx", "Rx", "Rx", "Rx", "Rx"]
@@ -241,7 +241,7 @@ has_rx_demodulation = true
 
 [device.rsa]
 version = 2
-support_status = "partial"
+support_status = { status = "partial", issue = 7134 }
 size_increment = 32
 memory_size_bytes = 512
 
@@ -259,7 +259,7 @@ algo = {
 }
 
 [device.sdm]
-support_status = "partial"
+support_status = { status = "partial", issue = 7132 }
 channel_count = 8
 
 [device.spi_master]
@@ -441,6 +441,7 @@ channel_count = 8
 [device.mcpwm]
 support_status = { status = "partial", issue = 6768 }
 [device.pcnt]
+support_status = { status = "partial", issue = 6771 }
 instances = {
     PCNT = {
         sys_instance = "Pcnt",
@@ -513,6 +514,7 @@ octal_spi = true
 has_timing_tuning = true
 
 [device.systimer]
+support_status = { status = "partial", issue = 6777 }
 [device.temp_sensor]
 support_status = { status = "partial", issue = 6778 }
 register_block = "sens"
@@ -530,7 +532,7 @@ csi_supported = true
 has_ftm = true
 
 [device.bt]
-support_status = "partial"
+support_status = { status = "partial", issue = 6750 }
 controller = "btdm"
 
 [device.phy]

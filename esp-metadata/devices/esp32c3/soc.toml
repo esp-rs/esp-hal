@@ -114,7 +114,7 @@ instances = [
 ]
 
 [device.aes]
-support_status = "partial"
+support_status = { status = "partial", issue = 6748 }
 has_split_text_registers = true
 endianness_configurable = false
 dma_mode = ["ECB", "CBC", "OFB", "CTR", "CFB8", "CFB128"]
@@ -129,7 +129,7 @@ has_sp_monitor = true
 has_region_monitor = true
 
 [device.dma]
-support_status = "partial"
+support_status = { status = "partial", issue = 6754 }
 gdma_version = 1
 mem2mem_requires_peripheral = true
 engines = [
@@ -188,7 +188,7 @@ instances = [
 ]
 
 [device.interrupts]
-support_status = "partial"
+support_status = { status = "partial", issue = 6764 }
 status_registers = 2
 software_interrupt_count = 4
 controller = { Riscv = { flavour = "basic", interrupts = 32, priority_levels = 15, context_switch_interrupt = true } }
@@ -196,7 +196,7 @@ controller = { Riscv = { flavour = "basic", interrupts = 32, priority_levels = 1
 context_switch_source = "from_cpu"
 
 [device.rmt]
-support_status = "partial"
+support_status = { status = "partial", issue = 7131 }
 ram_start = 0x60016400
 channel_ram_size = 48
 channels = ["Tx", "Tx", "Rx", "Rx"]
@@ -209,7 +209,7 @@ has_rx_demodulation = true
 
 [device.rsa]
 version = 3
-support_status = "partial"
+support_status = { status = "partial", issue = 7134 }
 size_increment = 32
 memory_size_bytes = 384
 
@@ -218,7 +218,7 @@ support_status = { status = "partial", issue = 6775 }
 algo = { sha1 = 0, sha224 = 1, sha256 = 2 }
 
 [device.sdm]
-support_status = "partial"
+support_status = { status = "partial", issue = 7132 }
 channel_count = 4
 
 [device.spi_master]
@@ -350,6 +350,7 @@ support_status = { status = "partial", issue = 6758 }
 support_status = { status = "partial", issue = 6778 }
 register_block = "apb_saradc"
 [device.systimer]
+support_status = { status = "partial", issue = 6777 }
 [device.lp_timer]
 
 ## Radio

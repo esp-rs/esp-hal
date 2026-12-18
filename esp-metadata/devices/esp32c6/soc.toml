@@ -143,7 +143,7 @@ instances = [
 ]
 
 [device.aes]
-support_status = "partial"
+support_status = { status = "partial", issue = 6748 }
 has_split_text_registers = true
 endianness_configurable = false
 dma_mode = ["ECB", "CBC", "OFB", "CTR", "CFB8", "CFB128"]
@@ -158,7 +158,7 @@ has_sp_monitor = true
 has_region_monitor = true
 
 [device.dma]
-support_status = "partial"
+support_status = { status = "partial", issue = 6754 }
 gdma_version = 1
 separate_in_out_interrupts = true
 engines = [
@@ -185,7 +185,7 @@ engines = [
 ]
 
 [device.ecc]
-support_status = "partial"
+support_status = { status = "partial", issue = 7133 }
 working_modes = [
     { id = 0, mode = "affine_point_multiplication" },
     { id = 2, mode = "affine_point_verification" },
@@ -242,14 +242,14 @@ instances = [
 ]
 
 [device.interrupts]
-support_status = "partial"
+support_status = { status = "partial", issue = 6764 }
 status_registers = 3
 software_interrupt_count = 4
 controller = { Riscv = { flavour = "plic", interrupts = 32, priority_levels = 15, context_switch_interrupt = true } }
 context_switch_source = "clint"
 
 [device.rmt]
-support_status = "partial"
+support_status = { status = "partial", issue = 7131 }
 ram_start = 0x60006400
 channel_ram_size = 48
 channels = ["Tx", "Tx", "Rx", "Rx"]
@@ -263,7 +263,7 @@ has_rx_demodulation = true
 
 [device.rsa]
 version = 3
-support_status = "partial"
+support_status = { status = "partial", issue = 7134 }
 size_increment = 32
 memory_size_bytes = 384
 
@@ -272,7 +272,7 @@ support_status = { status = "partial", issue = 6775 }
 algo = { sha1 = 0, sha224 = 1, sha256 = 2 }
 
 [device.sdm]
-support_status = "partial"
+support_status = { status = "partial", issue = 7132 }
 channel_count = 4
 
 [device.spi_master]
@@ -368,7 +368,7 @@ cpu_retention_frame = "c6_h2"
 supports_top_power_down = true
 
 [device.parl_io]
-support_status = "partial"
+support_status = { status = "partial", issue = 6770 }
 version = 1
 max_data_width = 16
 
@@ -410,6 +410,7 @@ channel_count = 6
 support_status = { status = "partial", issue = 6768 }
 
 [device.pcnt]
+support_status = { status = "partial", issue = 6771 }
 instances = {
     PCNT = {
         sys_instance = "Pcnt",
