@@ -258,6 +258,7 @@ support_status = { status = "partial", issue = 6758 }
 support_status = { status = "partial", issue = 6778 }
 register_block = "apb_saradc"
 [device.systimer]
+support_status = { status = "partial", issue = 6777 }
 [device.lp_timer]
 
 ## Radio

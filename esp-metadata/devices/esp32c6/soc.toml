@@ -410,6 +410,7 @@ channel_count = 6
 support_status = { status = "partial", issue = 6768 }
 
 [device.pcnt]
+support_status = { status = "partial", issue = 6771 }
 instances = {
     PCNT = {
         sys_instance = "Pcnt",
