@@ -145,6 +145,7 @@ mod touch_async {
     use esp_hal::{
         gpio::{Input, InputConfig, Pull},
         peripherals::Peripherals,
+        timer::timg::TimerGroup,
         touch::{Config, Touch},
     };
 
@@ -155,6 +156,9 @@ mod touch_async {
 
     #[test]
     async fn wait_for_touch_ends_below_the_threshold(p: Peripherals) {
+        let timg0 = TimerGroup::new(p.TIMG0);
+        esp_rtos::start(timg0.timer0);
+
         let (pin, other_pin) = hil_test::common_test_pins!(p);
         let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
         let touch = Touch::new(p.TOUCH, Config::default()).unwrap().into_async();
