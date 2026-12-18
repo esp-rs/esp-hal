@@ -1028,7 +1028,6 @@ macro_rules! define_clock_tree_types {
             pub(crate) rc_fast_clk_refcount: u32,
             #[cfg(use_xtal32k)]
             pub(crate) xtal32k_clk_refcount: u32,
-            pub(crate) rc_slow_clk_refcount: u32,
             pub(crate) rc_slow_d4_clk_refcount: u32,
             pub(crate) hp_root_clk_refcount: u32,
             pub(crate) apb_clk_refcount: u32,
@@ -1135,7 +1134,6 @@ macro_rules! define_clock_tree_types {
                 rc_fast_clk_refcount: 0,
                 #[cfg(use_xtal32k)]
                 xtal32k_clk_refcount: 0,
-                rc_slow_clk_refcount: 0,
                 rc_slow_d4_clk_refcount: 0,
                 hp_root_clk_refcount: 0,
                 apb_clk_refcount: 0,
@@ -1289,7 +1287,7 @@ macro_rules! define_clock_tree_types {
         }
         /// Returns the clock source that `BLE_LP_RC_SLOW_CLK` currently runs on.
         pub fn ble_lp_rc_slow_clk_root_source(clocks: &mut ClockTree) -> Option<ClockSource> {
-            rc_slow_clk_root_source(clocks)
+            rc_slow_d4_clk_root_source(clocks)
         }
         /// Returns the clock source that `BLE_LP_CLK` currently runs on.
         pub fn ble_lp_clk_root_source(clocks: &mut ClockTree) -> Option<ClockSource> {
@@ -1494,18 +1492,12 @@ macro_rules! define_clock_tree_types {
             32768
         }
         pub fn request_rc_slow_clk(clocks: &mut ClockTree) {
-            trace!("Requesting RC_SLOW_CLK");
-            if increment_reference_count(&mut clocks.rc_slow_clk_refcount) {
-                trace!("Enabling RC_SLOW_CLK");
-                enable_rc_slow_clk_impl(clocks, true);
-            }
+            trace!("Enabling RC_SLOW_CLK");
+            enable_rc_slow_clk_impl(clocks, true);
         }
         pub fn release_rc_slow_clk(clocks: &mut ClockTree) {
-            trace!("Releasing RC_SLOW_CLK");
-            if decrement_reference_count(&mut clocks.rc_slow_clk_refcount) {
-                trace!("Disabling RC_SLOW_CLK");
-                enable_rc_slow_clk_impl(clocks, false);
-            }
+            trace!("Disabling RC_SLOW_CLK");
+            enable_rc_slow_clk_impl(clocks, false);
         }
         static RC_SLOW_CLK_FREQUENCY: ::core::sync::atomic::AtomicU32 =
             ::core::sync::atomic::AtomicU32::new(rc_slow_clk_nominal_frequency());
@@ -1870,20 +1862,20 @@ macro_rules! define_clock_tree_types {
         }
         pub fn request_ble_lp_rc_slow_clk(clocks: &mut ClockTree) {
             trace!("Enabling BLE_LP_RC_SLOW_CLK");
-            request_rc_slow_clk(clocks);
+            request_rc_slow_d4_clk(clocks);
             enable_ble_lp_rc_slow_clk_impl(clocks, true);
         }
         pub fn release_ble_lp_rc_slow_clk(clocks: &mut ClockTree) {
             trace!("Disabling BLE_LP_RC_SLOW_CLK");
             enable_ble_lp_rc_slow_clk_impl(clocks, false);
-            release_rc_slow_clk(clocks);
+            release_rc_slow_d4_clk(clocks);
         }
         #[inline(always)]
         pub fn ble_lp_rc_slow_clk_frequency() -> u32 {
-            (rc_slow_clk_frequency() / 5)
+            (rc_slow_d4_clk_frequency() / 5)
         }
         pub fn ble_lp_rc_slow_clk_source_frequency() -> u32 {
-            rc_slow_clk_frequency()
+            rc_slow_d4_clk_frequency()
         }
         pub fn configure_ble_lp_clk(clocks: &mut ClockTree, new_selector: BleLpClkConfig) {
             let old_selector = clocks.ble_lp_clk.replace(new_selector);

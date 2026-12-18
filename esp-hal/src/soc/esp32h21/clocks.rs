@@ -428,8 +428,7 @@ fn configure_ble_lp_clk_impl(
 ) {
     let divisor = match new_config {
         BleLpClkConfig::Xtal => xtal_clk_frequency() / ble_lp_xtal_clk_frequency() - 1,
-        // Divided by 5 (div_num = 4), see esp_bt_rtc_slow_clk_select() in bt.c.
-        BleLpClkConfig::RcSlow => rc_slow_clk_frequency() / ble_lp_rc_slow_clk_frequency() - 1,
+        BleLpClkConfig::RcSlow => rc_slow_d4_clk_frequency() / ble_lp_rc_slow_clk_frequency() - 1,
         #[cfg(use_xtal32k)]
         BleLpClkConfig::Xtal32k => 0,
     };
