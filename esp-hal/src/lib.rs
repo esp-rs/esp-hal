@@ -612,7 +612,7 @@ pub use private::Internal;
 #[instability::unstable]
 pub unsafe trait Persistable: Sized {}
 
-/// Marker trait for types that can be safely used in `#[ram(reclaimed)]`.
+/// Marker trait for types that can be safely used in `#[esp_bootloader_esp_idf::reclaimed]`.
 ///
 /// # Safety
 ///
@@ -650,6 +650,11 @@ pub mod __macro_implementation {
     pub const fn assert_is_persistable<T: super::Persistable>() {}
 
     pub const fn assert_is_uninit<T: super::Uninit>() {}
+
+    #[deprecated(
+        note = "use `#[esp_bootloader_esp_idf::reclaimed]` instead of `#[ram(reclaimed)]`"
+    )]
+    pub const fn ram_reclaimed_is_deprecated() {}
 
     // A PSRAM static needs the code-in-PSRAM start-up, which maps PSRAM before `main`, then copies
     // or zeroes the static.

@@ -70,8 +70,8 @@ const BUFFER_SIZE: usize = MAC_SIZE + regdma::links_size(BB);
 
 /// Storage for [`RetentionMemory`].
 ///
-/// This storage must be placed in `#[ram(reclaimed, unstable(zeroed))]`, then a static mutable
-/// reference to [`RetentionMemory`] can be taken out of it.
+/// This storage can be placed in `#[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]`, then a
+/// static mutable reference to [`RetentionMemory`] can be taken out of it.
 #[instability::unstable]
 pub type RetentionStorage = esp_hal::rtc_cntl::RetentionStorage<BUFFER_SIZE>;
 
@@ -100,7 +100,8 @@ static CREATED: AtomicBool = AtomicBool::new(false);
 /// # {before_snippet}
 /// use esp_radio::ble::{RetentionStorage, install_retention_memory};
 ///
-/// #[esp_hal::ram(reclaimed, unstable(zeroed))]
+/// # mod esp_bootloader_esp_idf { pub use procmacros::reclaimed; }
+/// #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
 /// static RETENTION: RetentionStorage = RetentionStorage::new();
 ///
 /// install_retention_memory(RETENTION.take())?;

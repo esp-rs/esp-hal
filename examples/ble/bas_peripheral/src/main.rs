@@ -73,7 +73,7 @@ cfg_select! {
             use esp_hal::rtc_cntl::CpuRetentionStorage;
 
             // The memory that the bootloader used is otherwise unused after boot.
-            #[esp_hal::ram(reclaimed, unstable(zeroed))]
+            #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
             static CPU_RETENTION_MEMORY: CpuRetentionStorage = CpuRetentionStorage::new();
 
             sleep
@@ -85,7 +85,7 @@ cfg_select! {
             {
                 use esp_hal::rtc_cntl::CacheTagRetentionStorage;
 
-                #[esp_hal::ram(reclaimed, unstable(zeroed))]
+                #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
                 static CACHE_TAGMEM: CacheTagRetentionStorage = CacheTagRetentionStorage::new();
 
                 sleep.keep_cache_tags(CACHE_TAGMEM.take()).unwrap();
@@ -112,7 +112,7 @@ cfg_select! {
         fn enable_mac_bb_powerdown() {
             use esp_radio::ble::{RetentionStorage, install_retention_memory};
 
-            #[esp_hal::ram(reclaimed, unstable(zeroed))]
+            #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
             static BLE_RETENTION_MEMORY: RetentionStorage = RetentionStorage::new();
 
             install_retention_memory(BLE_RETENTION_MEMORY.take()).unwrap();
