@@ -444,7 +444,7 @@ controller = "npl"
 requires_fast_cpu = true
 
 [device.ieee802154]
-support_status = { status = "partial", issue = 6763 }
+support_status = "not_supported"
 requires_fast_cpu = true
 
 [device.phy]

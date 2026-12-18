@@ -136,9 +136,6 @@ macro_rules! property {
     ("bt.bredr") => {
         false
     };
-    ("ieee802154.requires_fast_cpu") => {
-        true
-    };
     ("phy.combo_module") => {
         false
     };

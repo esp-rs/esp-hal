@@ -219,7 +219,7 @@ fn ieee802154_set_multipan_hal(pib: &Pib) {
 // (`bt_bb_get_tx_pwr_table`): https://github.com/espressif/esp-idf/blob/v6.1/components/ieee802154/driver/esp_ieee802154_pib.c#L76-L101
 fn ieee802154_txpower_convert(txpower: i8) -> u8 {
     cfg_select! {
-        any(esp32h2, esp32h21) => {
+        esp32h2 => {
             // https://github.com/espressif/esp-idf/blob/v5.3/components/hal/esp32h2/include/hal/ieee802154_ll.h
             const IEEE802154_TXPOWER_VALUE_MAX: i8 = 20;
             const IEEE802154_TXPOWER_VALUE_MIN: i8 = -24;

@@ -1,5 +1,4 @@
-// TODO: enable on the ESP32-H21 once IEEE 802.15.4 receive works.
-//% CHIP_FILTER: ieee802154_driver_supported && !esp32h21
+//% CHIP_FILTER: ieee802154_driver_supported
 #![no_std]
 #![no_main]
 
