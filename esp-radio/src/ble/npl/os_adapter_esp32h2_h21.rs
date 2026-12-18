@@ -408,6 +408,7 @@ pub(super) fn ble_rtc_clk_init() {
     crate::radio_clocks::clocks_ll::ble_rtc_clk_init();
 }
 
+#[cfg(esp32h2)]
 pub(super) unsafe extern "C" fn reset_modem(_mdl_opts: u8, _start: u8) {
     todo!()
 }

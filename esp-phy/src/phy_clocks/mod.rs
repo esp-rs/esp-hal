@@ -4,7 +4,7 @@
 #[cfg_attr(esp32c5, path = "phy_clocks_ll_esp32c5.rs")]
 #[cfg_attr(esp32c6, path = "phy_clocks_ll_esp32c6.rs")]
 #[cfg_attr(esp32c61, path = "phy_clocks_ll_esp32c61.rs")]
-#[cfg_attr(esp32h2, path = "phy_clocks_ll_esp32h2.rs")]
+#[cfg_attr(any(esp32h2, esp32h21), path = "phy_clocks_ll_esp32h2.rs")]
 #[cfg_attr(esp32h4, path = "phy_clocks_ll_esp32h4.rs")]
 #[cfg_attr(esp32s2, path = "phy_clocks_ll_esp32s2.rs")]
 #[cfg_attr(esp32s3, path = "phy_clocks_ll_esp32s3.rs")]
@@ -17,7 +17,7 @@ pub(crate) fn enable_phy(enable: bool) {
 }
 
 cfg_select! {
-    all(soc_has_modem_syscon, not(any(esp32h2, esp32h4))) => {
+    all(soc_has_modem_syscon, not(any(esp32h2, esp32h21, esp32h4))) => {
         use phy_clocks_ll::{CALIBRATION_CLK_CONF_MASK, CALIBRATION_CLK_CONF1_MASK};
 
         /// Enables the modem clocks that the PHY calibration and wake-up sequences access.
