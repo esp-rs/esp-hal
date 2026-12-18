@@ -167,8 +167,10 @@ fn set_listening(pads: u16, listen: bool) {
 }
 
 pub(super) fn listen(touch_nr: u8, threshold: u16) {
-    set_threshold(touch_nr, threshold);
-    LOCK.lock(|| set_listening(1 << touch_nr, true));
+    LOCK.lock(|| {
+        set_threshold(touch_nr, threshold);
+        set_listening(1 << touch_nr, true);
+    });
 }
 
 pub(super) fn unlisten(touch_nr: u8) {
@@ -209,7 +211,17 @@ pub(super) fn disable_interrupt() {
 
 pub(super) async fn wait_for_touch(touch_nr: u8, threshold: u16) {
     let touched = asynch::TouchFuture::new(touch_nr);
-    listen(touch_nr, threshold);
+    let already_touched = LOCK.lock(|| {
+        set_threshold(touch_nr, threshold);
+        // `clear_interrupt` resets `touch_meas_en` for all pads at once, so harvest any other
+        // listening pads that were already touched before clearing.
+        let already_touched = pins_touched() & (listening_pads() & !(1 << touch_nr));
+        set_listening(already_touched, false);
+        clear_interrupt();
+        set_listening(1 << touch_nr, true);
+        already_touched
+    });
+    asynch::wake_touched(already_touched);
     touched.await;
 }
 
@@ -243,6 +255,12 @@ mod asynch {
         }
     }
 
+    impl Drop for TouchFuture {
+        fn drop(&mut self) {
+            unlisten(self.touch_nr);
+        }
+    }
+
     impl core::future::Future for TouchFuture {
         type Output = ();
 
@@ -261,6 +279,20 @@ mod asynch {
         }
     }
 
+    #[ram]
+    pub(super) fn wake_touched(touched: u16) {
+        if touched == 0 {
+            return;
+        }
+
+        TOUCHED_PINS.fetch_or(touched, Ordering::Release);
+        for (i, waker) in TOUCH_WAKERS.iter().enumerate() {
+            if touched & (1 << i) != 0 {
+                waker.wake();
+            }
+        }
+    }
+
     #[handler]
     #[ram]
     pub(super) fn handle_touch_interrupt() {
@@ -273,11 +305,6 @@ mod asynch {
             touched
         });
 
-        TOUCHED_PINS.fetch_or(touched, Ordering::Release);
-        for (i, waker) in TOUCH_WAKERS.iter().enumerate() {
-            if touched & (1 << i) != 0 {
-                waker.wake();
-            }
-        }
+        wake_touched(touched);
     }
 }
