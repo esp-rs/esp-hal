@@ -1,19 +1,7 @@
-mod tables;
-
-use self::tables::{
-    CHROMINANCE_AC_COEFFICIENTS,
-    CHROMINANCE_AC_VALUES,
-    CHROMINANCE_DC_COEFFICIENTS,
-    CHROMINANCE_DC_VALUES,
-    CHROMINANCE_QUANTIZATION_TABLE,
-    LUMINANCE_AC_COEFFICIENTS,
-    LUMINANCE_AC_VALUES,
-    LUMINANCE_DC_COEFFICIENTS,
-    LUMINANCE_DC_VALUES,
-    LUMINANCE_QUANTIZATION_TABLE,
-    ZIGZAG_ARR,
+use crate::jpeg::{
+    Subsampling,
+    tables::{STANDARD_AC, STANDARD_DC, ZIGZAG},
 };
-use super::format::Sampling;
 
 // A COM segment pads the header so the DMA payload starts on a separate cache line.
 pub(super) const LEN: usize = 640;
@@ -21,7 +9,7 @@ const SEGMENT_OVERHEAD: usize = 4;
 
 pub(super) fn quantization_tables(
     quality: u8,
-    sampling: &Sampling,
+    subsampling: Subsampling,
 ) -> ([u8; 64], Option<[u8; 64]>) {
     let quality = u32::from(quality);
     let scale = if quality < 50 {
@@ -34,8 +22,8 @@ pub(super) fn quantization_tables(
     };
     (
         scale_table(LUMINANCE_QUANTIZATION_TABLE),
-        sampling
-            .has_chroma
+        subsampling
+            .has_chroma()
             .then(|| scale_table(CHROMINANCE_QUANTIZATION_TABLE)),
     )
 }
@@ -44,7 +32,7 @@ pub(super) fn write(
     output: &mut [u8; LEN],
     width: u16,
     height: u16,
-    sampling: &Sampling,
+    subsampling: Subsampling,
     luminance: &[u8; 64],
     chrominance: Option<&[u8; 64]>,
 ) {
@@ -53,7 +41,7 @@ pub(super) fn write(
     header.bytes(&[0xff, 0xd8]);
     header.segment(0xe0, &[b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"]);
     let mut quantization_table = |id, table: &[u8; 64]| {
-        let zigzag = ZIGZAG_ARR.map(|index| table[usize::from(index)]);
+        let zigzag = ZIGZAG.map(|index| table[usize::from(index)]);
         header.segment(0xdb, &[&[id], &zigzag]);
     };
     quantization_table(0, luminance);
@@ -62,7 +50,7 @@ pub(super) fn write(
     }
     let component_count = if has_chroma { 3 } else { 1 };
     let components = [
-        [1, sampling.luma_sampling_factor(), 0],
+        [1, subsampling.luma_sampling_factor(), 0],
         [2, 0x11, 1],
         [3, 0x11, 1],
     ];
@@ -77,24 +65,16 @@ pub(super) fn write(
         ],
     );
     let huffman_table_count = if has_chroma { 4 } else { 2 };
-    for (id, lengths, values) in [
-        (0x00, &LUMINANCE_DC_COEFFICIENTS, &LUMINANCE_DC_VALUES[..]),
-        (0x10, &LUMINANCE_AC_COEFFICIENTS, &LUMINANCE_AC_VALUES[..]),
-        (
-            0x01,
-            &CHROMINANCE_DC_COEFFICIENTS,
-            &CHROMINANCE_DC_VALUES[..],
-        ),
-        (
-            0x11,
-            &CHROMINANCE_AC_COEFFICIENTS,
-            &CHROMINANCE_AC_VALUES[..],
-        ),
+    for (id, table) in [
+        (0x00, STANDARD_DC[0]),
+        (0x10, STANDARD_AC[0]),
+        (0x01, STANDARD_DC[1]),
+        (0x11, STANDARD_AC[1]),
     ]
     .into_iter()
     .take(huffman_table_count)
     {
-        header.segment(0xc4, &[&[id], lengths, values]);
+        header.segment(0xc4, &[&[id], table.counts, table.symbols]);
     }
     let scan: &[u8] = if has_chroma {
         &[3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0]
@@ -130,3 +110,15 @@ impl Header<'_> {
         }
     }
 }
+
+const LUMINANCE_QUANTIZATION_TABLE: [u8; 64] = [
+    16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56,
+    14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113,
+    92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+];
+
+const CHROMINANCE_QUANTIZATION_TABLE: [u8; 64] = [
+    17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99,
+    47, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+];
