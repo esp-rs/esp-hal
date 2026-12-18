@@ -395,6 +395,7 @@ support_status = { status = "partial", issue = 6765 }
 version = 2
 channel_count = 8
 [device.pcnt]
+support_status = { status = "partial", issue = 6771 }
 instances = {
     PCNT = {
         sys_instance = "Pcnt",
@@ -424,6 +425,7 @@ extmem_origin = 0x3f500000
 # octal_spi = true
 
 [device.systimer]
+support_status = { status = "partial", issue = 6777 }
 [device.temp_sensor]
 support_status = { status = "partial", issue = 6778 }
 register_block = "sens"
