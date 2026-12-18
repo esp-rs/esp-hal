@@ -410,10 +410,7 @@ impl<'d> UsbSerialJtag<'d, Blocking> {
         config: Config,
     ) -> Result<Self, ConfigError> {
         pins::validate_pins(&dp, &dm)?;
-        // Register writes are lost while the clock is gated, and `new_inner` may be what enables
-        // it.
         let mut this = Self::new_inner(usb_device);
-        pins::enable_pads();
         this.apply_config(&config)?;
         Ok(this)
     }
@@ -565,11 +562,15 @@ where
         if PeripheralClockControl::enable(Peripheral::UsbDevice) {
             // `esp_hal::init` disconnected the controller, possibly while the host was still
             // enumerating the boot ROM's connection. A host that misses the disconnect does not
-            // enumerate the controller again, so the pads stay off for a while.
+            // enumerate the controller again, so the pads stay off for a while before resetting
+            // and re-enabling the controller.
             crate::delay::Delay::new().delay_millis(RECONNECT_DELAY_MS);
+            PeripheralClockControl::reset(Peripheral::UsbDevice);
         } else {
             PeripheralClockControl::disable(Peripheral::UsbDevice);
         }
+
+        pins::enable_pads();
 
         let regs = USB_DEVICE::regs();
         for event in [Event::TxPacketSent, Event::RxPacketReceived] {

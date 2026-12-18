@@ -47,6 +47,7 @@ pub(super) fn validate_pins(
 pub(super) fn enable_pads() {
     USB_DEVICE::regs().conf0().modify(|_, w| {
         w.usb_pad_enable().set_bit();
+        w.pad_pull_override().clear_bit();
         w.dm_pullup().clear_bit();
         w.dm_pulldown().clear_bit();
         w.dp_pullup().set_bit();

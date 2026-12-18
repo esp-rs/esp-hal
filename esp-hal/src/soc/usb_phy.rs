@@ -93,6 +93,7 @@ pub(crate) fn usj_pads() -> Option<PhyPads> {
 pub(crate) fn disconnect_usj() {
     USB_DEVICE::regs().conf0().modify(|_, w| {
         w.usb_pad_enable().clear_bit();
+        w.pad_pull_override().set_bit();
         w.dm_pullup().clear_bit();
         w.dm_pulldown().clear_bit();
         w.dp_pullup().clear_bit();

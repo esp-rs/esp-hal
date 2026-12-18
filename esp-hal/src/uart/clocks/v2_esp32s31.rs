@@ -16,7 +16,7 @@ impl UartInstance {
             .modify(|_, w| w.clk_en().bit(en));
     }
 
-    #[cfg(sleep_driver_supported)]
+    #[cfg(all(sleep_driver_supported, keep_uart0_enabled))]
     pub(crate) fn uart0_function_clock_enabled() -> bool {
         HP_SYS_CLKRST::regs().uart_ctrl0(0).read().clk_en().bit()
     }

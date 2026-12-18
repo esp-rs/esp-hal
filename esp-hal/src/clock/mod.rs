@@ -295,10 +295,8 @@ pub(crate) fn init(cpu_clock_config: ClockConfig) {
         clocks::request_rc_fast_div_clk(clocks);
         #[cfg(soc_has_clock_node_rtc_slow_clk)]
         clocks::request_rtc_slow_clk(clocks);
-        // esp-println writes to UART0's FIFO without a driver, and the UARTs share this memory.
-        // esp-println is deprecated, but this stays as long as esp-println is supported, see
-        // https://github.com/esp-rs/esp-hal/issues/6860.
-        #[cfg(soc_has_clock_node_uart_mem_clk)]
+        // Output without a driver writes to UART0's FIFO, and the UARTs share this memory.
+        #[cfg(all(soc_has_clock_node_uart_mem_clk, keep_uart0_enabled))]
         clocks::request_uart_mem_clk(clocks);
     });
 
