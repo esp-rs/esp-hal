@@ -757,21 +757,26 @@ mod mcpwm {
 #[cfg(ledc_driver_supported)]
 #[embedded_test::tests(default_timeout = 3)]
 mod ledc {
+    #[cfg(ledc_has_high_speed_mode)]
+    use esp_hal::peripherals::{LEDC_HS_CH0, LEDC_HS_TIMER0};
     use esp_hal::{
-        gpio::{AnyPin, DriveMode, Input, InputConfig, Pin, Pull},
+        delay::Delay,
+        gpio::{AnyPin, Input, InputConfig, Pin, Pull},
         ledc::{
-            LSGlobalClkSource,
-            Ledc,
-            LowSpeed,
-            channel::{self, ChannelIFace},
-            timer::{self, TimerIFace},
+            channel::Channel,
+            timer::{self, Timer},
         },
-        peripherals::LEDC,
+        peripherals::{LEDC_CH0, LEDC_TIMER0},
         time::{Duration, Instant, Rate},
     };
 
     struct Context<'d> {
-        ledc: LEDC<'d>,
+        timer: LEDC_TIMER0<'d>,
+        channel: LEDC_CH0<'d>,
+        #[cfg(ledc_has_high_speed_mode)]
+        hs_timer: LEDC_HS_TIMER0<'d>,
+        #[cfg(ledc_has_high_speed_mode)]
+        hs_channel: LEDC_HS_CH0<'d>,
         input: AnyPin<'d>,
         output: AnyPin<'d>,
     }
@@ -784,40 +789,22 @@ mod ledc {
         let (din, dout) = hil_test::common_test_pins!(peripherals);
 
         Context {
-            ledc: peripherals.LEDC,
+            timer: peripherals.LEDC_TIMER0,
+            channel: peripherals.LEDC_CH0,
+            #[cfg(ledc_has_high_speed_mode)]
+            hs_timer: peripherals.LEDC_HS_TIMER0,
+            #[cfg(ledc_has_high_speed_mode)]
+            hs_channel: peripherals.LEDC_HS_CH0,
             input: din.degrade(),
             output: dout.degrade(),
         }
     }
 
-    #[test]
-    fn low_speed_output_frequency_matches_configuration(ctx: Context<'static>) {
-        let mut ledc = Ledc::new(ctx.ledc);
-        ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
-
-        let mut timer0 = ledc.timer::<LowSpeed>(timer::Number::Timer0);
-        timer0
-            .configure(timer::config::Config {
-                duty: timer::config::Duty::Duty10Bit,
-                clock_source: timer::LSClockSource::APBClk,
-                frequency: Rate::from_khz(1),
-            })
-            .unwrap();
-
-        let mut channel0 = ledc.channel(channel::Number::Channel0, ctx.output);
-        channel0
-            .configure(channel::config::Config {
-                timer: &timer0,
-                duty_pct: 50,
-                drive_mode: DriveMode::PushPull,
-            })
-            .unwrap();
-
-        // Not every chip has a PCNT, so count edges by polling.
-        let input = Input::new(ctx.input, InputConfig::default().with_pull(Pull::Down));
+    // Not every chip has a PCNT, so count edges by polling.
+    fn count_rising_edges(input: &Input<'_>, duration: Duration) -> u32 {
         let mut edges = 0;
         let mut was_high = input.is_high();
-        let deadline = Instant::now() + Duration::from_millis(20);
+        let deadline = Instant::now() + duration;
         while Instant::now() < deadline {
             let is_high = input.is_high();
             if is_high && !was_high {
@@ -825,47 +812,145 @@ mod ledc {
             }
             was_high = is_high;
         }
+        edges
+    }
+
+    fn input(pin: AnyPin<'_>) -> Input<'_> {
+        Input::new(pin, InputConfig::default().with_pull(Pull::Down))
+    }
+
+    #[test]
+    fn output_frequency_matches_configuration(ctx: Context<'static>) {
+        let timer = Timer::new(ctx.timer, timer::Config::default()).unwrap();
+        let channel = Channel::new(ctx.channel, &timer, ctx.output).unwrap();
+        channel.set_duty_percent(50).unwrap();
 
         // 20 ms at 1 kHz is 20 rising edges.
+        let edges = count_rising_edges(&input(ctx.input), Duration::from_millis(20));
         hil_test::assert!((19..=21).contains(&edges), "counted {} edges", edges);
     }
 
     #[test]
-    fn fade_with_equal_pwm_duties_sets_duty_immediately(ctx: Context<'static>) {
-        let mut ledc = Ledc::new(ctx.ledc);
-        ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
+    fn fade_without_duty_change_or_time_sets_duty_immediately(ctx: Context<'static>) {
+        let config = timer::Config::default()
+            .with_frequency(Rate::from_khz(20))
+            .with_duty_resolution(4);
+        let timer = Timer::new(ctx.timer, config).unwrap();
+        let channel = Channel::new(ctx.channel, &timer, ctx.output).unwrap();
 
-        let mut timer0 = ledc.timer::<LowSpeed>(timer::Number::Timer0);
-        timer0
-            .configure(timer::config::Config {
-                duty: timer::config::Duty::Duty4Bit,
-                clock_source: timer::LSClockSource::APBClk,
-                frequency: Rate::from_khz(20),
-            })
-            .unwrap();
-
-        let mut channel0 = ledc.channel(channel::Number::Channel0, ctx.output);
-        channel0
-            .configure(channel::config::Config {
-                timer: &timer0,
-                duty_pct: 100,
-                drive_mode: DriveMode::PushPull,
-            })
-            .unwrap();
-
-        let input = Input::new(ctx.input, InputConfig::default().with_pull(Pull::Down));
-        let delay = esp_hal::delay::Delay::new();
-        for end_duty in [0, 1] {
-            channel0.set_duty(100).unwrap();
+        let input = input(ctx.input);
+        let delay = Delay::new();
+        let max = channel.max_duty();
+        // The second fade is shorter than one PWM period of 50 µs.
+        for (start, duration) in [
+            (0, Duration::from_millis(100)),
+            (max, Duration::from_micros(10)),
+        ] {
+            channel.set_duty(max).unwrap();
             delay.delay_micros(200);
             hil_test::assert!(input.is_high());
 
-            // Both 0% and 1% map to a raw duty of zero at 4-bit resolution.
-            channel0.start_duty_fade(0, end_duty, 100).unwrap();
+            channel.start_duty_fade(start, 0, duration).unwrap();
             delay.delay_micros(200);
             hil_test::assert!(input.is_low());
-            hil_test::assert!(!channel0.is_duty_fade_running());
+            hil_test::assert!(!channel.is_duty_fade_running());
         }
+    }
+
+    #[test]
+    fn fade_with_more_steps_than_hardware_reaches_end_duty(ctx: Context<'static>) {
+        let config = timer::Config::default()
+            .with_frequency(Rate::from_khz(2))
+            .with_duty_resolution(13);
+        let timer = Timer::new(ctx.timer, config).unwrap();
+        let channel = Channel::new(ctx.channel, &timer, ctx.output).unwrap();
+        let input = input(ctx.input);
+        let max = channel.max_duty();
+
+        for (start, end) in [(0, max), (max, 0)] {
+            channel
+                .start_duty_fade(start, end, Duration::from_millis(50))
+                .unwrap();
+
+            let deadline = Instant::now() + Duration::from_millis(100);
+            while channel.is_duty_fade_running() && Instant::now() < deadline {}
+            hil_test::assert!(!channel.is_duty_fade_running());
+
+            // At 0 and at the maximum duty, the output does not toggle.
+            hil_test::assert_eq!(count_rising_edges(&input, Duration::from_millis(5)), 0);
+            hil_test::assert_eq!(input.is_high(), end == max);
+        }
+    }
+
+    #[test]
+    fn fade_after_interrupted_fade_reaches_end_duty(ctx: Context<'static>) {
+        let config = timer::Config::default()
+            .with_frequency(Rate::from_khz(2))
+            .with_duty_resolution(13);
+        let timer = Timer::new(ctx.timer, config).unwrap();
+        let channel = Channel::new(ctx.channel, &timer, ctx.output).unwrap();
+        let input = input(ctx.input);
+        let max = channel.max_duty();
+
+        channel
+            .start_duty_fade(0, max, Duration::from_millis(50))
+            .unwrap();
+        Delay::new().delay_millis(10);
+        channel.set_duty(0).unwrap();
+        channel
+            .start_duty_fade(0, max, Duration::from_millis(50))
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_millis(100);
+        while channel.is_duty_fade_running() && Instant::now() < deadline {}
+        hil_test::assert_eq!(count_rising_edges(&input, Duration::from_millis(5)), 0);
+        hil_test::assert!(input.is_high());
+    }
+
+    #[test]
+    #[cfg(soc_has_clock_node_ref_tick)]
+    fn low_frequency_uses_ref_tick_and_switches_back(ctx: Context<'static>) {
+        // 50 Hz at 10 bits needs a divisor that is too large for the APB clock.
+        let mut timer = Timer::new(
+            ctx.timer,
+            timer::Config::default().with_frequency(Rate::from_hz(50)),
+        )
+        .unwrap();
+        let channel = Channel::new(ctx.channel, &timer, ctx.output).unwrap();
+        channel.set_duty_percent(50).unwrap();
+        let input = input(ctx.input);
+
+        // 100 ms at 50 Hz is 5 rising edges.
+        let edges = count_rising_edges(&input, Duration::from_millis(100));
+        hil_test::assert!((4..=6).contains(&edges), "counted {} edges", edges);
+
+        timer.apply_config(&timer::Config::default()).unwrap();
+
+        // 20 ms at 1 kHz is 20 rising edges.
+        let edges = count_rising_edges(&input, Duration::from_millis(20));
+        hil_test::assert!((19..=21).contains(&edges), "counted {} edges", edges);
+    }
+
+    #[test]
+    #[cfg(ledc_has_high_speed_mode)]
+    fn high_speed_low_frequency_output(mut ctx: Context<'static>) {
+        let timer = Timer::new(
+            ctx.hs_timer,
+            timer::Config::default().with_frequency(Rate::from_hz(50)),
+        )
+        .unwrap();
+
+        hil_test::assert_eq!(
+            Channel::new(ctx.channel, &timer, ctx.output.reborrow()).err(),
+            Some(esp_hal::ledc::channel::Error::TimerSpeedMismatch)
+        );
+
+        let channel = Channel::new(ctx.hs_channel, &timer, ctx.output).unwrap();
+        channel.set_duty_percent(50).unwrap();
+
+        // 100 ms at 50 Hz is 5 rising edges.
+        let edges = count_rising_edges(&input(ctx.input), Duration::from_millis(100));
+        hil_test::assert!((4..=6).contains(&edges), "counted {} edges", edges);
     }
 }
 

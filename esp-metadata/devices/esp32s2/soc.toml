@@ -394,6 +394,8 @@ instances = [
 support_status = { status = "partial", issue = 6765 }
 version = 2
 channel_count = 8
+timer_count = 4
+timer_bit_width = 14
 [device.pcnt]
 instances = {
     PCNT = {
