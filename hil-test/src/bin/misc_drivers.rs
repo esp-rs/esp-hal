@@ -142,12 +142,15 @@ mod touch {
 #[cfg(touch_version = "1")]
 #[embedded_test::tests(default_timeout = 3, executor = hil_test::Executor::new())]
 mod touch_async {
+    use embassy_futures::select::{Either, select};
+    use embassy_time::Timer;
     use esp_hal::{
         gpio::{Input, InputConfig, Pull},
         peripherals::Peripherals,
         timer::timg::TimerGroup,
         touch::{Config, Touch},
     };
+    use hil_test::assert;
 
     #[init]
     async fn init() -> Peripherals {
@@ -166,6 +169,29 @@ mod touch_async {
 
         // With `ThresholdMode::LessThan`, every reading is below `u16::MAX`.
         pad.wait_for_touch(u16::MAX).await;
+    }
+
+    #[test]
+    async fn wait_for_touch_ignores_earlier_touches(p: Peripherals) {
+        esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
+        let (mut pin, other_pin) = hil_test::common_test_pins!(p);
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
+        let touch = Touch::new(p.TOUCH, Config::default()).unwrap();
+
+        // Leave the touch flag of the pad set and the touch interrupt pending.
+        {
+            let mut pad = touch.pad(pin.reborrow());
+            pad.listen(u16::MAX);
+            while !pad.is_interrupt_set() {}
+            pad.unlisten();
+        }
+
+        let touch = touch.into_async();
+        let mut pad = touch.pad(pin);
+
+        // No reading is below 0, so the wait must time out.
+        let result = select(pad.wait_for_touch(0), Timer::after_millis(300)).await;
+        assert!(matches!(result, Either::Second(())));
     }
 }
 
