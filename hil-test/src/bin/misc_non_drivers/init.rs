@@ -59,6 +59,34 @@ mod tests {
     }
 
     #[test]
+    #[cfg(timergroup_timg0)]
+    fn test_wdt0_timeout_keeps_other_stages() {
+        let p = esp_hal::init(Config::default());
+        hil_test::init_logger!(p);
+
+        let timg0 = TimerGroup::new(p.TIMG0);
+        let mut wdt0 = timg0.wdt;
+
+        let stage0_ticks = || {
+            let regs = esp_hal::peripherals::TIMG0::regs();
+            let prescaler = regs.wdtconfig1().read().wdt_clk_prescale().bits() as u64;
+            regs.wdtconfig(0).read().hold().bits() as u64 * prescaler
+        };
+
+        wdt0.set_timeout(MwdtStage::Stage0, Duration::from_millis(500));
+        let configured = stage0_ticks();
+
+        // This timeout needs a prescaler above 1 with every WDT clock source.
+        wdt0.set_timeout(MwdtStage::Stage1, Duration::from_secs(1_000));
+
+        let after = stage0_ticks();
+        assert!(
+            after.abs_diff(configured) * 1_000 < configured,
+            "stage 0 timeout changed from {configured} to {after} ticks"
+        );
+    }
+
+    #[test]
     #[cfg(timergroup_timg1)]
     fn test_feeding_timg1_wdt() {
         let p = esp_hal::init(Config::default());

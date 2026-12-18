@@ -698,6 +698,9 @@ where
     }
 
     /// Sets the timeout, in microseconds, of the watchdog timer.
+    ///
+    /// All stages share one clock prescaler. The longest stage timeout sets the resolution of
+    /// all stages.
     pub fn set_timeout(&mut self, stage: MwdtStage, timeout: Duration) {
         cfg_select! {
             soc_has_clock_node_timg_wdt_clock => {
@@ -708,21 +711,26 @@ where
             }
         }
 
-        let timeout_ticks = timeout.as_micros() * clk_src.as_mhz() as u64;
-
         let reg_block = unsafe { &*TG::register_block() };
 
-        let (prescaler, timeout) = if timeout_ticks > u32::MAX as u64 {
-            let prescaler = timeout_ticks
-                .div_ceil(u32::MAX as u64 + 1)
-                .min(u16::MAX as u64) as u16;
-            let timeout = timeout_ticks
-                .div_ceil(prescaler as u64)
-                .min(u32::MAX as u64);
-            (prescaler, timeout as u32)
-        } else {
-            (1, timeout_ticks as u32)
-        };
+        // All stages share one prescaler. Keep the timeouts of the other stages when the
+        // prescaler changes.
+        let old_prescaler = reg_block
+            .wdtconfig1()
+            .read()
+            .wdt_clk_prescale()
+            .bits()
+            .max(1);
+        // `wdtconfig(0)` is WDTCONFIG2, the stage 0 timeout.
+        let mut stage_ticks: [u64; 4] = core::array::from_fn(|i| {
+            reg_block.wdtconfig(i).read().hold().bits() as u64 * old_prescaler as u64
+        });
+        stage_ticks[stage as usize] = timeout.as_micros() * clk_src.as_mhz() as u64;
+
+        let max_ticks = stage_ticks.into_iter().max().unwrap_or(0);
+        let prescaler = max_ticks
+            .div_ceil(u32::MAX as u64 + 1)
+            .clamp(1, u16::MAX as u64) as u16;
 
         self.set_write_protection(false);
 
@@ -732,15 +740,12 @@ where
             w.wdt_clk_prescale().bits(prescaler)
         });
 
-        // `wdtconfig(0)` is WDTCONFIG2, the stage 0 timeout.
-        let config_register = match stage {
-            MwdtStage::Stage0 => reg_block.wdtconfig(0),
-            MwdtStage::Stage1 => reg_block.wdtconfig(1),
-            MwdtStage::Stage2 => reg_block.wdtconfig(2),
-            MwdtStage::Stage3 => reg_block.wdtconfig(3),
-        };
-
-        config_register.write(|w| unsafe { w.hold().bits(timeout) });
+        for (i, ticks) in stage_ticks.into_iter().enumerate() {
+            let hold = ticks.div_ceil(prescaler as u64).min(u32::MAX as u64) as u32;
+            reg_block
+                .wdtconfig(i)
+                .write(|w| unsafe { w.hold().bits(hold) });
+        }
 
         #[cfg(timergroup_wdt_has_conf_update)]
         reg_block
