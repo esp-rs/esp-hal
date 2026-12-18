@@ -161,12 +161,17 @@ impl<'d> Hmac<'d> {
 
     /// Enables the HMAC module.
     pub fn init(&mut self) {
+        // ESP-IDF's `hmac_hal_start` and `hmac_hal_configure` wait for idle before the start,
+        // before the parameters and before the error flag is read. Without these waits,
+        // `configure` can report a false `KeyPurposeMismatch` after a previous operation.
+        while self.is_busy() {}
         self.regs().set_start().write(|w| w.set_start().set_bit());
         self.reset_message();
     }
 
     /// Configures HMAC keys and key purposes.
     pub fn configure(&mut self, m: HmacPurpose, key_id: KeyId) -> nb::Result<(), Error> {
+        while self.is_busy() {}
         self.regs()
             .set_para_purpose()
             .write(|w| unsafe { w.purpose_set().bits(m as u8) });
@@ -176,10 +181,15 @@ impl<'d> Hmac<'d> {
         self.regs()
             .set_para_finish()
             .write(|w| w.set_para_end().set_bit());
+        while self.is_busy() {}
 
         let key_mismatch = self.regs().query_error().read().query_check().bit_is_set();
         if key_mismatch {
             return Err(nb::Error::Other(Error::KeyPurposeMismatch));
+        }
+
+        if m != HmacPurpose::ToUser {
+            while self.is_busy() {}
         }
 
         Ok(())
