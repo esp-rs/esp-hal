@@ -808,11 +808,14 @@ macro_rules! property {
     ("clock_tree.i2c.function_clock.div_num") => {
         (0, 255)
     };
-    ("clock_tree.spi.function_clock") => {
-        [crate ::soc::clocks::SpiFunctionClockConfig::Xtal, crate
-        ::soc::clocks::SpiFunctionClockConfig::PllF160m, crate
-        ::soc::clocks::SpiFunctionClockConfig::PllF120m, crate
-        ::soc::clocks::SpiFunctionClockConfig::RcFast]
+    ("clock_tree.spi.function_clock.sclk") => {
+        [crate ::soc::clocks::SpiFunctionClockSclk::Xtal, crate
+        ::soc::clocks::SpiFunctionClockSclk::PllF160m, crate
+        ::soc::clocks::SpiFunctionClockSclk::PllF120m, crate
+        ::soc::clocks::SpiFunctionClockSclk::RcFast]
+    };
+    ("clock_tree.spi.function_clock.div_num") => {
+        (0, 255)
     };
     ("clock_tree.twai.function_clock") => {
         [crate ::soc::clocks::TwaiFunctionClockConfig::Xtal, crate
@@ -2497,10 +2500,9 @@ macro_rules! define_clock_tree_types {
                 self.div_num as u32
             }
         }
-        /// The list of clock signals that the `SPI2_FUNCTION_CLOCK` multiplexer can output.
         #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
         #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-        pub enum SpiFunctionClockConfig {
+        pub enum SpiFunctionClockSclk {
             /// Selects `XTAL_CLK`.
             Xtal,
             #[default]
@@ -2510,6 +2512,36 @@ macro_rules! define_clock_tree_types {
             PllF120m,
             /// Selects `RC_FAST_CLK`.
             RcFast,
+        }
+        /// Configures the `SPI2_FUNCTION_CLOCK` clock node.
+        ///
+        /// The output is calculated as `OUTPUT = sclk / (div_num + 1)`.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+        pub struct SpiFunctionClockConfig {
+            sclk: SpiFunctionClockSclk,
+            div_num: u32,
+        }
+        impl SpiFunctionClockConfig {
+            /// Creates a new configuration for the FUNCTION_CLOCK clock node.
+            ///
+            /// ## Panics
+            ///
+            /// Panics if the div_num value is outside the
+            /// valid range (0 ..= 255).
+            pub const fn new(sclk: SpiFunctionClockSclk, div_num: u32) -> Self {
+                ::core::assert!(
+                    div_num <= 255,
+                    "`SPI2_FUNCTION_CLOCK` div_num must be between 0 and 255 (inclusive)."
+                );
+                Self { sclk, div_num }
+            }
+            pub fn sclk(self) -> SpiFunctionClockSclk {
+                self.sclk
+            }
+            pub fn div_num(self) -> u32 {
+                self.div_num as u32
+            }
         }
         /// The list of clock signals that the `TIMG0_FUNCTION_CLOCK` multiplexer can output.
         #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -4765,26 +4797,37 @@ macro_rules! define_clock_tree_types {
             pub fn configure_function_clock(
                 self,
                 clocks: &mut ClockTree,
-                new_selector: SpiFunctionClockConfig,
+                config: SpiFunctionClockConfig,
             ) {
-                let old_selector = clocks.spi_function_clock[self as usize].replace(new_selector);
+                assert!(
+                    !((match config.sclk {
+                        SpiFunctionClockSclk::Xtal => xtal_clk_frequency(),
+                        SpiFunctionClockSclk::PllF160m => pll_f160m_frequency(),
+                        SpiFunctionClockSclk::PllF120m => pll_f120m_frequency(),
+                        SpiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
+                    } / (config.div_num() + 1))
+                        > 80000000),
+                    "Invalid `SPI2_FUNCTION_CLOCK` configuration: `sclk / (div_num + 1) > \
+                     80_000_000`"
+                );
+                let old_config = clocks.spi_function_clock[self as usize].replace(config);
                 refresh_spi_function_clock_downstream(clocks, self);
                 let active = clocks.spi_function_clock_refcount[self as usize] > 0;
                 if active {
-                    match new_selector {
-                        SpiFunctionClockConfig::Xtal => request_xtal_clk(clocks),
-                        SpiFunctionClockConfig::PllF160m => request_pll_f160m(clocks),
-                        SpiFunctionClockConfig::PllF120m => request_pll_f120m(clocks),
-                        SpiFunctionClockConfig::RcFast => request_rc_fast_clk(clocks),
+                    match config.sclk {
+                        SpiFunctionClockSclk::Xtal => request_xtal_clk(clocks),
+                        SpiFunctionClockSclk::PllF160m => request_pll_f160m(clocks),
+                        SpiFunctionClockSclk::PllF120m => request_pll_f120m(clocks),
+                        SpiFunctionClockSclk::RcFast => request_rc_fast_clk(clocks),
                     }
                 }
-                self.configure_function_clock_impl(clocks, old_selector, new_selector);
-                if active && let Some(old_selector) = old_selector {
-                    match old_selector {
-                        SpiFunctionClockConfig::Xtal => release_xtal_clk(clocks),
-                        SpiFunctionClockConfig::PllF160m => release_pll_f160m(clocks),
-                        SpiFunctionClockConfig::PllF120m => release_pll_f120m(clocks),
-                        SpiFunctionClockConfig::RcFast => release_rc_fast_clk(clocks),
+                self.configure_function_clock_impl(clocks, old_config, config);
+                if active && let Some(old_config) = old_config {
+                    match old_config.sclk {
+                        SpiFunctionClockSclk::Xtal => release_xtal_clk(clocks),
+                        SpiFunctionClockSclk::PllF160m => release_pll_f160m(clocks),
+                        SpiFunctionClockSclk::PllF120m => release_pll_f120m(clocks),
+                        SpiFunctionClockSclk::RcFast => release_rc_fast_clk(clocks),
                     }
                 }
             }
@@ -4799,11 +4842,11 @@ macro_rules! define_clock_tree_types {
                 if increment_reference_count(&mut clocks.spi_function_clock_refcount[self as usize])
                 {
                     trace!("Enabling {:?}::FUNCTION_CLOCK", self);
-                    match unwrap!(clocks.spi_function_clock[self as usize]) {
-                        SpiFunctionClockConfig::Xtal => request_xtal_clk(clocks),
-                        SpiFunctionClockConfig::PllF160m => request_pll_f160m(clocks),
-                        SpiFunctionClockConfig::PllF120m => request_pll_f120m(clocks),
-                        SpiFunctionClockConfig::RcFast => request_rc_fast_clk(clocks),
+                    match unwrap!(clocks.spi_function_clock[self as usize]).sclk {
+                        SpiFunctionClockSclk::Xtal => request_xtal_clk(clocks),
+                        SpiFunctionClockSclk::PllF160m => request_pll_f160m(clocks),
+                        SpiFunctionClockSclk::PllF120m => request_pll_f120m(clocks),
+                        SpiFunctionClockSclk::RcFast => request_rc_fast_clk(clocks),
                     }
                     self.enable_function_clock_impl(clocks, true);
                 }
@@ -4814,29 +4857,34 @@ macro_rules! define_clock_tree_types {
                 {
                     trace!("Disabling {:?}::FUNCTION_CLOCK", self);
                     self.enable_function_clock_impl(clocks, false);
-                    match unwrap!(clocks.spi_function_clock[self as usize]) {
-                        SpiFunctionClockConfig::Xtal => release_xtal_clk(clocks),
-                        SpiFunctionClockConfig::PllF160m => release_pll_f160m(clocks),
-                        SpiFunctionClockConfig::PllF120m => release_pll_f120m(clocks),
-                        SpiFunctionClockConfig::RcFast => release_rc_fast_clk(clocks),
+                    match unwrap!(clocks.spi_function_clock[self as usize]).sclk {
+                        SpiFunctionClockSclk::Xtal => release_xtal_clk(clocks),
+                        SpiFunctionClockSclk::PllF160m => release_pll_f160m(clocks),
+                        SpiFunctionClockSclk::PllF120m => release_pll_f120m(clocks),
+                        SpiFunctionClockSclk::RcFast => release_rc_fast_clk(clocks),
                     }
                 }
             }
             pub fn function_clock_config_frequency(config: SpiFunctionClockConfig) -> u32 {
-                match config {
-                    SpiFunctionClockConfig::Xtal => xtal_clk_frequency(),
-                    SpiFunctionClockConfig::PllF160m => pll_f160m_frequency(),
-                    SpiFunctionClockConfig::PllF120m => pll_f120m_frequency(),
-                    SpiFunctionClockConfig::RcFast => rc_fast_clk_frequency(),
-                }
+                (match config.sclk {
+                    SpiFunctionClockSclk::Xtal => xtal_clk_frequency(),
+                    SpiFunctionClockSclk::PllF160m => pll_f160m_frequency(),
+                    SpiFunctionClockSclk::PllF120m => pll_f120m_frequency(),
+                    SpiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
+                } / (config.div_num() + 1))
             }
             #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 SPI_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
             }
-            pub fn function_clock_source_frequency(source: SpiFunctionClockConfig) -> u32 {
-                Self::function_clock_config_frequency(source)
+            pub fn function_clock_source_frequency(sclk: SpiFunctionClockSclk) -> u32 {
+                match sclk {
+                    SpiFunctionClockSclk::Xtal => xtal_clk_frequency(),
+                    SpiFunctionClockSclk::PllF160m => pll_f160m_frequency(),
+                    SpiFunctionClockSclk::PllF120m => pll_f120m_frequency(),
+                    SpiFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
+                }
             }
         }
         impl TimgInstance {
