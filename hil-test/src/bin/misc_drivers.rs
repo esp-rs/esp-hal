@@ -159,9 +159,11 @@ mod touch_async {
     use esp_rtos::embassy::Executor;
     use esp_sync::NonReentrantMutex;
     use hil_test::{assert, mk_static};
+    use portable_atomic::{AtomicU8, Ordering};
 
     static CORE0_TIMER: NonReentrantMutex<Option<PeriodicTimer<'static, Blocking>>> =
         NonReentrantMutex::new(None);
+    static PREEMPT_STEP: AtomicU8 = AtomicU8::new(0);
     static RACE_DONE: Signal<CriticalSectionRawMutex, Result<(), &'static str>> = Signal::new();
 
     #[esp_hal::handler(priority = Priority::Priority2)]
@@ -171,8 +173,10 @@ mod touch_async {
                 t.clear_interrupt();
             }
         });
+        const BUSY_US: [u64; 4] = [16, 18, 20, 21];
+        let busy = BUSY_US[(PREEMPT_STEP.fetch_add(1, Ordering::Relaxed) & 3) as usize];
         let start = Instant::now();
-        while start.elapsed() < HalDuration::from_micros(15) {}
+        while start.elapsed() < HalDuration::from_micros(busy) {}
     }
 
     #[embassy_executor::task]
@@ -209,7 +213,7 @@ mod touch_async {
             let period_us = (start.elapsed().as_micros() as u32 / 8).max(50);
 
             for _ in 0..6 {
-                for delay_us in period_us.saturating_sub(40).max(10)..=period_us + 30 {
+                for delay_us in (period_us.saturating_sub(140).max(10)..=period_us).step_by(2) {
                     if !wait_for(&mut pad, u16::MAX, &mut timer, TIMEOUT_US).await {
                         return Err("phase-lock timed out");
                     }
@@ -291,7 +295,7 @@ mod touch_async {
         core0_timer.set_interrupt_handler(core0_preempt_handler);
         core0_timer.listen();
         CORE0_TIMER.with(|slot| {
-            core0_timer.start(HalDuration::from_micros(35)).unwrap();
+            core0_timer.start(HalDuration::from_micros(24)).unwrap();
             *slot = Some(core0_timer);
         });
 
