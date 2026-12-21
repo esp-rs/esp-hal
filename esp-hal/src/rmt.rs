@@ -126,7 +126,7 @@ use crate::{
 mod reader;
 use reader::{ReaderState, RmtReader};
 mod writer;
-use writer::{RmtWriter, WriterState};
+use writer::{CodeSource, RmtWriter, WriterState};
 
 /// Errors of [`Rmt`] and of the channel constructors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1355,16 +1355,59 @@ impl<'a, Dm: DriverMode> TxChannel<'a, Dm> {
     ///
     /// [`TxError::Underrun`] if the transmission ended before the driver wrote all data to the
     /// channel RAM.
-    #[cfg_attr(place_rmt_driver_in_ram, ram)]
+    #[inline]
     pub fn transmit(&mut self, data: &[PulseCode]) -> Result<(), TxError> {
-        let Some(mut transmission) = Transmission::start(self.raw, data, false) else {
-            return Ok(());
-        };
-        loop {
-            if let Some(result) = transmission.poll() {
-                return result;
-            }
-        }
+        transmit_blocking(self.raw, data)
+    }
+
+    #[procmacros::doc_replace]
+    /// Sends the codes of `data` and blocks until the last code is out.
+    ///
+    /// Unlike [`TxChannel::transmit`], this needs no buffer for the whole transmission: the
+    /// driver takes the codes from the iterator when it refills the channel RAM. The driver adds
+    /// the end marker. A code with a zero length ends the transmission early, and the driver
+    /// does not take codes after it. The transmission ends at the first `None` of the iterator.
+    /// An empty iterator returns at once.
+    ///
+    /// The iterator runs while the hardware sends. Each refill takes half the channel RAM
+    /// ([`CHANNEL_RAM_SIZE`] codes per block), and must finish before the hardware has sent the
+    /// other half. Use more RAM blocks if the iterator is slow or the codes are short.
+    ///
+    /// # Examples
+    ///
+    /// Send bytes MSB first, without a buffer of pulse codes.
+    ///
+    /// ```rust, no_run
+    /// # {before_snippet}
+    /// # use esp_hal::gpio::Level;
+    /// # use esp_hal::rmt::{PulseCode, Rmt, RmtConfig, TxConfig};
+    /// let rmt = Rmt::new(peripherals.RMT, RmtConfig::default())?;
+    /// let tx_config = TxConfig::default().with_tick_rate(Rate::from_mhz(10));
+    /// let mut channel = rmt
+    ///     .tx_channel(peripherals.RMT_CH0, tx_config)?
+    ///     .with_pin(peripherals.GPIO4);
+    ///
+    /// let zero = PulseCode::new(Level::High, 4, Level::Low, 8);
+    /// let one = PulseCode::new(Level::High, 8, Level::Low, 4);
+    /// let bytes: [u8; 3] = [0x12, 0x34, 0x56];
+    ///
+    /// let codes = bytes
+    ///     .iter()
+    ///     .flat_map(|byte| (0..8).rev().map(move |bit| (byte >> bit) & 1 == 1))
+    ///     .map(|bit| if bit { one } else { zero });
+    /// channel.transmit_iter(codes)?;
+    /// # {after_snippet}
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`TxError::Underrun`] if the iterator did not produce the codes in time.
+    #[instability::unstable]
+    pub fn transmit_iter(
+        &mut self,
+        data: impl IntoIterator<Item = PulseCode>,
+    ) -> Result<(), TxError> {
+        transmit_blocking(self.raw, data.into_iter().fuse().peekable())
     }
 
     /// Sends `data` repeatedly until the returned [`TxLoop`] stops.
@@ -1440,20 +1483,33 @@ impl<Dm: DriverMode> Drop for TxChannel<'_, Dm> {
     }
 }
 
+// Sends `data` and blocks until the transmission has ended.
+#[cfg_attr(place_rmt_driver_in_ram, ram)]
+fn transmit_blocking(raw: DynChannelAccess<Tx>, data: impl CodeSource) -> Result<(), TxError> {
+    let Some(mut transmission) = Transmission::start(raw, data, false) else {
+        return Ok(());
+    };
+    loop {
+        if let Some(result) = transmission.poll() {
+            return result;
+        }
+    }
+}
+
 // A transmission in progress: refills the channel RAM and checks the result.
-struct Transmission<'d> {
+struct Transmission<S: CodeSource> {
     raw: DynChannelAccess<Tx>,
     writer: RmtWriter,
     // Data that has not yet been written to channel RAM. May be empty.
-    data: &'d [PulseCode],
+    data: S,
     guard: TxGuard,
 }
 
-impl<'d> Transmission<'d> {
+impl<S: CodeSource> Transmission<S> {
     // Returns `None` for empty data: there is nothing to send.
     #[inline(always)]
-    fn start(raw: DynChannelAccess<Tx>, mut data: &'d [PulseCode], listen: bool) -> Option<Self> {
-        if data.is_empty() {
+    fn start(raw: DynChannelAccess<Tx>, mut data: S, listen: bool) -> Option<Self> {
+        if data.is_exhausted() {
             return None;
         }
 
@@ -1500,7 +1556,7 @@ impl<'d> Transmission<'d> {
 
 #[must_use = "futures do nothing unless you `.await` or poll them"]
 struct TxFuture<'d> {
-    transmission: Transmission<'d>,
+    transmission: Transmission<&'d [PulseCode]>,
 }
 
 impl core::future::Future for TxFuture<'_> {

@@ -386,10 +386,11 @@ impl BitbangTransmitter {
     }
 }
 
-// The transmit channel of a loopback, in either driver mode.
+// The transmit channel of a loopback, in either driver mode, or sending from an iterator.
 enum Tx<'r, 'c> {
     Blocking(&'r mut TxChannel<'c, Blocking>),
     Async(&'r mut TxChannel<'c, Async>),
+    Iter(&'r mut TxChannel<'c, Blocking>),
 }
 
 // Sends data from `tx` and receives it on `rx`, and checks that the data matches.
@@ -402,6 +403,7 @@ async fn do_rmt_loopback(conf: &LoopbackConfig, tx: Tx<'_, '_>, rx: &mut RxChann
         match tx {
             Tx::Blocking(tx) => tx.transmit(&tx_data),
             Tx::Async(tx) => tx.transmit_async(&tx_data).await,
+            Tx::Iter(tx) => tx.transmit_iter(tx_data.iter().copied()),
         }
     })
     .await;
@@ -570,29 +572,47 @@ async fn do_rmt_underrun(ctx: &mut Context, tx_blocks: u8, refills_in_time: usiz
     do_rmt_loopback(&again, Tx::Async(&mut tx), &mut rx).await;
 }
 
-// Sends data with lengths around the RAM size and its halves.
-async fn do_rmt_exact_fit(ctx: &mut Context, tx_blocks: u8) {
+// Sends data with lengths around the RAM size and its halves, from a slice with an async
+// channel, or from an iterator with a blocking channel. The iterator has no end marker, so the
+// driver must detect the end of the iterator before the hardware reaches the end of the RAM.
+async fn do_rmt_exact_fit(ctx: &mut Context, tx_blocks: u8, iter: bool) {
     let m = tx_blocks as usize * CHANNEL_RAM_SIZE;
     let h = m / 2;
 
     for tx_len in [m - 2, m - 1, m, m + 1, m + h - 1, m + h, m + h + 1, 2 * m] {
-        if !HAS_RX_WRAP && tx_len > RX_ALL_CODES {
+        // A blocking transmission does not let the executor read the RX RAM. With RX wrap, a
+        // frame that fills the RX RAM exactly reads as empty.
+        if (iter && tx_len >= RX_ALL_CODES) || (!HAS_RX_WRAP && tx_len > RX_ALL_CODES) {
             continue;
         }
         let conf = LoopbackConfig {
             tx_len,
+            end_marker: if iter {
+                EndMarkerConfig::None
+            } else {
+                EndMarkerConfig::Field1
+            },
             ..Default::default()
         };
 
         let rmt = Rmt::new(ctx.rmt.reborrow(), conf.rmt_config())
             .unwrap()
             .into_async();
-        let (mut tx, mut rx) = if tx_blocks == 1 {
-            setup_async(&rmt, &mut ctx.pin, &conf, tx_1!(), rx_all!())
+        if iter {
+            let (mut tx, mut rx) = if tx_blocks == 1 {
+                setup(&rmt, &mut ctx.pin, &conf, tx_1!(), rx_all!())
+            } else {
+                setup(&rmt, &mut ctx.pin, &conf, tx_2!(), rx_all!())
+            };
+            do_rmt_loopback(&conf, Tx::Iter(&mut tx), &mut rx).await;
         } else {
-            setup_async(&rmt, &mut ctx.pin, &conf, tx_2!(), rx_all!())
-        };
-        do_rmt_loopback(&conf, Tx::Async(&mut tx), &mut rx).await;
+            let (mut tx, mut rx) = if tx_blocks == 1 {
+                setup_async(&rmt, &mut ctx.pin, &conf, tx_1!(), rx_all!())
+            } else {
+                setup_async(&rmt, &mut ctx.pin, &conf, tx_2!(), rx_all!())
+            };
+            do_rmt_loopback(&conf, Tx::Async(&mut tx), &mut rx).await;
+        }
     }
 }
 
@@ -985,6 +1005,27 @@ mod tests {
         do_rmt_loopback(&conf, Tx::Async(&mut tx), &mut rx).await;
     }
 
+    // An iterator refills the channel RAM while the hardware sends.
+    #[test]
+    async fn rmt_loopback_iter(mut ctx: Context) {
+        let rmt = Rmt::new(ctx.rmt.reborrow(), LoopbackConfig::default().rmt_config())
+            .unwrap()
+            .into_async();
+        for tx_len in [CHANNEL_RAM_SIZE / 2, CHANNEL_RAM_SIZE * 3 / 2] {
+            let conf = LoopbackConfig {
+                tx_len,
+                ..Default::default()
+            };
+            let (mut tx, mut rx) = setup(&rmt, &mut ctx.pin, &conf, tx_1!(), rx_all!());
+            do_rmt_loopback(&conf, Tx::Iter(&mut tx), &mut rx).await;
+        }
+
+        // An empty iterator returns at once.
+        let conf = LoopbackConfig::default();
+        let (mut tx, _rx) = setup(&rmt, &mut ctx.pin, &conf, tx_1!(), rx_1!());
+        assert_eq!(tx.transmit_iter(core::iter::empty()), Ok(()));
+    }
+
     #[cfg(rmt_has_rx_wrap)]
     #[test]
     async fn rmt_loopback_rx_wrap_async(mut ctx: Context) {
@@ -1228,6 +1269,17 @@ mod tests {
             .await;
             assert_eq!(tx_res, Ok(()));
             check_data_eq(&conf, &tx_data, &rx_data, rx_res);
+
+            // The driver does not take codes after the end marker from an iterator.
+            rx_data.fill(PulseCode::end_marker());
+            let mut taken = 0;
+            let (rx_res, tx_res) = join(rx.receive_async(&mut rx_data), async {
+                tx.transmit_iter(tx_data.iter().inspect(|_| taken += 1).copied())
+            })
+            .await;
+            assert_eq!(tx_res, Ok(()));
+            assert_eq!(taken, end + 1);
+            check_data_eq(&conf, &tx_data, &rx_data, rx_res);
         }
     }
 
@@ -1258,13 +1310,78 @@ mod tests {
     #[test]
     #[timeout(5)]
     async fn rmt_exact_fit_1_block(mut ctx: Context) {
-        do_rmt_exact_fit(&mut ctx, 1).await;
+        do_rmt_exact_fit(&mut ctx, 1, false).await;
     }
 
     #[test]
     #[timeout(5)]
     async fn rmt_exact_fit_2_blocks(mut ctx: Context) {
-        do_rmt_exact_fit(&mut ctx, 2).await;
+        do_rmt_exact_fit(&mut ctx, 2, false).await;
+    }
+
+    #[test]
+    #[timeout(5)]
+    async fn rmt_exact_fit_iter_1_block(mut ctx: Context) {
+        do_rmt_exact_fit(&mut ctx, 1, true).await;
+    }
+
+    #[test]
+    #[timeout(5)]
+    async fn rmt_exact_fit_iter_2_blocks(mut ctx: Context) {
+        do_rmt_exact_fit(&mut ctx, 2, true).await;
+    }
+
+    // An iterator that produces the codes of the first refill too late ends the transmission at
+    // the driver's end marker, and the transmission reports the underrun. Then the channel must
+    // work again.
+    #[test]
+    #[timeout(3)]
+    async fn rmt_underrun_iter(mut ctx: Context) {
+        let m = CHANNEL_RAM_SIZE;
+        // The hardware stops after the initial fill: all of RAM but the end marker.
+        let sent = m - 1;
+        let conf = LoopbackConfig {
+            tx_len: m + m / 2 + 4,
+            ..Default::default()
+        };
+        let tx_data = generate_tx_data(&conf);
+        let mut rx_data = vec![PulseCode::end_marker(); sent + 1];
+
+        let rmt = Rmt::new(ctx.rmt.reborrow(), conf.rmt_config())
+            .unwrap()
+            .into_async();
+        let (mut tx, mut rx) = setup(&rmt, &mut ctx.pin, &conf, tx_1!(), rx_all!());
+
+        // The initial fill takes the codes up to index `m - 1`: the last one tells the driver
+        // that the data goes on. The first refill takes the code at index `m`.
+        let delay = Delay::new();
+        let late = tx_data.iter().enumerate().map(|(i, code)| {
+            if i == m {
+                delay.delay(send_time(&tx_data[..sent]) + Duration::from_millis(20));
+            }
+            *code
+        });
+        let (rx_res, tx_res) = join(rx.receive_async(&mut rx_data), async {
+            tx.transmit_iter(late)
+        })
+        .await;
+        assert_eq!(tx_res, Err(TxError::Underrun));
+
+        let expected = LoopbackConfig {
+            tx_len: sent,
+            ..LoopbackConfig::default()
+        };
+        let mut expected_data = tx_data[..sent].to_vec();
+        // The output stays low after the last code, so RX ends with it.
+        expected_data[sent - 1] = expected_data[sent - 1].with_length2(1100).unwrap();
+        check_data_eq(&expected, &expected_data, &rx_data, rx_res);
+
+        // The channel works again after the underrun.
+        let again = LoopbackConfig {
+            tx_len: (m * 3 / 2).min(RX_ALL_CODES),
+            ..Default::default()
+        };
+        do_rmt_loopback(&again, Tx::Iter(&mut tx), &mut rx).await;
     }
 
     macro_rules! test_channel_pair {
