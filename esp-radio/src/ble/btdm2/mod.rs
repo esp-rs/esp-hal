@@ -148,7 +148,6 @@ unsafe extern "C" {
     fn r_sched_txn_bredrIsEnabled(en: bool);
     fn bt_bb_v2_init_cmplx(value: u8);
     fn coex_pti_v2();
-    fn bt_bb_get_tx_pwr_table(length: *mut u8) -> *const i8;
 
     fn r_ble_hci_trans_cfg_hs(
         evt: Option<unsafe extern "C" fn(cmd: *const u8, arg: *const c_void) -> i32>,
@@ -555,7 +554,7 @@ extern "C" fn wr_btdm_log_raw_export(_p0: u16, _p1: u32, _p2: u32) {}
 
 #[unsafe(no_mangle)]
 extern "C" fn wr_btdm_external_bb_get_tx_pwr_table(length: *mut u8, _modem_cfg: u8) -> *const i8 {
-    unsafe { bt_bb_get_tx_pwr_table(length) }
+    unsafe { crate::btbb_get_tx_pwr_table_raw(length) }
 }
 
 // The controller's view of coexistence, mirroring IDF `btdm_coex.c`. Without

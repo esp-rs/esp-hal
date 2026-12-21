@@ -595,6 +595,47 @@ pub(crate) fn btbb_disable() {
     BTBB_REFCOUNT.decrement(|| {});
 }
 
+#[cfg(any(feature = "ieee802154", all(feature = "ble", bt_controller = "btdm2")))]
+static BTBB_TX_PWR_TABLE_LOCK: esp_sync::NonReentrantMutex<()> =
+    esp_sync::NonReentrantMutex::new(());
+
+#[cfg(any(feature = "ieee802154", all(feature = "ble", bt_controller = "btdm2")))]
+unsafe extern "C" {
+    fn bt_bb_get_tx_pwr_table(length: *mut u8) -> *const i8; // from libbtbb.a
+}
+
+/// Calls `bt_bb_get_tx_pwr_table` under [`BTBB_TX_PWR_TABLE_LOCK`] so concurrent callers across
+/// BLE and IEEE 802.15.4 cannot race on the internal static buffer populated by `libbtbb.a`.
+///
+/// # Safety
+///
+/// `length` must be valid for writes of a `u8`.
+#[cfg(all(feature = "ble", bt_controller = "btdm2"))]
+pub(crate) unsafe fn btbb_get_tx_pwr_table_raw(length: *mut u8) -> *const i8 {
+    BTBB_TX_PWR_TABLE_LOCK.with(|_| unsafe { bt_bb_get_tx_pwr_table(length) })
+}
+
+/// Runs `f` with the TX power table from `libbtbb.a`, or returns `default` if unavailable.
+///
+/// `bt_bb_get_tx_pwr_table` populates and returns a pointer to an internal static buffer, so
+/// [`BTBB_TX_PWR_TABLE_LOCK`] is held for the lifetime of the borrowed slice.
+#[cfg(feature = "ieee802154")]
+pub(crate) fn with_btbb_tx_pwr_table<T>(default: T, f: impl FnOnce(&[i8]) -> T) -> T {
+    BTBB_TX_PWR_TABLE_LOCK.with(|_| {
+        let mut length = 0u8;
+        let table = unsafe { bt_bb_get_tx_pwr_table(&mut length) };
+        if table.is_null() || length == 0 {
+            error!("Failed to get tx power table");
+            return default;
+        }
+        // SAFETY: `bt_bb_get_tx_pwr_table` returned a non-null pointer to `length` initialized
+        // `i8` entries in its static buffer, and `BTBB_TX_PWR_TABLE_LOCK` prevents any concurrent
+        // call to `bt_bb_get_tx_pwr_table` from overwriting the buffer while `table` is borrowed.
+        let table = unsafe { core::slice::from_raw_parts(table, length as usize) };
+        f(table)
+    })
+}
+
 /// Set while Wi-Fi or IEEE 802.15.4 is up.
 ///
 /// Both drivers can be built into one firmware, but only one of them can run at a time, as their
