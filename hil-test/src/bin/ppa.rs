@@ -1,4 +1,4 @@
-//! PPA SRM tests. No external wiring is required.
+//! PPA tests. No external wiring is required.
 
 //% CHIP_FILTER: pixel_accelerator_driver_supported
 //% FEATURES: unstable psram esp-rtos
@@ -12,20 +12,23 @@ use esp_hal::{
     Blocking,
     dma::aligned::DmaAlignedMut,
     peripherals::{DMA2D, DMA2D_RX_CH0, DMA2D_RX_CH2, DMA2D_TX_CH0, DMA2D_TX_CH1, PPA, TIMG0},
-    ppa::srm::{
-        AlphaUpdate,
-        ColorRange,
-        ColorStandard,
-        Config,
+    ppa::{
         Error,
-        Input,
         Offset,
-        Output,
-        PixelFormat,
-        Rgb2Gray,
-        Rotation,
         Size,
-        Srm,
+        fill::{Color as FillColor, Fill, Output as FillOutput},
+        srm::{
+            AlphaUpdate,
+            ColorRange,
+            ColorStandard,
+            Config,
+            Input,
+            Output,
+            PixelFormat,
+            Rgb2Gray,
+            Rotation,
+            Srm,
+        },
     },
     timer::timg::TimerGroup,
 };
@@ -1798,5 +1801,186 @@ mod tests {
             ),
             Err(Error::InvalidConfig),
         );
+    }
+
+    #[test]
+    fn test_fill(mut ctx: Context) {
+        let mut fill = Fill::new(ctx.ppa.reborrow(), ctx.rx0.reborrow());
+        let canvas = Size {
+            width: 32,
+            height: 24,
+        };
+        let offset = Offset { x: 6, y: 5 };
+        let fill_size = Size {
+            width: 14,
+            height: 11,
+        };
+        let check_fill = |fill: &mut Fill<'_, Blocking>,
+                          dst: &mut [u8],
+                          color: FillColor,
+                          expected: &[u8],
+                          step_x: usize| {
+            let bytes_per_pixel = expected.len() / step_x;
+            dst.fill(0xa5);
+            fill.run(
+                FillOutput {
+                    data: dst,
+                    size: canvas,
+                    offset,
+                    fill_size,
+                },
+                color,
+            )
+            .unwrap();
+            for y in 0..canvas.height {
+                for x in (0..canvas.width).step_by(step_x) {
+                    let idx = (y * canvas.width + x) * bytes_per_pixel;
+                    let inside = (offset.x..offset.x + fill_size.width).contains(&x)
+                        && (offset.y..offset.y + fill_size.height).contains(&y);
+                    if inside {
+                        assert_eq!(
+                            &dst[idx..idx + expected.len()],
+                            expected,
+                            "{color:?} ({x}, {y})",
+                        );
+                    } else {
+                        assert!(
+                            dst[idx..idx + expected.len()].iter().all(|&b| b == 0xa5),
+                            "{color:?} ({x}, {y})",
+                        );
+                    }
+                }
+            }
+        };
+
+        let uyvy = FillColor::Uyvy422 {
+            y: 82,
+            u: 90,
+            v: 240,
+        };
+        for (color, expected, step_x) in [
+            (
+                FillColor::Argb8888 {
+                    a: 0x80,
+                    r: 0x12,
+                    g: 0x34,
+                    b: 0x56,
+                },
+                &[0x56, 0x34, 0x12, 0x80][..],
+                1,
+            ),
+            (
+                FillColor::Rgb888 {
+                    r: 0xab,
+                    g: 0xcd,
+                    b: 0xef,
+                },
+                &[0xef, 0xcd, 0xab][..],
+                1,
+            ),
+            (FillColor::Rgb565(0x1234), &[0x34, 0x12][..], 1),
+            (uyvy, &[90, 82, 240, 82][..], 2),
+            (FillColor::Gray8(0x5c), &[0x5c][..], 1),
+        ] {
+            let len = color.buffer_len(canvas).unwrap();
+            assert_eq!(
+                len,
+                canvas.width * canvas.height * (expected.len() / step_x)
+            );
+            let dst = &mut ctx.destination[..len.next_multiple_of(SRAM_ALIGNMENT)];
+            check_fill(&mut fill, dst, color, expected, step_x);
+        }
+
+        // Verify 32-bit buffer_len overflow avoidance and alignment rejection.
+        assert_eq!(
+            FillColor::Argb8888 {
+                a: 0,
+                r: 0,
+                g: 0,
+                b: 0,
+            }
+            .buffer_len(Size {
+                width: 0x3fff,
+                height: 0x3fff,
+            }),
+            Some(0x3fff * 0x3fff * 4),
+        );
+        assert_eq!(
+            uyvy.buffer_len(Size {
+                width: 3,
+                height: 2,
+            }),
+            None,
+        );
+
+        // Reinitialize Fill on a different RX channel and target PSRAM to verify trigger handoff,
+        // non-zero RX channel indexing, and PSRAM cache sync.
+        drop(fill);
+        let mut fill = Fill::new(ctx.ppa.reborrow(), ctx.rx2.reborrow());
+        const PSRAM_FILL_BYTES: usize = 32 * 24 * 2;
+        let mut psram = Box::new_in(Buffer([0xa5u8; PSRAM_FILL_BYTES]), ExternalMemory);
+        check_fill(
+            &mut fill,
+            &mut psram.0,
+            FillColor::Rgb565(0xf800),
+            &[0x00, 0xf8],
+            1,
+        );
+
+        // Representative validation errors (shared validators are exhaustively tested above).
+        assert_eq!(
+            fill.run(
+                FillOutput {
+                    data: &mut psram.0[1..],
+                    size: Size {
+                        width: 16,
+                        height: 16,
+                    },
+                    offset: Offset::default(),
+                    fill_size: Size {
+                        width: 16,
+                        height: 16,
+                    },
+                },
+                FillColor::Rgb565(0xf800),
+            ),
+            Err(Error::UnalignedBuffer),
+        );
+        let dst_len = uyvy
+            .buffer_len(canvas)
+            .unwrap()
+            .next_multiple_of(SRAM_ALIGNMENT);
+        let dst = &mut ctx.destination[..dst_len];
+        for (offset, fill_size, color) in [
+            (
+                Offset { x: 1, y: 0 },
+                Size {
+                    width: 4,
+                    height: 4,
+                },
+                uyvy,
+            ),
+            (
+                Offset { x: 30, y: 0 },
+                Size {
+                    width: 4,
+                    height: 4,
+                },
+                FillColor::Gray8(1),
+            ),
+        ] {
+            assert_eq!(
+                fill.run(
+                    FillOutput {
+                        data: dst,
+                        size: canvas,
+                        offset,
+                        fill_size,
+                    },
+                    color,
+                ),
+                Err(Error::InvalidSize),
+            );
+        }
     }
 }
