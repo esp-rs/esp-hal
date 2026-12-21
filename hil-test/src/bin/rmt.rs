@@ -1384,6 +1384,40 @@ mod tests {
         do_rmt_loopback(&again, Tx::Iter(&mut tx), &mut rx).await;
     }
 
+    // Sends WS2812 data (codes of 1.25 us): 300 LEDs from an iterator that converts bytes to
+    // codes, and 100 LEDs from a slice. Every refill must be in time. One RAM block is enough in
+    // release builds, but the HIL profile with debug assertions needs two on the ESP32-S3.
+    #[test]
+    #[timeout(3)]
+    fn rmt_ws2812_rate(mut ctx: Context) {
+        let rmt = Rmt::new(ctx.rmt.reborrow(), RmtConfig::default()).unwrap();
+        let config = TxConfig::default().with_tick_rate(Rate::from_mhz(20));
+        let mut tx = rmt
+            .tx_channel(tx_2!(), config)
+            .unwrap()
+            .with_pin(ctx.pin.reborrow());
+
+        let tick_hz = u64::from(tx.tick_rate().as_hz());
+        let ticks = |ns: u64| (ns * tick_hz / 1_000_000_000) as u16;
+        let zero = PulseCode::new(Level::High, ticks(400), Level::Low, ticks(850));
+        let one = PulseCode::new(Level::High, ticks(800), Level::Low, ticks(450));
+
+        let bytes: Vec<u8> = (0..900u32).map(|i| (i * 37) as u8).collect();
+        let codes = || {
+            bytes.iter().flat_map(move |byte| {
+                (0..8)
+                    .rev()
+                    .map(move |bit| if (byte >> bit) & 1 == 1 { one } else { zero })
+            })
+        };
+
+        assert_eq!(tx.transmit_iter(codes()), Ok(()));
+
+        let data: Vec<PulseCode> = codes().take(100 * 24).collect();
+        Delay::new().delay_millis(5);
+        assert_eq!(tx.transmit(&data), Ok(()));
+    }
+
     macro_rules! test_channel_pair {
         ($ctx:expr, $tx:ident, $rx:ident) => {{
             let conf = LoopbackConfig::default();
