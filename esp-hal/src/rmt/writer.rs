@@ -1,4 +1,7 @@
-use core::iter::{FusedIterator, Peekable};
+use core::{
+    iter::{FusedIterator, Peekable},
+    ops::ControlFlow,
+};
 
 #[cfg(place_rmt_driver_in_ram)]
 use procmacros::ram;
@@ -104,21 +107,32 @@ impl<I: FusedIterator<Item = PulseCode>> CodeSource for Peekable<I> {
         start: usize,
         max_count: usize,
     ) -> (usize, bool) {
-        let mut position = start;
-        for count in 1..=max_count {
-            let Some(code) = self.next() else {
-                return (count - 1, false);
-            };
-            unsafe { ram.add(position).write_volatile(code) };
-            if code.is_end_marker() {
-                return (count, true);
-            }
-            position += 1;
-            if position == memsize {
-                position = 0;
-            }
+        if max_count == 0 {
+            return (0, false);
         }
-        (max_count, false)
+
+        // `try_fold` instead of `next`: nested iterators such as `flat_map` then run as nested
+        // loops, which is much faster than resuming them for each code.
+        let flow = self.try_fold((0, start), |(count, position), code| {
+            unsafe { ram.add(position).write_volatile(code) };
+            let count = count + 1;
+            let position = if position + 1 == memsize {
+                0
+            } else {
+                position + 1
+            };
+            if code.is_end_marker() {
+                ControlFlow::Break((count, true))
+            } else if count == max_count {
+                ControlFlow::Break((count, false))
+            } else {
+                ControlFlow::Continue((count, position))
+            }
+        });
+        match flow {
+            ControlFlow::Break(result) => result,
+            ControlFlow::Continue((count, _)) => (count, false),
+        }
     }
 
     #[inline(always)]
