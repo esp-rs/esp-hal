@@ -143,14 +143,90 @@ mod touch {
 #[embedded_test::tests(default_timeout = 3, executor = hil_test::Executor::new())]
 mod touch_async {
     use embassy_futures::select::{Either, select};
+    use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
     use embassy_time::Timer;
     use esp_hal::{
+        Async,
+        Blocking,
         gpio::{Input, InputConfig, Pull},
-        peripherals::Peripherals,
-        timer::timg::TimerGroup,
-        touch::{Config, Touch},
+        interrupt::Priority,
+        peripherals::{CPU_CTRL, Peripherals, TIMG1},
+        system::{Cpu, CpuControl, Stack},
+        time::{Duration as HalDuration, Instant},
+        timer::{OneShotTimer, PeriodicTimer, timg::TimerGroup},
+        touch::{Config, Touch, TouchPad},
     };
-    use hil_test::assert;
+    use esp_rtos::embassy::Executor;
+    use esp_sync::NonReentrantMutex;
+    use hil_test::{assert, mk_static};
+
+    static CORE0_TIMER: NonReentrantMutex<Option<PeriodicTimer<'static, Blocking>>> =
+        NonReentrantMutex::new(None);
+    static RACE_DONE: Signal<CriticalSectionRawMutex, Result<(), &'static str>> = Signal::new();
+
+    #[esp_hal::handler(priority = Priority::Priority2)]
+    fn core0_preempt_handler() {
+        CORE0_TIMER.with(|slot| {
+            if let Some(t) = slot.as_mut() {
+                t.clear_interrupt();
+            }
+        });
+        let start = Instant::now();
+        while start.elapsed() < HalDuration::from_micros(15) {}
+    }
+
+    #[embassy_executor::task]
+    async fn core1_race_task(mut pad: TouchPad<'static, Async>, timg1: TIMG1<'static>) {
+        const TIMEOUT_US: u32 = 500_000;
+
+        async fn wait_for(
+            pad: &mut TouchPad<'static, Async>,
+            threshold: u16,
+            timer: &mut OneShotTimer<'static, Async>,
+            timeout_us: u32,
+        ) -> bool {
+            matches!(
+                select(
+                    pad.wait_for_touch(threshold),
+                    timer.delay_micros_async(timeout_us.max(5)),
+                )
+                .await,
+                Either::First(())
+            )
+        }
+
+        let mut timer = OneShotTimer::new(TimerGroup::new(timg1).timer0).into_async();
+        let res = async {
+            if !wait_for(&mut pad, u16::MAX, &mut timer, TIMEOUT_US).await {
+                return Err("period measurement timed out");
+            }
+            let start = Instant::now();
+            for _ in 0..8 {
+                if !wait_for(&mut pad, u16::MAX, &mut timer, TIMEOUT_US).await {
+                    return Err("period measurement timed out");
+                }
+            }
+            let period_us = (start.elapsed().as_micros() as u32 / 8).max(50);
+
+            for _ in 0..6 {
+                for delay_us in period_us.saturating_sub(40).max(10)..=period_us + 30 {
+                    if !wait_for(&mut pad, u16::MAX, &mut timer, TIMEOUT_US).await {
+                        return Err("phase-lock timed out");
+                    }
+                    let _ = wait_for(&mut pad, u16::MAX, &mut timer, delay_us).await;
+                    if wait_for(&mut pad, 0, &mut timer, 200).await {
+                        return Err("woke at threshold 0 after cancel");
+                    }
+                }
+            }
+            Ok(())
+        }
+        .await;
+
+        drop(pad);
+        let _ = timer.into_blocking();
+        RACE_DONE.signal(res);
+    }
 
     #[init]
     async fn init() -> Peripherals {
@@ -192,6 +268,56 @@ mod touch_async {
         // No reading is below 0, so the wait must time out.
         let result = select(pad.wait_for_touch(0), Timer::after_millis(300)).await;
         assert!(matches!(result, Either::Second(())));
+    }
+
+    #[test]
+    #[timeout(5)]
+    async fn wait_for_touch_cancel_does_not_leave_stale_touch(p: Peripherals) {
+        let timg0 = TimerGroup::new(p.TIMG0);
+        esp_rtos::start(timg0.timer0);
+
+        let (pin, other_pin) = hil_test::common_test_pins!(p);
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
+        let config = Config::default()
+            .with_measurement_duration(0x0800)
+            .with_sleep_cycles(0x0020);
+        let touch = mk_static!(
+            Touch<'static, Async>,
+            Touch::new(p.TOUCH, config).unwrap().into_async()
+        );
+        let pad = touch.pad(pin);
+
+        let mut core0_timer = PeriodicTimer::new(timg0.timer1);
+        core0_timer.set_interrupt_handler(core0_preempt_handler);
+        core0_timer.listen();
+        CORE0_TIMER.with(|slot| {
+            core0_timer.start(HalDuration::from_micros(35)).unwrap();
+            *slot = Some(core0_timer);
+        });
+
+        let timg1 = p.TIMG1;
+        let stack = mk_static!(Stack<8192>, Stack::new());
+        esp_rtos::start_second_core(p.CPU_CTRL, stack, move || {
+            let executor = mk_static!(Executor, Executor::new());
+            executor.run(|spawner| {
+                spawner.spawn(core1_race_task(pad, timg1).unwrap());
+            });
+        });
+
+        let res = RACE_DONE.wait().await;
+
+        CORE0_TIMER.with(|slot| {
+            if let Some(t) = slot.as_mut() {
+                let _ = t.cancel();
+                t.clear_interrupt();
+            }
+        });
+        Timer::after_millis(1).await;
+        CpuControl::new(unsafe { CPU_CTRL::steal() })
+            .park_core(Cpu::AppCpu)
+            .keep_parked();
+
+        assert!(res.is_ok(), "{:?}", res);
     }
 }
 
