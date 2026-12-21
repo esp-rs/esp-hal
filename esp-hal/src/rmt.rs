@@ -1371,7 +1371,8 @@ impl<'a, Dm: DriverMode> TxChannel<'a, Dm> {
     ///
     /// The iterator runs while the hardware sends. Each refill takes half the channel RAM
     /// ([`CHANNEL_RAM_SIZE`] codes per block), and must finish before the hardware has sent the
-    /// other half. Use more RAM blocks if the iterator is slow or the codes are short.
+    /// other half. More RAM blocks give more time per refill when the iterator is slow or the
+    /// codes are short.
     ///
     /// # Examples
     ///

@@ -1414,7 +1414,6 @@ mod tests {
         assert_eq!(tx.transmit_iter(codes()), Ok(()));
 
         let data: Vec<PulseCode> = codes().take(100 * 24).collect();
-        Delay::new().delay_millis(5);
         assert_eq!(tx.transmit(&data), Ok(()));
     }
 
