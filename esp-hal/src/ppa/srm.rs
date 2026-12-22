@@ -522,7 +522,7 @@ pub struct Output<'a> {
 #[instability::unstable]
 pub struct Srm<'d, Dm: DriverMode> {
     ppa: PpaPeripheral<'d>,
-    channels: Channels<'d>,
+    channels: Channels<'d, 1>,
     _mode: PhantomData<Dm>,
 }
 
@@ -534,7 +534,7 @@ impl<'d> Srm<'d, Blocking> {
         tx: impl Into<AnyDma2dTxChannel<'d>>,
         rx: impl Into<AnyDma2dRxChannel<'d>>,
     ) -> Self {
-        let channels = Channels::new(tx, rx);
+        let channels = Channels::new([tx.into()], rx);
         Self {
             ppa: PpaPeripheral::new(ppa),
             channels,
@@ -592,9 +592,9 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
         self.reset_for_transfer();
 
         let dma = DMA2D::regs();
-        let (tx_channel, rx_channel) = self.channels.indices();
+        let ([tx_channel], rx_channel) = self.channels.indices();
         let ppa = self.ppa.regs();
-        self.channels.connect(SRM_TRIGGER);
+        self.channels.connect([SRM_TRIGGER], SRM_TRIGGER);
         dma.out_conf0_ch(tx_channel).modify(|_, w| unsafe {
             w.out_dscr_port_en_ch().set_bit();
             w.out_page_bound_en_ch().set_bit();
@@ -683,7 +683,7 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
         // SAFETY: The descriptors and buffers stay live through channel cleanup.
         unsafe {
             self.channels
-                .start((&raw mut tx) as u32, (&raw mut rx) as u32)
+                .start([(&raw mut tx) as u32], (&raw mut rx) as u32)
         };
         ppa.srm_scal_rotate()
             .modify(|_, w| w.scal_rotate_start().set_bit());
@@ -710,7 +710,7 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
 
     fn wait_for_completion(&self) -> Result<(), Error> {
         let dma = DMA2D::regs();
-        let (tx_channel, rx_channel) = self.channels.indices();
+        let ([tx_channel], rx_channel) = self.channels.indices();
         let ppa = self.ppa.regs();
         loop {
             let rx_status = dma.in_int_raw_ch(rx_channel).read();

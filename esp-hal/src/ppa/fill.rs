@@ -76,8 +76,8 @@ use crate::{
     dma2d::{
         AnyDma2dRxChannel,
         BURST_128_BYTES,
+        Channels,
         MACRO_BLOCK_NONE,
-        RxChannel,
         invalidate,
         writeback,
     },
@@ -223,7 +223,7 @@ pub struct Output<'a> {
 #[instability::unstable]
 pub struct Fill<'d, Dm: DriverMode> {
     ppa: PpaPeripheral<'d>,
-    rx: RxChannel<'d>,
+    channels: Channels<'d, 0>,
     _mode: PhantomData<Dm>,
 }
 
@@ -231,10 +231,10 @@ impl<'d> Fill<'d, Blocking> {
     /// Creates a new blocking fill driver with a DMA2D receive channel.
     #[instability::unstable]
     pub fn new(ppa: PPA<'d>, rx: impl Into<AnyDma2dRxChannel<'d>>) -> Self {
-        let rx = RxChannel::new(rx);
+        let channels = Channels::new([], rx);
         Self {
             ppa: PpaPeripheral::new(ppa),
-            rx,
+            channels,
             _mode: PhantomData,
         }
     }
@@ -277,8 +277,8 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
         self.reset_for_transfer();
 
         let dma = DMA2D::regs();
-        let rx_channel = self.rx.index();
-        self.rx.connect(BLEND_RX_TRIGGER);
+        let ([], rx_channel) = self.channels.indices();
+        self.channels.connect([], BLEND_RX_TRIGGER);
         dma.in_conf0_ch(rx_channel).modify(|_, w| unsafe {
             w.in_dscr_port_en_ch().clear_bit();
             w.in_page_bound_en_ch().set_bit();
@@ -300,7 +300,7 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
         writeback(output.data);
         writeback(core::slice::from_ref(&rx_desc));
         // SAFETY: The descriptor and buffer stay live through channel cleanup.
-        unsafe { self.rx.start((&raw mut rx_desc) as u32) };
+        unsafe { self.channels.start([], (&raw mut rx_desc) as u32) };
         ppa.blend_trans_mode().write(|w| {
             w.blend_bypass().clear_bit();
             w.blend_fix_pixel_fill_en().set_bit();
@@ -311,7 +311,7 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
         ppa.blend_trans_mode().modify(|_, w| w.update().set_bit());
 
         let result = self.wait_for_completion();
-        self.rx.reset();
+        self.channels.reset();
         if result.is_err() {
             self.ppa.reset();
         }
@@ -322,7 +322,7 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
     }
 
     fn reset_for_transfer(&mut self) {
-        self.rx.reset();
+        self.channels.reset();
         let ppa = self.ppa.regs();
         ppa.blend_trans_mode()
             .modify(|_, w| w.blend_rst().set_bit());
@@ -332,7 +332,7 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
 
     fn wait_for_completion(&self) -> Result<(), Error> {
         let dma = DMA2D::regs();
-        let rx_channel = self.rx.index();
+        let ([], rx_channel) = self.channels.indices();
         let ppa = self.ppa.regs();
         loop {
             let rx_status = dma.in_int_raw_ch(rx_channel).read();
