@@ -1,18 +1,27 @@
-//! ESP32-C6, ESP32-H2: LS only, `_high_speed` is ignored. The fade settings
-//! live in gamma RAM, a list of fades. The driver uses only entry 0.
+//! ESP32-C5, ESP32-C6, ESP32-H2: LS only, `_high_speed` is ignored. The fade
+//! settings live in gamma RAM, a list of fades. The driver uses only entry 0.
+//!
+//! The ESP32-C6 and the ESP32-H2 write gamma RAM through registers. On the
+//! ESP32-C5 it is memory-mapped, and its power is off after a reset.
 
 use crate::{pac::ledc::RegisterBlock, peripherals::PCR, soc::clocks};
 
 /// Enables the LEDC clock and selects the clock of all timers. Runs once,
 /// after the peripheral reset.
 pub(crate) fn select_global_clock() {
+    #[cfg(esp32c5)]
+    PCR::regs().ledc_pd_ctrl().modify(|_, w| {
+        w.ledc_mem_force_pu().set_bit();
+        w.ledc_mem_force_pd().clear_bit()
+    });
+
     PCR::regs().ledc_sclk_conf().write(|w| unsafe {
         w.ledc_sclk_en().set_bit();
         cfg_select! {
             // 1 = PLL_F80M_CLK
             esp32c6 => w.ledc_sclk_sel().bits(1),
             // 0 = XTAL_CLK
-            esp32h2 => w.ledc_sclk_sel().bits(0),
+            any(esp32c5, esp32h2) => w.ledc_sclk_sel().bits(0),
         }
     });
 }
@@ -23,7 +32,7 @@ pub(crate) fn source_frequency() -> u32 {
         // The PLL_F80M clock node is not requested, so this relies on the PLL being kept running
         // by something else, e.g. the CPU clock.
         esp32c6 => clocks::pll_f80m_frequency(),
-        esp32h2 => clocks::xtal_clk_frequency(),
+        any(esp32c5, esp32h2) => clocks::xtal_clk_frequency(),
     }
 }
 
@@ -64,6 +73,7 @@ pub(crate) fn set_channel(ledc: &RegisterBlock, channel: u8, timer: u8, _high_sp
         unsafe { w.timer_sel().bits(timer) }
     });
     // this is needed to make low duty-resolutions / high frequencies work
+    #[cfg(not(esp32c5))]
     ledc.ch_gamma_wr_addr(cnum).write(|w| unsafe { w.bits(0) });
 }
 
@@ -86,6 +96,29 @@ fn start_duty_fade_inner(
     ledc.int_clr()
         .write(|w| w.duty_chng_end_ch(channel).clear_bit_by_one());
     ledc.ch(cnum).conf1().write(|w| w.duty_start().set_bit());
+    write_gamma_entry_0(
+        ledc,
+        cnum,
+        duty_inc,
+        duty_steps,
+        cycles_per_step,
+        duty_per_step,
+    );
+    // Run only entry 0.
+    ledc.ch_gamma_conf(cnum)
+        .write(|w| unsafe { w.ch_gamma_entry_num().bits(0x1) });
+}
+
+/// Writes one fade into entry 0 of the gamma RAM of a channel.
+#[cfg(not(esp32c5))]
+fn write_gamma_entry_0(
+    ledc: &RegisterBlock,
+    cnum: usize,
+    duty_inc: bool,
+    duty_steps: u16,
+    cycles_per_step: u16,
+    duty_per_step: u16,
+) {
     // GAMMA_WR is a buffer. Writing GAMMA_WR_ADDR copies it into that gamma
     // RAM entry.
     ledc.ch_gamma_wr(cnum).write(|w| unsafe {
@@ -100,9 +133,36 @@ fn start_duty_fade_inner(
     });
     ledc.ch_gamma_wr_addr(cnum)
         .write(|w| unsafe { w.ch_gamma_wr_addr().bits(0) });
-    // Run only entry 0.
-    ledc.ch_gamma_conf(cnum)
-        .write(|w| unsafe { w.ch_gamma_entry_num().bits(0x1) });
+}
+
+/// Writes one fade into entry 0 of the gamma RAM of a channel.
+#[cfg(esp32c5)]
+fn write_gamma_entry_0(
+    ledc: &RegisterBlock,
+    cnum: usize,
+    duty_inc: bool,
+    duty_steps: u16,
+    cycles_per_step: u16,
+    duty_per_step: u16,
+) {
+    // The PAC does not have the gamma RAM: 16 entries of 32 bits per channel.
+    const GAMMA_RAM_OFFSET: usize = 0x400;
+    const ENTRIES_PER_CHANNEL: usize = 16;
+    const FIELD_MASK: u32 = 0x3FF;
+
+    let entry = duty_inc as u32
+        | (cycles_per_step as u32 & FIELD_MASK) << 1
+        | (duty_per_step as u32 & FIELD_MASK) << 11
+        | (duty_steps as u32 & FIELD_MASK) << 21;
+
+    // SAFETY: `cnum` is a valid channel, so the address is in the gamma RAM.
+    unsafe {
+        ledc.as_ptr()
+            .cast::<u32>()
+            .byte_add(GAMMA_RAM_OFFSET)
+            .add(cnum * ENTRIES_PER_CHANNEL)
+            .write_volatile(entry);
+    }
 }
 
 /// Sets PARA_UP of the channel.

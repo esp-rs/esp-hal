@@ -74,7 +74,7 @@ peripherals = [
     { name = "INTPRI" },
     { name = "IO_MUX" },
     { name = "KEYMNG" },
-    # { name = "LEDC" }, # TODO: define later
+    { name = "LEDC" },
     { name = "LP_ANA" },
     { name = "LP_AON" },
     # { name = "LP_APM" },
@@ -439,11 +439,11 @@ max_data_width = 8
 has_tx_cs = true
 
 [device.ledc]
+support_status = { status = "partial", issue = 6765 }
 version = 3
 channel_count = 6
 timer_count = 4
 timer_bit_width = 20
-support_status = { status = "not_supported", issue = 5161 }
 
 [device.mcpwm]
 support_status = { status = "not_supported", issue = 5154 }
