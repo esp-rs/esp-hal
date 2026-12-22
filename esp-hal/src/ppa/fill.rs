@@ -62,6 +62,7 @@ use core::marker::PhantomData;
 
 use super::{
     BLEND_RX_TRIGGER,
+    BlendMode,
     Descriptor,
     DescriptorMode,
     Error,
@@ -256,23 +257,13 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
             .write(|w| unsafe { w.blend_tx_cm().bits(spec.color_mode) });
         ppa.blend_fix_pixel()
             .write(|w| unsafe { w.blend_tx_fix_pixel().bits(color.fixed_pixel()) });
-        ppa.blend_tx_size().write(|w| unsafe {
-            w.blend_hb().bits(output.fill_size.width as u16);
-            w.blend_vb().bits(output.fill_size.height as u16)
-        });
 
         writeback(output.data);
         writeback(core::slice::from_ref(&rx_desc));
         // SAFETY: The descriptor and buffer stay live through channel cleanup.
         unsafe { self.channels.start([], (&raw mut rx_desc) as u32) };
-        ppa.blend_trans_mode().write(|w| {
-            w.blend_bypass().clear_bit();
-            w.blend_fix_pixel_fill_en().set_bit();
-            w.blend_en().set_bit()
-        });
-        // Hardware latches the transfer mode only when update is written in a separate register
-        // write.
-        ppa.blend_trans_mode().modify(|_, w| w.update().set_bit());
+        self.ppa
+            .start_blend_engine(output.fill_size, BlendMode::Fill);
 
         let result = wait_blend_transfer(&self.ppa, &self.channels);
         self.channels.reset();

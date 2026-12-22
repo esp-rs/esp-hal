@@ -2,7 +2,7 @@
 //!
 //! ## Overview
 //!
-//! The PPA performs image transformations, color conversion, and solid fills.
+//! The PPA performs image transformations, color conversion, solid fills, and alpha blending.
 //!
 //! For more information, see
 #![doc = concat!(
@@ -20,6 +20,7 @@ use crate::{
     system::{GenericPeripheralGuard, Peripheral, PeripheralClockControl},
 };
 
+pub mod blend;
 pub mod fill;
 pub mod srm;
 
@@ -279,6 +280,12 @@ impl FormatSpec {
 }
 
 #[derive(Clone, Copy)]
+enum BlendMode {
+    Fill,
+    Blend,
+}
+
+#[derive(Clone, Copy)]
 enum DescriptorMode {
     Block,
     Port,
@@ -448,6 +455,23 @@ impl<'d> PpaPeripheral<'d> {
             .modify(|_, w| w.blend_rst().set_bit());
         ppa.blend_trans_mode()
             .modify(|_, w| w.blend_rst().clear_bit());
+    }
+
+    fn start_blend_engine(&mut self, size: Size, mode: BlendMode) {
+        let ppa = self.regs();
+        ppa.blend_tx_size().write(|w| unsafe {
+            w.blend_hb().bits(size.width as u16);
+            w.blend_vb().bits(size.height as u16)
+        });
+        ppa.blend_trans_mode().write(|w| {
+            w.blend_bypass().clear_bit();
+            w.blend_fix_pixel_fill_en()
+                .bit(matches!(mode, BlendMode::Fill));
+            w.blend_en().set_bit()
+        });
+        // Hardware latches the transfer mode only when update is written in a separate register
+        // write.
+        ppa.blend_trans_mode().modify(|_, w| w.update().set_bit());
     }
 }
 
