@@ -22,6 +22,7 @@ pub(crate) const IEEE802154_FRAME_EXT_ADDR_SIZE: usize = 8;
 
 const IEEE802154_MULTIPAN_0: u8 = 0;
 const IEEE802154_MULTIPAN_MAX: usize = 4;
+const TX_PWR_TABLE_LEN: usize = 16;
 
 /// Frame pending mode
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -66,6 +67,7 @@ struct Pib {
     coordinator: bool,
     rx_when_idle: bool,
     txpower: i8,
+    tx_pwr_table: [i8; TX_PWR_TABLE_LEN],
     channel: u8,
     pending_mode: PendingMode,
     multipan_mask: u8,
@@ -84,6 +86,7 @@ static PIB: NonReentrantMutex<Pib> = NonReentrantMutex::new(Pib {
     promiscuous: false,
     rx_when_idle: false,
     txpower: 0,
+    tx_pwr_table: [0; TX_PWR_TABLE_LEN],
     channel: 0,
     pending_mode: PendingMode::Disable,
     multipan_mask: 0,
@@ -95,6 +98,7 @@ static PIB: NonReentrantMutex<Pib> = NonReentrantMutex::new(Pib {
 });
 
 pub(crate) fn ieee802154_pib_init() {
+    let tx_pwr_table = read_tx_pwr_table();
     PIB.with(|pib| {
         *pib = Pib {
             auto_ack_tx: true,
@@ -103,7 +107,8 @@ pub(crate) fn ieee802154_pib_init() {
             coordinator: false,
             promiscuous: true,
             rx_when_idle: false,
-            txpower: crate::with_btbb_tx_pwr_table(0, |table| table[table.len() - 1]),
+            txpower: tx_pwr_table[TX_PWR_TABLE_LEN - 1],
+            tx_pwr_table,
             channel: 11,
             pending_mode: PendingMode::Disable,
             multipan_mask: 1 << IEEE802154_MULTIPAN_0,
@@ -182,7 +187,7 @@ pub(crate) fn ieee802154_pib_set_cca_mode(mode: CcaMode) {
 pub(crate) fn ieee802154_pib_update() {
     PIB.with(|pib| {
         set_freq(channel_to_freq(pib.channel));
-        set_power(ieee802154_txpower_convert(pib.txpower));
+        set_power(ieee802154_txpower_convert(&pib.tx_pwr_table, pib.txpower));
 
         set_multipan_enable_mask(pib.multipan_mask);
         ieee802154_set_multipan_hal(pib);
@@ -214,16 +219,36 @@ fn ieee802154_set_multipan_hal(pib: &Pib) {
     }
 }
 
+fn read_tx_pwr_table() -> [i8; TX_PWR_TABLE_LEN] {
+    unsafe extern "C" {
+        fn bt_bb_get_tx_pwr_table(length: *mut u8) -> *const i8; // from libbtbb.a
+    }
+
+    let mut length = 0u8;
+    let ptr = unsafe { bt_bb_get_tx_pwr_table(&mut length) };
+    assert!(!ptr.is_null() && usize::from(length) == TX_PWR_TABLE_LEN);
+
+    let mut table = [0i8; TX_PWR_TABLE_LEN];
+    // SAFETY: `bt_bb_get_tx_pwr_table` returned a non-null pointer to `TX_PWR_TABLE_LEN`
+    // initialized `i8` entries.
+    table.copy_from_slice(unsafe { core::slice::from_raw_parts(ptr, TX_PWR_TABLE_LEN) });
+    table
+}
+
 // Maps requested TX power in dBm to the highest table index whose power does not exceed it.
 // Values at or below `table[0]` clamp to index 0 even when the minimum power repeats at the start
 // of the table.
 // See <https://github.com/espressif/esp-idf/blob/fff9895c82/components/ieee802154/driver/esp_ieee802154_pib.c#L76-L101>.
-fn ieee802154_txpower_convert(txpower: i8) -> u8 {
-    crate::with_btbb_tx_pwr_table(0, |table| {
-        if txpower <= table[0] {
-            0
-        } else {
-            table.iter().rposition(|&pwr| pwr <= txpower).unwrap_or(0) as u8
+fn ieee802154_txpower_convert(table: &[i8; TX_PWR_TABLE_LEN], txpower: i8) -> u8 {
+    if txpower <= table[0] {
+        return 0;
+    }
+
+    for i in (1..table.len()).rev() {
+        if table[i] <= txpower {
+            return i as u8;
         }
-    })
+    }
+
+    0
 }
