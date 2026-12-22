@@ -2302,9 +2302,9 @@ mod write {
         }
 
         #[track_caller]
-        fn assert_command_address_write(&self, data_bytes: usize) {
+        fn assert_command_address_write(&self, data_bytes: usize, dummy: u8) {
             let bytes = COMMAND_ADDRESS_BYTES + data_bytes;
-            assert_eq!(self.sclk.value(), (8 * bytes) as _);
+            assert_eq!(self.sclk.value(), (8 * bytes + dummy as usize) as _);
             assert_eq!(self.mosi.value(), (PATTERN_EDGES * bytes) as _);
             assert_eq!(self.cs.value(), 1);
         }
@@ -2347,11 +2347,19 @@ mod write {
         } = ctx.into_parts();
         let tx_buf = [PATTERN; 145];
 
-        for data_bytes in [0, 1, tx_buf.len()] {
-            counters.clear();
-            spi.half_duplex_write(mode, command(mode), address(mode), 0, &tx_buf[..data_bytes])
+        for dummy in [0, 4] {
+            for data_bytes in [0, 1, tx_buf.len()] {
+                counters.clear();
+                spi.half_duplex_write(
+                    mode,
+                    command(mode),
+                    address(mode),
+                    dummy,
+                    &tx_buf[..data_bytes],
+                )
                 .unwrap();
-            counters.assert_command_address_write(data_bytes);
+                counters.assert_command_address_write(data_bytes, dummy);
+            }
         }
     }
 
@@ -2363,18 +2371,20 @@ mod write {
         let mut spi = spi.into_async();
         let tx_buf = [PATTERN; 145];
 
-        for data_bytes in [0, 1, tx_buf.len()] {
-            counters.clear();
-            spi.half_duplex_write_async(
-                mode,
-                command(mode),
-                address(mode),
-                0,
-                &tx_buf[..data_bytes],
-            )
-            .await
-            .unwrap();
-            counters.assert_command_address_write(data_bytes);
+        for dummy in [0, 4] {
+            for data_bytes in [0, 1, tx_buf.len()] {
+                counters.clear();
+                spi.half_duplex_write_async(
+                    mode,
+                    command(mode),
+                    address(mode),
+                    dummy,
+                    &tx_buf[..data_bytes],
+                )
+                .await
+                .unwrap();
+                counters.assert_command_address_write(data_bytes, dummy);
+            }
         }
     }
 
@@ -2391,22 +2401,24 @@ mod write {
         let mut dma_tx_buf = dma_tx_buffer!(DMA_BUFFER_SIZE).unwrap();
         dma_tx_buf.fill(&[PATTERN; DMA_BUFFER_SIZE]);
 
-        for data_bytes in [0, 1, DMA_BUFFER_SIZE] {
-            dma_tx_buf.set_length(data_bytes);
-            counters.clear();
-            let transfer = spi
-                .half_duplex_write_buffer(
-                    mode,
-                    command(mode),
-                    address(mode),
-                    0,
-                    data_bytes,
-                    dma_tx_buf,
-                )
-                .map_err(|e| e.0)
-                .unwrap();
-            (spi, dma_tx_buf) = transfer.wait();
-            counters.assert_command_address_write(data_bytes);
+        for dummy in [0, 4] {
+            for data_bytes in [0, 1, DMA_BUFFER_SIZE] {
+                dma_tx_buf.set_length(data_bytes);
+                counters.clear();
+                let transfer = spi
+                    .half_duplex_write_buffer(
+                        mode,
+                        command(mode),
+                        address(mode),
+                        dummy,
+                        data_bytes,
+                        dma_tx_buf,
+                    )
+                    .map_err(|e| e.0)
+                    .unwrap();
+                (spi, dma_tx_buf) = transfer.wait();
+                counters.assert_command_address_write(data_bytes, dummy);
+            }
         }
     }
 
@@ -2633,6 +2645,89 @@ mod write {
     #[cfg(spi_master_supports_dma)]
     fn test_spidma_command_address_writes_are_correctly_by_pcnt_single(ctx: Context) {
         perform_spidma_command_address_writes_are_correctly_by_pcnt(ctx, DataMode::Single);
+    }
+
+    #[test]
+    fn test_spi_quad_address_dummy_without_data_by_pcnt(ctx: Context) {
+        let Parts {
+            mut spi, counters, ..
+        } = ctx.into_parts();
+        let cmd = Command::_8Bit(PATTERN as u16, DataMode::SingleTwoDataLines);
+        let addr = Address::_24Bit(0x10_10_10, DataMode::Quad);
+
+        for dummy in [0, 5] {
+            counters.clear();
+            spi.half_duplex_write(DataMode::Quad, cmd, addr, dummy, &[])
+                .unwrap();
+            // 8 SCLK cycles for 1-line command + 6 SCLK cycles for 24-bit quad address + dummy.
+            assert_eq!(counters.sclk.value(), (8 + 6 + dummy as usize) as _);
+            assert_eq!(counters.cs.value(), 1);
+        }
+    }
+
+    #[test]
+    async fn test_spi_quad_address_dummy_without_data_by_pcnt_async(ctx: Context) {
+        let Parts { spi, counters, .. } = ctx.into_parts();
+        let mut spi = spi.into_async();
+        let cmd = Command::_8Bit(PATTERN as u16, DataMode::SingleTwoDataLines);
+        let addr = Address::_24Bit(0x10_10_10, DataMode::Quad);
+
+        for dummy in [0, 5] {
+            counters.clear();
+            spi.half_duplex_write_async(DataMode::Quad, cmd, addr, dummy, &[])
+                .await
+                .unwrap();
+            assert_eq!(counters.sclk.value(), (8 + 6 + dummy as usize) as _);
+            assert_eq!(counters.cs.value(), 1);
+        }
+    }
+
+    #[test]
+    #[cfg(spi_master_supports_dma)]
+    fn test_spidma_quad_address_dummy_without_data_by_pcnt(ctx: Context) {
+        let Parts {
+            spi,
+            counters,
+            dma_channel,
+        } = ctx.into_parts();
+        let mut spi = spi.with_dma(dma_channel);
+        let mut dma_tx_buf = dma_tx_buffer!(4).unwrap();
+        dma_tx_buf.set_length(0);
+        let cmd = Command::_8Bit(PATTERN as u16, DataMode::SingleTwoDataLines);
+        let addr = Address::_24Bit(0x10_10_10, DataMode::Quad);
+
+        for dummy in [0, 5] {
+            counters.clear();
+            let transfer = spi
+                .half_duplex_write_buffer(DataMode::Quad, cmd, addr, dummy, 0, dma_tx_buf)
+                .map_err(|e| e.0)
+                .unwrap();
+            (spi, dma_tx_buf) = transfer.wait();
+            assert_eq!(counters.sclk.value(), (8 + 6 + dummy as usize) as _);
+            assert_eq!(counters.cs.value(), 1);
+        }
+    }
+
+    #[test]
+    #[cfg(spi_master_supports_dma)]
+    async fn test_spidma_quad_address_dummy_without_data_by_pcnt_async(ctx: Context) {
+        let Parts {
+            spi,
+            counters,
+            dma_channel,
+        } = ctx.into_parts();
+        let mut spi = spi.with_dma(dma_channel).into_async();
+        let cmd = Command::_8Bit(PATTERN as u16, DataMode::SingleTwoDataLines);
+        let addr = Address::_24Bit(0x10_10_10, DataMode::Quad);
+
+        for dummy in [0, 5] {
+            counters.clear();
+            spi.half_duplex_write_async(DataMode::Quad, cmd, addr, dummy, &[])
+                .await
+                .unwrap();
+            assert_eq!(counters.sclk.value(), (8 + 6 + dummy as usize) as _);
+            assert_eq!(counters.cs.value(), 1);
+        }
     }
 }
 
@@ -2930,6 +3025,7 @@ mod qspi_dma {
         dma_tx_buf: DmaTxBuf,
         write: u8,
         command_data_mode: DataMode,
+        dummy: u8,
     ) -> (SpiUnderTest, DmaTxBuf) {
         let transfer = spi
             .half_duplex_write_buffer(
@@ -2939,7 +3035,7 @@ mod qspi_dma {
                     write as u32 | (write as u32) << 8 | (write as u32) << 16,
                     DataMode::Quad,
                 ),
-                0,
+                dummy,
                 dma_tx_buf.len(),
                 dma_tx_buf,
             )
@@ -2954,6 +3050,7 @@ mod qspi_dma {
         tx_buf: &[u8],
         write: u8,
         command_data_mode: DataMode,
+        dummy: u8,
     ) -> Spi<'s, Blocking> {
         spi.half_duplex_write(
             DataMode::Quad,
@@ -2962,7 +3059,7 @@ mod qspi_dma {
                 write as u32 | (write as u32) << 8 | (write as u32) << 16,
                 DataMode::Quad,
             ),
-            0,
+            dummy,
             tx_buf,
         )
         .unwrap();
@@ -2992,7 +3089,7 @@ mod qspi_dma {
         dma_tx_buf.fill(&[0x00; DMA_BUFFER_SIZE]);
 
         for command_data_mode in COMMAND_DATA_MODES {
-            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, expected, command_data_mode);
+            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, expected, command_data_mode, 0);
 
             mosi_mirror.set_high();
 
@@ -3022,7 +3119,7 @@ mod qspi_dma {
 
             unit0.clear();
             unit1.clear();
-            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, write, command_data_mode);
+            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, write, command_data_mode, 0);
             assert_eq!(unit0.value() + unit1.value(), 8);
 
             if data_on_multiple_pins {
@@ -3036,18 +3133,21 @@ mod qspi_dma {
             }
 
             dma_tx_buf.set_length(0);
-            unit0.clear();
-            unit1.clear();
-            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, write, command_data_mode);
-            assert_eq!(unit0.value() + unit1.value(), 4);
+            for dummy in [0, 4] {
+                unit0.clear();
+                unit1.clear();
+                (spi, dma_tx_buf) =
+                    transfer_write(spi, dma_tx_buf, write, command_data_mode, dummy);
+                assert_eq!(unit0.value() + unit1.value(), 4);
 
-            if data_on_multiple_pins {
-                if command_data_mode == DataMode::SingleTwoDataLines {
-                    assert_eq!(unit0.value(), 1);
-                    assert_eq!(unit1.value(), 3);
-                } else {
-                    assert_eq!(unit0.value(), 0);
-                    assert_eq!(unit1.value(), 4);
+                if data_on_multiple_pins {
+                    if command_data_mode == DataMode::SingleTwoDataLines {
+                        assert_eq!(unit0.value(), 1);
+                        assert_eq!(unit1.value(), 3);
+                    } else {
+                        assert_eq!(unit0.value(), 0);
+                        assert_eq!(unit1.value(), 4);
+                    }
                 }
             }
         }
@@ -3092,29 +3192,31 @@ mod qspi_dma {
                 }
             }
 
-            unit0.clear();
-            unit1.clear();
-            spi.half_duplex_write_async(
-                DataMode::Quad,
-                Command::_8Bit(write as u16, command_data_mode),
-                Address::_24Bit(
-                    write as u32 | (write as u32) << 8 | (write as u32) << 16,
+            for dummy in [0, 4] {
+                unit0.clear();
+                unit1.clear();
+                spi.half_duplex_write_async(
                     DataMode::Quad,
-                ),
-                0,
-                &[],
-            )
-            .await
-            .unwrap();
-            assert_eq!(unit0.value() + unit1.value(), 4);
+                    Command::_8Bit(write as u16, command_data_mode),
+                    Address::_24Bit(
+                        write as u32 | (write as u32) << 8 | (write as u32) << 16,
+                        DataMode::Quad,
+                    ),
+                    dummy,
+                    &[],
+                )
+                .await
+                .unwrap();
+                assert_eq!(unit0.value() + unit1.value(), 4);
 
-            if data_on_multiple_pins {
-                if command_data_mode == DataMode::SingleTwoDataLines {
-                    assert_eq!(unit0.value(), 1);
-                    assert_eq!(unit1.value(), 3);
-                } else {
-                    assert_eq!(unit0.value(), 0);
-                    assert_eq!(unit1.value(), 4);
+                if data_on_multiple_pins {
+                    if command_data_mode == DataMode::SingleTwoDataLines {
+                        assert_eq!(unit0.value(), 1);
+                        assert_eq!(unit1.value(), 3);
+                    } else {
+                        assert_eq!(unit0.value(), 0);
+                        assert_eq!(unit1.value(), 4);
+                    }
                 }
             }
         }
@@ -3135,7 +3237,7 @@ mod qspi_dma {
         for command_data_mode in COMMAND_DATA_MODES {
             unit0.clear();
             unit1.clear();
-            spi = transfer_write_cpu(spi, &tx_buf, write, command_data_mode);
+            spi = transfer_write_cpu(spi, &tx_buf, write, command_data_mode, 0);
             assert_eq!(unit0.value() + unit1.value(), (BUFFER_SIZE + 4) as _);
 
             if data_on_multiple_pins {
@@ -3148,18 +3250,20 @@ mod qspi_dma {
                 }
             }
 
-            unit0.clear();
-            unit1.clear();
-            spi = transfer_write_cpu(spi, &[], write, command_data_mode);
-            assert_eq!(unit0.value() + unit1.value(), 4);
+            for dummy in [0, 4] {
+                unit0.clear();
+                unit1.clear();
+                spi = transfer_write_cpu(spi, &[], write, command_data_mode, dummy);
+                assert_eq!(unit0.value() + unit1.value(), 4);
 
-            if data_on_multiple_pins {
-                if command_data_mode == DataMode::SingleTwoDataLines {
-                    assert_eq!(unit0.value(), 1);
-                    assert_eq!(unit1.value(), 3);
-                } else {
-                    assert_eq!(unit0.value(), 0);
-                    assert_eq!(unit1.value(), 4);
+                if data_on_multiple_pins {
+                    if command_data_mode == DataMode::SingleTwoDataLines {
+                        assert_eq!(unit0.value(), 1);
+                        assert_eq!(unit1.value(), 3);
+                    } else {
+                        assert_eq!(unit0.value(), 0);
+                        assert_eq!(unit1.value(), 4);
+                    }
                 }
             }
         }

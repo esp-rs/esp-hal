@@ -924,10 +924,6 @@ impl<'d> Spi<'d, Async> {
     ///
     /// [`Error::Unsupported`] for unsupported combinations of command, address,
     /// dummy, and data modes.
-    #[cfg_attr(
-        esp32,
-        doc = "Dummy phase configuration is currently not supported, only value `0` is valid (see issue [#2240](https://github.com/esp-rs/esp-hal/issues/2240))."
-    )]
     #[instability::unstable]
     pub async fn half_duplex_write_async(
         &mut self,
@@ -1336,10 +1332,6 @@ where
     ///
     /// [`Error::Unsupported`] for unsupported combinations of command, address,
     /// dummy, and data modes.
-    #[cfg_attr(
-        esp32,
-        doc = "Dummy phase configuration is currently not supported, only value `0` is valid (see issue [#2240](https://github.com/esp-rs/esp-hal/issues/2240))."
-    )]
     #[instability::unstable]
     pub fn half_duplex_write(
         &mut self,

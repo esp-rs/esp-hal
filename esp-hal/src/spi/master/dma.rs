@@ -729,10 +729,11 @@ impl<'d> SpiDma<'d, Async> {
         let _clock = SpiClockGuard::new(self.spi.info());
 
         if buffer.is_empty() {
-            let tx_buffer = unsafe { NoBuffer(self.spi.dma_state().tx_buffer().prepare()) };
-            self.half_duplex_write_dma_async(data_mode, cmd, address, dummy, 0, tx_buffer)
-                .await?;
-            return Ok(());
+            self.dma_driver().disable_dma();
+            return self
+                .driver()
+                .half_duplex_write_async(data_mode, cmd, address, dummy, buffer)
+                .await;
         }
 
         // Transfers below the configured threshold can skip the DMA setup cost entirely.
@@ -1109,27 +1110,28 @@ where
         dummy: u8,
     ) -> Result<(), Error> {
         if dummy > 0 {
-            // FIXME: https://github.com/esp-rs/esp-hal/issues/2240
-            error!("Dummy bits are not supported when there is no data to write");
-            return Err(Error::Unsupported);
+            // Send the emulated address via CPU FIFO while holding CS, then start the
+            // trailing dummy phase non-blocking so `SpiDmaTransfer` tracks its completion.
+            self.dma_driver().disable_dma();
+            self.driver().start_emulated_address(cmd, address, true)?;
+            self.driver().flush()?;
+            self.driver().start_trailing_dummy(dummy);
+            self.dma_driver().state.rx_transfer_in_progress.set(false);
+            self.dma_driver().state.tx_transfer_in_progress.set(false);
+            return Ok(());
         }
 
+        let (addr_bytes, bytes_to_write) = super::low_level::encode_address_bytes(address);
         let buffer = unsafe { self.dma_driver().tx_buffer() };
-
-        let bytes_to_write = address.width().div_ceil(8);
-        // The address register is read in big-endian order,
-        // we have to prepare the emulated write in the same way.
-        let addr_bytes = address.value().to_be_bytes();
-        let addr_bytes = &addr_bytes[4 - bytes_to_write..][..bytes_to_write];
-        buffer.fill(addr_bytes);
+        buffer.fill(&addr_bytes[4 - bytes_to_write..]);
 
         self.driver().setup_half_duplex(
             true,
             cmd,
             Address::None,
             false,
-            dummy,
-            bytes_to_write == 0,
+            0,
+            false,
             address.mode(),
         )?;
 
@@ -1386,12 +1388,8 @@ aligned, otherwise the driver requires copying the entire buffer."
         buffer: &mut impl DmaTxBuffer,
     ) -> Result<(), Error> {
         #[cfg(all(spi_master_version = "1", spi_address_workaround))]
-        {
-            // On the ESP32, if we don't have data, the address is always sent
-            // on a single line, regardless of its data mode.
-            if bytes_to_write == 0 && address.mode() != DataMode::SingleTwoDataLines {
-                return unsafe { self.set_up_address_workaround(cmd, address, dummy) };
-            }
+        if super::low_level::needs_address_workaround(address, bytes_to_write) {
+            return unsafe { self.set_up_address_workaround(cmd, address, dummy) };
         }
 
         self.driver().setup_half_duplex(
