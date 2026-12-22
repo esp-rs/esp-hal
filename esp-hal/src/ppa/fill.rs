@@ -61,30 +61,25 @@
 use core::marker::PhantomData;
 
 use super::{
+    BLEND_RX_TRIGGER,
     Descriptor,
+    DescriptorMode,
     Error,
+    FormatSpec,
     Offset,
     PpaPeripheral,
     Size,
-    buffer_len,
+    configure_dma_channels,
     validate_output_memory,
     validate_region,
+    wait_blend_transfer,
 };
 use crate::{
     Blocking,
     DriverMode,
-    dma2d::{
-        AnyDma2dRxChannel,
-        BURST_128_BYTES,
-        Channels,
-        MACRO_BLOCK_NONE,
-        invalidate,
-        writeback,
-    },
-    peripherals::{DMA2D, PPA},
+    dma2d::{AnyDma2dRxChannel, Channels, invalidate, writeback},
+    peripherals::PPA,
 };
-
-const BLEND_RX_TRIGGER: u8 = 2;
 
 /// Pixel format and constant color value for a PPA fill operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -133,46 +128,23 @@ impl Color {
     /// Returns the number of bits per pixel.
     #[instability::unstable]
     pub fn bits_per_pixel(self) -> usize {
-        match self {
-            Self::Gray8(_) => 8,
-            Self::Rgb565(_) | Self::Uyvy422 { .. } => 16,
-            Self::Rgb888 { .. } => 24,
-            Self::Argb8888 { .. } => 32,
-        }
+        self.spec().bits_per_pixel
     }
 
     /// Returns the minimum buffer length in bytes for an image of `size`, or `None` if the
     /// dimensions do not satisfy the format's alignment requirements or the length overflows.
     #[instability::unstable]
     pub fn buffer_len(self, size: Size) -> Option<usize> {
-        buffer_len(size, self.bits_per_pixel(), self.alignment())
+        self.spec().buffer_len(size)
     }
 
-    fn alignment(self) -> (usize, usize) {
+    const fn spec(self) -> FormatSpec {
         match self {
-            Self::Uyvy422 { .. } => (2, 1),
-            Self::Argb8888 { .. } | Self::Rgb888 { .. } | Self::Rgb565(_) | Self::Gray8(_) => {
-                (1, 1)
-            }
-        }
-    }
-
-    fn dma_pixel_size(self) -> u32 {
-        match self {
-            Self::Gray8(_) => 1,
-            Self::Rgb565(_) | Self::Uyvy422 { .. } => 3,
-            Self::Rgb888 { .. } => 4,
-            Self::Argb8888 { .. } => 5,
-        }
-    }
-
-    fn color_mode(self) -> u8 {
-        match self {
-            Self::Argb8888 { .. } => 0,
-            Self::Rgb888 { .. } => 1,
-            Self::Rgb565(_) => 2,
-            Self::Uyvy422 { .. } => 9,
-            Self::Gray8(_) => 12,
+            Self::Argb8888 { .. } => FormatSpec::ARGB8888,
+            Self::Rgb888 { .. } => FormatSpec::RGB888,
+            Self::Rgb565(_) => FormatSpec::RGB565,
+            Self::Uyvy422 { .. } => FormatSpec::UYVY422,
+            Self::Gray8(_) => FormatSpec::GRAY8,
         }
     }
 
@@ -257,13 +229,13 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
     /// The destination contents are unspecified after a hardware error.
     #[instability::unstable]
     pub fn run(&mut self, output: Output<'_>, color: Color) -> Result<(), Error> {
+        let spec = color.spec();
         validate_region(
             output.size,
             output.fill_size,
             output.offset,
             output.data.len(),
-            color.bits_per_pixel(),
-            color.alignment(),
+            spec,
         )?;
         validate_output_memory(output.data)?;
 
@@ -272,24 +244,16 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
             output.size,
             output.fill_size,
             output.offset,
-            color.dma_pixel_size(),
+            spec.dma_pixel_size,
         );
         self.reset_for_transfer();
 
-        let dma = DMA2D::regs();
-        let ([], rx_channel) = self.channels.indices();
         self.channels.connect([], BLEND_RX_TRIGGER);
-        dma.in_conf0_ch(rx_channel).modify(|_, w| unsafe {
-            w.in_dscr_port_en_ch().clear_bit();
-            w.in_page_bound_en_ch().set_bit();
-            w.in_mem_burst_length_ch().bits(BURST_128_BYTES);
-            w.in_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
-            w.indscr_burst_en_ch().set_bit()
-        });
+        configure_dma_channels(&mut self.channels, DescriptorMode::Block);
 
         let ppa = self.ppa.regs();
         ppa.blend_color_mode()
-            .write(|w| unsafe { w.blend_tx_cm().bits(color.color_mode()) });
+            .write(|w| unsafe { w.blend_tx_cm().bits(spec.color_mode) });
         ppa.blend_fix_pixel()
             .write(|w| unsafe { w.blend_tx_fix_pixel().bits(color.fixed_pixel()) });
         ppa.blend_tx_size().write(|w| unsafe {
@@ -310,7 +274,7 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
         // write.
         ppa.blend_trans_mode().modify(|_, w| w.update().set_bit());
 
-        let result = self.wait_for_completion();
+        let result = wait_blend_transfer(&self.ppa, &self.channels);
         self.channels.reset();
         if result.is_err() {
             self.ppa.reset();
@@ -323,36 +287,6 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
 
     fn reset_for_transfer(&mut self) {
         self.channels.reset();
-        let ppa = self.ppa.regs();
-        ppa.blend_trans_mode()
-            .modify(|_, w| w.blend_rst().set_bit());
-        ppa.blend_trans_mode()
-            .modify(|_, w| w.blend_rst().clear_bit());
-    }
-
-    fn wait_for_completion(&self) -> Result<(), Error> {
-        let dma = DMA2D::regs();
-        let ([], rx_channel) = self.channels.indices();
-        let ppa = self.ppa.regs();
-        loop {
-            let rx_status = dma.in_int_raw_ch(rx_channel).read();
-            let blend_status = ppa.blend_st().read().bits();
-            if rx_status.in_dscr_err_ch_int_raw().bit()
-                || rx_status.in_err_eof_ch_int_raw().bit()
-                || rx_status.in_dscr_empty_ch_int_raw().bit()
-                || blend_status != 0
-            {
-                debug!(
-                    "PPA fill failed: DMA RX={:#x}, PPA={:#x}",
-                    rx_status.bits(),
-                    blend_status,
-                );
-                return Err(Error::Hardware);
-            }
-            if rx_status.in_suc_eof_ch_int_raw().bit() {
-                return Ok(());
-            }
-            core::hint::spin_loop();
-        }
+        self.ppa.reset_blend_engine();
     }
 }

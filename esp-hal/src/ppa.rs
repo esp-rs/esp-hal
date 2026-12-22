@@ -13,8 +13,9 @@
 
 use crate::{
     dma::aligned::{region_dma_alignment, region_needs_cache_op},
+    dma2d::{BURST_128_BYTES, Channels, MACRO_BLOCK_NONE},
     pac::ppa::RegisterBlock,
-    peripherals::PPA,
+    peripherals::{DMA2D, PPA},
     soc::{is_slice_in_dram, is_slice_in_psram},
     system::{GenericPeripheralGuard, Peripheral, PeripheralClockControl},
 };
@@ -23,6 +24,7 @@ pub mod fill;
 pub mod srm;
 
 const MAX_DIMENSION: usize = 0x3fff;
+const BLEND_RX_TRIGGER: u8 = 2;
 
 /// Image dimensions in pixels.
 ///
@@ -55,6 +57,93 @@ pub struct Offset {
     pub x: usize,
     /// Vertical offset in pixels.
     pub y: usize,
+}
+
+/// YUV color value range.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+#[instability::unstable]
+pub enum ColorRange {
+    /// Limited (narrow) range: Y in `16..=235`, U and V in `16..=240`.
+    #[default]
+    Limited,
+    /// Full range: Y, U, and V in `0..=255`.
+    Full,
+}
+
+/// YUV color conversion standard.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+#[instability::unstable]
+pub enum ColorStandard {
+    /// ITU-R BT.601.
+    #[default]
+    Bt601,
+    /// ITU-R BT.709.
+    Bt709,
+}
+
+/// Alpha channel update mode applied to an input image.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+#[instability::unstable]
+pub enum AlphaUpdate {
+    /// Keeps the input alpha channel unchanged.
+    #[default]
+    Preserve,
+    /// Replaces every pixel's alpha channel with a fixed value.
+    Replace(u8),
+    /// Scales every pixel's alpha channel by `factor / 256`.
+    ///
+    /// A factor of `0` sets every pixel's alpha to `0` (fully transparent).
+    Scale(u8),
+    /// Inverts every pixel's alpha channel (`255 - alpha`).
+    Invert,
+}
+
+impl AlphaUpdate {
+    fn reg_fields(self) -> (u8, u8, bool) {
+        match self {
+            Self::Preserve => (0, 0, false),
+            Self::Replace(value) => (1, value, false),
+            Self::Scale(factor) => (2, factor, false),
+            Self::Invert => (0, 0, true),
+        }
+    }
+}
+
+/// RGB-to-grayscale conversion weights.
+///
+/// The hardware computes `(r * R + g * G + b * B) >> 8`. The three weights must sum to `256`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub struct Rgb2Gray {
+    /// Red channel weight.
+    pub r: u8,
+    /// Green channel weight.
+    pub g: u8,
+    /// Blue channel weight.
+    pub b: u8,
+}
+
+impl Default for Rgb2Gray {
+    fn default() -> Self {
+        Self {
+            r: 85,
+            g: 86,
+            b: 85,
+        }
+    }
+}
+
+impl Rgb2Gray {
+    fn is_valid(self) -> bool {
+        self.r as u16 + self.g as u16 + self.b as u16 == 256
+    }
 }
 
 /// Errors returned by PPA operations.
@@ -98,6 +187,172 @@ impl core::fmt::Display for Error {
     }
 }
 
+/// Hardware pixel format metadata shared by PPA engines.
+#[derive(Clone, Copy)]
+struct FormatSpec {
+    bits_per_pixel: usize,
+    dma_pixel_size: u32,
+    color_mode: u8,
+    yuv422_byte_order: u8,
+    alignment: (usize, usize),
+    byte_swap_supported: bool,
+    rgb_swap_supported: bool,
+}
+
+impl FormatSpec {
+    const ARGB8888: Self = Self {
+        bits_per_pixel: 32,
+        dma_pixel_size: 5,
+        color_mode: 0,
+        yuv422_byte_order: 0,
+        alignment: (1, 1),
+        byte_swap_supported: true,
+        rgb_swap_supported: true,
+    };
+    const RGB888: Self = Self {
+        bits_per_pixel: 24,
+        dma_pixel_size: 4,
+        color_mode: 1,
+        yuv422_byte_order: 0,
+        alignment: (1, 1),
+        byte_swap_supported: false,
+        rgb_swap_supported: true,
+    };
+    const RGB565: Self = Self {
+        bits_per_pixel: 16,
+        dma_pixel_size: 3,
+        color_mode: 2,
+        yuv422_byte_order: 0,
+        alignment: (1, 1),
+        byte_swap_supported: true,
+        rgb_swap_supported: true,
+    };
+    const YUV420: Self = Self {
+        bits_per_pixel: 12,
+        dma_pixel_size: 2,
+        color_mode: 8,
+        yuv422_byte_order: 0,
+        alignment: (2, 2),
+        byte_swap_supported: false,
+        rgb_swap_supported: false,
+    };
+    const GRAY8: Self = Self {
+        bits_per_pixel: 8,
+        dma_pixel_size: 1,
+        color_mode: 12,
+        yuv422_byte_order: 0,
+        alignment: (1, 1),
+        byte_swap_supported: false,
+        rgb_swap_supported: false,
+    };
+    const UYVY422: Self = Self::yuv422(0);
+    const VYUY422: Self = Self::yuv422(1);
+    const YUYV422: Self = Self::yuv422(2);
+    const YVYU422: Self = Self::yuv422(3);
+
+    const fn yuv422(yuv422_byte_order: u8) -> Self {
+        Self {
+            bits_per_pixel: 16,
+            dma_pixel_size: 3,
+            color_mode: 9,
+            yuv422_byte_order,
+            alignment: (2, 1),
+            byte_swap_supported: false,
+            rgb_swap_supported: false,
+        }
+    }
+
+    fn buffer_len(self, size: Size) -> Option<usize> {
+        let (align_x, align_y) = self.alignment;
+        if !size.width.is_multiple_of(align_x) || !size.height.is_multiple_of(align_y) {
+            return None;
+        }
+        let bits = u64::try_from(size.width)
+            .ok()?
+            .checked_mul(u64::try_from(size.height).ok()?)?
+            .checked_mul(u64::try_from(self.bits_per_pixel).ok()?)?;
+        if !bits.is_multiple_of(8) {
+            return None;
+        }
+        usize::try_from(bits / 8).ok()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DescriptorMode {
+    Block,
+    Port,
+}
+
+fn configure_dma_channels<const TX: usize>(channels: &mut Channels<'_, TX>, mode: DescriptorMode) {
+    let dma = DMA2D::regs();
+    let (tx_channels, rx_channel) = channels.indices();
+    let dscr_port = matches!(mode, DescriptorMode::Port);
+    for tx_channel in tx_channels {
+        dma.out_conf0_ch(tx_channel).modify(|_, w| unsafe {
+            w.out_dscr_port_en_ch().bit(dscr_port);
+            w.out_page_bound_en_ch().set_bit();
+            w.out_mem_burst_length_ch().bits(BURST_128_BYTES);
+            w.out_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
+            w.outdscr_burst_en_ch().set_bit()
+        });
+    }
+    dma.in_conf0_ch(rx_channel).modify(|_, w| unsafe {
+        w.in_dscr_port_en_ch().bit(dscr_port);
+        w.in_page_bound_en_ch().set_bit();
+        w.in_mem_burst_length_ch().bits(BURST_128_BYTES);
+        w.in_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
+        w.indscr_burst_en_ch().set_bit()
+    });
+}
+
+fn wait_blend_transfer<const TX: usize>(
+    ppa: &PpaPeripheral<'_>,
+    channels: &Channels<'_, TX>,
+) -> Result<(), Error> {
+    let dma = DMA2D::regs();
+    let (tx_channels, rx_channel) = channels.indices();
+    let ppa = ppa.regs();
+    loop {
+        let rx_status = dma.in_int_raw_ch(rx_channel).read();
+        let blend_status = ppa.blend_st().read().bits();
+        let tx_error = tx_channels.into_iter().find_map(|tx_channel| {
+            let status = dma.out_int_raw_ch(tx_channel).read();
+            status
+                .out_dscr_err_ch_int_raw()
+                .bit()
+                .then_some((tx_channel, status.bits()))
+        });
+        if rx_status.in_dscr_err_ch_int_raw().bit()
+            || rx_status.in_err_eof_ch_int_raw().bit()
+            || rx_status.in_dscr_empty_ch_int_raw().bit()
+            || tx_error.is_some()
+            || blend_status != 0
+        {
+            if let Some((tx_channel, tx_bits)) = tx_error {
+                debug!(
+                    "PPA blend engine failed: DMA RX={:#x}, DMA TX{}={:#x}, PPA={:#x}",
+                    rx_status.bits(),
+                    tx_channel,
+                    tx_bits,
+                    blend_status,
+                );
+            } else {
+                debug!(
+                    "PPA blend engine failed: DMA RX={:#x}, PPA={:#x}",
+                    rx_status.bits(),
+                    blend_status,
+                );
+            }
+            return Err(Error::Hardware);
+        }
+        if rx_status.in_suc_eof_ch_int_raw().bit() {
+            return Ok(());
+        }
+        core::hint::spin_loop();
+    }
+}
+
 fn fits_in_image(image: Size, block: Size, offset: Offset) -> bool {
     offset.x <= image.width
         && offset.y <= image.height
@@ -105,37 +360,21 @@ fn fits_in_image(image: Size, block: Size, offset: Offset) -> bool {
         && block.height <= image.height - offset.y
 }
 
-fn buffer_len(size: Size, bits_per_pixel: usize, alignment: (usize, usize)) -> Option<usize> {
-    let (align_x, align_y) = alignment;
-    if !size.width.is_multiple_of(align_x) || !size.height.is_multiple_of(align_y) {
-        return None;
-    }
-    let bits = u64::try_from(size.width)
-        .ok()?
-        .checked_mul(u64::try_from(size.height).ok()?)?
-        .checked_mul(u64::try_from(bits_per_pixel).ok()?)?;
-    if !bits.is_multiple_of(8) {
-        return None;
-    }
-    usize::try_from(bits / 8).ok()
-}
-
 fn validate_region(
     image: Size,
     block: Size,
     offset: Offset,
     data_len: usize,
-    bits_per_pixel: usize,
-    alignment: (usize, usize),
+    spec: FormatSpec,
 ) -> Result<(), Error> {
-    let (align_x, align_y) = alignment;
+    let (align_x, align_y) = spec.alignment;
     if !image.is_valid(MAX_DIMENSION)
         || !block.is_valid(MAX_DIMENSION)
         || !fits_in_image(image, block, offset)
     {
         return Err(Error::InvalidSize);
     }
-    let required = buffer_len(image, bits_per_pixel, alignment).ok_or(Error::InvalidSize)?;
+    let required = spec.buffer_len(image).ok_or(Error::InvalidSize)?;
     if data_len < required {
         return Err(Error::InvalidSize);
     }
@@ -193,6 +432,22 @@ impl<'d> PpaPeripheral<'d> {
 
     fn reset(&mut self) {
         PeripheralClockControl::reset(Peripheral::Ppa);
+    }
+
+    fn set_rgb2gray(&mut self, weights: Rgb2Gray) {
+        self.regs().rgb2gray().write(|w| unsafe {
+            w.r().bits(weights.r);
+            w.g().bits(weights.g);
+            w.b().bits(weights.b)
+        });
+    }
+
+    fn reset_blend_engine(&mut self) {
+        let ppa = self.regs();
+        ppa.blend_trans_mode()
+            .modify(|_, w| w.blend_rst().set_bit());
+        ppa.blend_trans_mode()
+            .modify(|_, w| w.blend_rst().clear_bit());
     }
 }
 
