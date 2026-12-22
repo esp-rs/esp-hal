@@ -226,7 +226,13 @@ fn read_tx_pwr_table() -> [i8; TX_PWR_TABLE_LEN] {
 
     let mut length = 0u8;
     let ptr = unsafe { bt_bb_get_tx_pwr_table(&mut length) };
-    assert!(!ptr.is_null() && usize::from(length) == TX_PWR_TABLE_LEN);
+    assert!(
+        !ptr.is_null() && usize::from(length) == TX_PWR_TABLE_LEN,
+        "bt_bb_get_tx_pwr_table returned invalid table (null={}, length={}, expected={})",
+        ptr.is_null(),
+        length,
+        TX_PWR_TABLE_LEN,
+    );
 
     let mut table = [0i8; TX_PWR_TABLE_LEN];
     // SAFETY: `bt_bb_get_tx_pwr_table` returned a non-null pointer to `TX_PWR_TABLE_LEN`
