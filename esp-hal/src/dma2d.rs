@@ -1,7 +1,7 @@
 //! DMA2D transmit and receive channels.
 //!
-//! Drivers take one transmit and one receive channel singleton. Disjoint
-//! channel pairs can use the controller concurrently.
+//! Drivers take the transmit and receive channel singletons they need. Disjoint
+//! channel sets can use the controller concurrently.
 
 use core::sync::atomic::{Ordering, compiler_fence};
 
@@ -102,6 +102,82 @@ const YUV444_TO_RGB888_BT709: [u32; 6] = pack_csc_matrix([
     [298, 541, 0, -73918],
 ]);
 
+fn reset_channels(tx_channels: &[usize], rx: usize) {
+    let dma = DMA2D::regs();
+    for &tx in tx_channels {
+        dma.out_link_conf_ch(tx)
+            .modify(|_, w| w.outlink_stop_ch().set_bit());
+        dma.out_conf0_ch(tx)
+            .modify(|_, w| w.out_cmd_disable_ch().set_bit());
+    }
+    dma.in_link_conf_ch(rx)
+        .modify(|_, w| w.inlink_stop_ch().set_bit());
+    dma.in_conf0_ch(rx)
+        .modify(|_, w| w.in_cmd_disable_ch().set_bit());
+
+    // Wait for outstanding AXI transactions before pulsing any channel reset.
+    // See <https://github.com/espressif/esp-idf/blob/0e6b480f858c69862ffb6001d96e9eef74599a6e/components/esp_hal_dma/dma2d_hal.c#L17-L31>.
+    for &tx in tx_channels {
+        while !dma.out_state_ch(tx).read().out_reset_avail_ch().bit() {
+            core::hint::spin_loop();
+        }
+    }
+    while !dma.in_state_ch(rx).read().in_reset_avail_ch().bit() {
+        core::hint::spin_loop();
+    }
+
+    for &tx in tx_channels {
+        dma.out_conf0_ch(tx).modify(|_, w| w.out_rst_ch().set_bit());
+        dma.out_conf0_ch(tx)
+            .modify(|_, w| w.out_rst_ch().clear_bit());
+        dma.out_conf0_ch(tx).reset();
+        dma.out_color_convert_ch(tx).reset();
+        dma.out_scramble_ch(tx).reset();
+        // Disconnect the trigger before another channel can bind to the peripheral.
+        dma.out_peri_sel_ch(tx).reset();
+        dma.out_int_clr_ch(tx)
+            .write(|w| unsafe { w.bits(u32::MAX) });
+    }
+    dma.in_conf0_ch(rx).modify(|_, w| w.in_rst_ch().set_bit());
+    dma.in_conf0_ch(rx).modify(|_, w| w.in_rst_ch().clear_bit());
+    dma.in_conf0_ch(rx).reset();
+    // Disconnect the trigger before another channel can bind to the peripheral.
+    dma.in_peri_sel_ch(rx).reset();
+    dma.in_int_clr_ch(rx).write(|w| unsafe { w.bits(u32::MAX) });
+}
+
+/// # Safety
+///
+/// All channels must be idle. Their descriptors and buffers must be ready for DMA and remain valid
+/// until the channels stop accessing them.
+#[inline]
+unsafe fn start_channels(tx_channels: &[(usize, u32)], rx: (usize, u32)) {
+    let dma = DMA2D::regs();
+    compiler_fence(Ordering::SeqCst);
+    for &(tx, address) in tx_channels {
+        dma.out_link_addr_ch(tx)
+            .write(|w| unsafe { w.outlink_addr_ch().bits(address) });
+    }
+    dma.in_link_addr_ch(rx.0)
+        .write(|w| unsafe { w.inlink_addr_ch().bits(rx.1) });
+    for &(tx, _) in tx_channels {
+        dma.out_link_conf_ch(tx)
+            .modify(|_, w| w.outlink_start_ch().set_bit());
+    }
+    dma.in_link_conf_ch(rx.0)
+        .modify(|_, w| w.inlink_start_ch().set_bit());
+}
+
+fn connect_channels(tx_channels: &[(usize, u8)], rx: (usize, u8)) {
+    let dma = DMA2D::regs();
+    for &(tx, trigger) in tx_channels {
+        dma.out_peri_sel_ch(tx)
+            .modify(|_, w| unsafe { w.out_peri_sel_ch().bits(trigger) });
+    }
+    dma.in_peri_sel_ch(rx.0)
+        .modify(|_, w| unsafe { w.in_peri_sel_ch().bits(rx.1) });
+}
+
 #[derive(Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) struct Channels<'d> {
@@ -128,37 +204,7 @@ impl<'d> Channels<'d> {
 
     pub(crate) fn reset(&mut self) {
         let (tx, rx) = self.indices();
-        let dma = DMA2D::regs();
-        dma.out_link_conf_ch(tx)
-            .modify(|_, w| w.outlink_stop_ch().set_bit());
-        dma.in_link_conf_ch(rx)
-            .modify(|_, w| w.inlink_stop_ch().set_bit());
-        dma.out_conf0_ch(tx)
-            .modify(|_, w| w.out_cmd_disable_ch().set_bit());
-        dma.in_conf0_ch(rx)
-            .modify(|_, w| w.in_cmd_disable_ch().set_bit());
-        // Wait for outstanding AXI transactions before pulsing either channel reset.
-        // See <https://github.com/espressif/esp-idf/blob/0e6b480f858c69862ffb6001d96e9eef74599a6e/components/esp_hal_dma/dma2d_hal.c#L17-L31>.
-        while !dma.out_state_ch(tx).read().out_reset_avail_ch().bit()
-            || !dma.in_state_ch(rx).read().in_reset_avail_ch().bit()
-        {
-            core::hint::spin_loop();
-        }
-        dma.out_conf0_ch(tx).modify(|_, w| w.out_rst_ch().set_bit());
-        dma.in_conf0_ch(rx).modify(|_, w| w.in_rst_ch().set_bit());
-        dma.out_conf0_ch(tx)
-            .modify(|_, w| w.out_rst_ch().clear_bit());
-        dma.in_conf0_ch(rx).modify(|_, w| w.in_rst_ch().clear_bit());
-        dma.out_conf0_ch(tx).reset();
-        dma.in_conf0_ch(rx).reset();
-        dma.out_color_convert_ch(tx).reset();
-        dma.out_scramble_ch(tx).reset();
-        // Disconnect the trigger before another pair can bind to the peripheral.
-        dma.out_peri_sel_ch(tx).reset();
-        dma.in_peri_sel_ch(rx).reset();
-        dma.out_int_clr_ch(tx)
-            .write(|w| unsafe { w.bits(u32::MAX) });
-        dma.in_int_clr_ch(rx).write(|w| unsafe { w.bits(u32::MAX) });
+        reset_channels(&[tx], rx);
     }
 
     /// Configures the idle TX channel to swap the two bytes of each 16-bit pixel until reset.
@@ -211,25 +257,50 @@ impl<'d> Channels<'d> {
     #[inline]
     pub(crate) unsafe fn start(&mut self, tx_address: u32, rx_address: u32) {
         let (tx, rx) = self.indices();
-        let dma = DMA2D::regs();
-        compiler_fence(Ordering::SeqCst);
-        dma.out_link_addr_ch(tx)
-            .write(|w| unsafe { w.outlink_addr_ch().bits(tx_address) });
-        dma.in_link_addr_ch(rx)
-            .write(|w| unsafe { w.inlink_addr_ch().bits(rx_address) });
-        dma.out_link_conf_ch(tx)
-            .modify(|_, w| w.outlink_start_ch().set_bit());
-        dma.in_link_conf_ch(rx)
-            .modify(|_, w| w.inlink_start_ch().set_bit());
+        unsafe { start_channels(&[(tx, tx_address)], (rx, rx_address)) };
     }
 
     pub(crate) fn connect(&mut self, trigger: u8) {
         let (tx, rx) = self.indices();
-        let dma = DMA2D::regs();
-        dma.out_peri_sel_ch(tx)
-            .modify(|_, w| unsafe { w.out_peri_sel_ch().bits(trigger) });
-        dma.in_peri_sel_ch(rx)
-            .modify(|_, w| unsafe { w.in_peri_sel_ch().bits(trigger) });
+        connect_channels(&[(tx, trigger)], (rx, trigger));
+    }
+}
+
+/// A single DMA2D receive channel.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) struct RxChannel<'d> {
+    rx: AnyDma2dRxChannel<'d>,
+    _guard: GenericPeripheralGuard<{ Peripheral::Dma2d as u8 }>,
+}
+
+impl<'d> RxChannel<'d> {
+    pub(crate) fn new(rx: impl Into<AnyDma2dRxChannel<'d>>) -> Self {
+        Self {
+            rx: rx.into(),
+            _guard: GenericPeripheralGuard::new_with(init_dma2d),
+        }
+    }
+
+    pub(crate) fn index(&self) -> usize {
+        self.rx.index()
+    }
+
+    pub(crate) fn reset(&mut self) {
+        reset_channels(&[], self.index());
+    }
+
+    /// # Safety
+    ///
+    /// The channel must be idle. Its descriptor and buffer must be ready for DMA and remain valid
+    /// until the channel stops accessing them.
+    #[inline]
+    pub(crate) unsafe fn start(&mut self, rx_address: u32) {
+        unsafe { start_channels(&[], (self.index(), rx_address)) };
+    }
+
+    pub(crate) fn connect(&mut self, trigger: u8) {
+        connect_channels(&[], (self.index(), trigger));
     }
 }
 

@@ -32,7 +32,11 @@
 //!
 //! ```rust, no_run
 //! # {before_snippet}
-//! use esp_hal::ppa::srm::{Config, Input, Offset, Output, PixelFormat, Rotation, Size, Srm};
+//! use esp_hal::ppa::{
+//!     Offset,
+//!     Size,
+//!     srm::{Config, Input, Output, PixelFormat, Rotation, Srm},
+//! };
 //!
 //! let source = [0; 17 * 4 * 2];
 //! let mut destination = [0; 17 * 4 * 2];
@@ -65,10 +69,22 @@
 
 use core::marker::PhantomData;
 
+use super::{
+    Descriptor,
+    Error,
+    MAX_DIMENSION,
+    Offset,
+    PpaPeripheral,
+    Size,
+    buffer_len,
+    fits_in_image,
+    validate_memory_region,
+    validate_output_memory,
+    validate_region,
+};
 use crate::{
     Blocking,
     DriverMode,
-    dma::aligned::{region_dma_alignment, region_needs_cache_op},
     dma2d::{
         AnyDma2dRxChannel,
         AnyDma2dTxChannel,
@@ -80,11 +96,8 @@ use crate::{
         writeback,
     },
     peripherals::{DMA2D, PPA},
-    soc::{is_slice_in_dram, is_slice_in_psram},
-    system::{GenericPeripheralGuard, Peripheral, PeripheralClockControl},
 };
 
-const MAX_DIMENSION: usize = 0x3fff;
 // SRM output dimensions are limited to 13 bits.
 const MAX_SRM_DIMENSION: usize = 0x1fff;
 const SRM_TRIGGER: u8 = 1;
@@ -92,39 +105,6 @@ const OUTPUT_BLOCK_SIZE: Size = Size {
     width: 2,
     height: 2,
 };
-
-/// Image dimensions in pixels.
-///
-/// Both dimensions must be nonzero and no greater than `0x3fff`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[instability::unstable]
-pub struct Size {
-    /// Width in pixels.
-    pub width: usize,
-    /// Height in pixels.
-    pub height: usize,
-}
-
-impl Size {
-    fn is_valid(self, max_dimension: usize) -> bool {
-        self.width != 0
-            && self.height != 0
-            && self.width <= max_dimension
-            && self.height <= max_dimension
-    }
-}
-
-/// Position within an image, in pixels.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[instability::unstable]
-pub struct Offset {
-    /// Horizontal offset in pixels.
-    pub x: usize,
-    /// Vertical offset in pixels.
-    pub y: usize,
-}
 
 /// YUV color value range.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -268,18 +248,7 @@ impl PixelFormat {
     #[instability::unstable]
     pub fn buffer_len(self, size: Size) -> Option<usize> {
         let info = self.info();
-        let (align_x, align_y) = info.alignment;
-        if !size.width.is_multiple_of(align_x) || !size.height.is_multiple_of(align_y) {
-            return None;
-        }
-        let bits = size
-            .width
-            .checked_mul(size.height)?
-            .checked_mul(info.bits_per_pixel)?;
-        if !bits.is_multiple_of(8) {
-            return None;
-        }
-        Some(bits / 8)
+        buffer_len(size, info.bits_per_pixel, info.alignment)
     }
 
     const fn info(self) -> FormatInfo {
@@ -545,47 +514,6 @@ pub struct Output<'a> {
     pub offset: Offset,
 }
 
-/// Errors returned by the PPA SRM operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[non_exhaustive]
-#[instability::unstable]
-pub enum Error {
-    /// Invalid image dimensions, offset, region, or buffer length.
-    InvalidSize,
-    /// A scaling factor is outside the supported range or is NaN.
-    InvalidScale,
-    /// An unsupported format, swap, color conversion, or grayscale weight configuration.
-    InvalidConfig,
-    /// A destination address or length does not meet the [buffer requirements][self].
-    UnalignedBuffer,
-    /// A buffer is outside internal RAM or initialized PSRAM.
-    UnsupportedMemoryRegion,
-    /// A 2D-DMA or PPA operation error.
-    Hardware,
-}
-
-impl core::error::Error for Error {}
-
-impl core::fmt::Display for Error {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::InvalidSize => {
-                f.write_str("invalid image dimensions, offset, region, or buffer length")
-            }
-            Self::InvalidScale => f.write_str("invalid scaling factor"),
-            Self::InvalidConfig => f.write_str("invalid SRM configuration"),
-            Self::UnalignedBuffer => {
-                f.write_str("destination address or length is not cache-line aligned")
-            }
-            Self::UnsupportedMemoryRegion => {
-                f.write_str("image buffer is outside internal RAM or initialized PSRAM")
-            }
-            Self::Hardware => f.write_str("SRM hardware error"),
-        }
-    }
-}
-
 /// PPA SRM driver.
 ///
 /// The driver owns the PPA and one DMA2D channel in each direction.
@@ -593,10 +521,8 @@ impl core::fmt::Display for Error {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
 pub struct Srm<'d, Dm: DriverMode> {
-    _ppa: PPA<'d>,
-    _memory: MemoryPower,
+    ppa: PpaPeripheral<'d>,
     channels: Channels<'d>,
-    _ppa_guard: GenericPeripheralGuard<{ Peripheral::Ppa as u8 }>,
     _mode: PhantomData<Dm>,
 }
 
@@ -609,12 +535,9 @@ impl<'d> Srm<'d, Blocking> {
         rx: impl Into<AnyDma2dRxChannel<'d>>,
     ) -> Self {
         let channels = Channels::new(tx, rx);
-        let ppa_guard = GenericPeripheralGuard::new();
         Self {
-            _ppa: ppa,
-            _memory: MemoryPower::force_on(),
+            ppa: PpaPeripheral::new(ppa),
             channels,
-            _ppa_guard: ppa_guard,
             _mode: PhantomData,
         }
     }
@@ -647,28 +570,30 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
     ) -> Result<(), Error> {
         validate_config(input.format, output.format, &config)?;
         let (crop_size, scale_x, scale_y) = validate_geometry(&input, &output, &config)?;
-        validate_memory(input.data, output.data)?;
+        validate_memory_region(input.data)?;
+        validate_output_memory(output.data)?;
 
+        let input_info = input.format.info();
+        let output_info = output.format.info();
         let mut tx = Descriptor::new(
             input.data.as_ptr(),
             input.size,
             crop_size,
             config.crop_offset,
-            input.format,
+            input_info.dma_pixel_size,
         );
         let mut rx = Descriptor::new(
             output.data.as_mut_ptr(),
             output.size,
             OUTPUT_BLOCK_SIZE,
             output.offset,
-            output.format,
+            output_info.dma_pixel_size,
         );
-        let dma = DMA2D::regs();
-        let (tx_channel, rx_channel) = self.channels.indices();
-        let ppa = PPA::regs();
-
         self.reset_for_transfer();
 
+        let dma = DMA2D::regs();
+        let (tx_channel, rx_channel) = self.channels.indices();
+        let ppa = self.ppa.regs();
         self.channels.connect(SRM_TRIGGER);
         dma.out_conf0_ch(tx_channel).modify(|_, w| unsafe {
             w.out_dscr_port_en_ch().set_bit();
@@ -684,8 +609,6 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             w.in_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
             w.indscr_burst_en_ch().set_bit()
         });
-        let input_info = input.format.info();
-        let output_info = output.format.info();
         let (block_w, block_h) = input_info.input_block_size;
         dma.out_dscr_port_blk_ch(tx_channel).write(|w| unsafe {
             w.out_dscr_port_blk_h_ch().bits(block_w);
@@ -768,17 +691,17 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
         let result = self.wait_for_completion();
         self.channels.reset();
         if result.is_err() {
-            PeripheralClockControl::reset(Peripheral::Ppa);
+            self.ppa.reset();
         }
-        result?;
+        // RX can write the destination before reporting an error.
         // SAFETY: A cached destination covers whole cache lines because of the alignment check.
         unsafe { invalidate(output.data) };
-        Ok(())
+        result
     }
 
     fn reset_for_transfer(&mut self) {
         self.channels.reset();
-        let ppa = PPA::regs();
+        let ppa = self.ppa.regs();
         ppa.srm_scal_rotate()
             .modify(|_, w| w.scal_rotate_rst().set_bit());
         ppa.srm_scal_rotate()
@@ -788,7 +711,7 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
     fn wait_for_completion(&self) -> Result<(), Error> {
         let dma = DMA2D::regs();
         let (tx_channel, rx_channel) = self.channels.indices();
-        let ppa = PPA::regs();
+        let ppa = self.ppa.regs();
         loop {
             let rx_status = dma.in_int_raw_ch(rx_channel).read();
             let tx_status = dma.out_int_raw_ch(tx_channel).read();
@@ -811,15 +734,9 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             if rx_status.in_suc_eof_ch_int_raw().bit() {
                 return Ok(());
             }
+            core::hint::spin_loop();
         }
     }
-}
-
-fn fits_in_image(image: Size, block: Size, offset: Offset) -> bool {
-    offset.x <= image.width
-        && offset.y <= image.height
-        && block.width <= image.width - offset.x
-        && block.height <= image.height - offset.y
 }
 
 fn scale_q4(factor: f32) -> Result<u16, Error> {
@@ -855,34 +772,6 @@ fn validate_config(
     Ok(())
 }
 
-fn validate_region(
-    image: Size,
-    block: Size,
-    offset: Offset,
-    data_len: usize,
-    format: PixelFormat,
-) -> Result<(), Error> {
-    let (align_x, align_y) = format.info().alignment;
-    if !image.is_valid(MAX_DIMENSION)
-        || !block.is_valid(MAX_DIMENSION)
-        || !fits_in_image(image, block, offset)
-    {
-        return Err(Error::InvalidSize);
-    }
-    let required = format.buffer_len(image).ok_or(Error::InvalidSize)?;
-    if data_len < required {
-        return Err(Error::InvalidSize);
-    }
-    if !block.width.is_multiple_of(align_x)
-        || !offset.x.is_multiple_of(align_x)
-        || !block.height.is_multiple_of(align_y)
-        || !offset.y.is_multiple_of(align_y)
-    {
-        return Err(Error::InvalidSize);
-    }
-    Ok(())
-}
-
 fn validate_geometry(
     input: &Input<'_>,
     output: &Output<'_>,
@@ -890,38 +779,25 @@ fn validate_geometry(
 ) -> Result<(Size, u16, u16), Error> {
     let crop_size = config.crop_size.unwrap_or(input.size);
     let (transformed, scale_x, scale_y) = config.output_size_and_scale(input.size)?;
+    let input_info = input.format.info();
     validate_region(
         input.size,
         crop_size,
         config.crop_offset,
         input.data.len(),
-        input.format,
+        input_info.bits_per_pixel,
+        input_info.alignment,
     )?;
+    let output_info = output.format.info();
     validate_region(
         output.size,
         transformed,
         output.offset,
         output.data.len(),
-        output.format,
+        output_info.bits_per_pixel,
+        output_info.alignment,
     )?;
     Ok((crop_size, scale_x, scale_y))
-}
-
-fn validate_memory(input: &[u8], output: &[u8]) -> Result<(), Error> {
-    if !(is_slice_in_dram(input) || is_slice_in_psram(input))
-        || !(is_slice_in_dram(output) || is_slice_in_psram(output))
-    {
-        return Err(Error::UnsupportedMemoryRegion);
-    }
-    let output_address = output.as_ptr() as usize;
-    if region_needs_cache_op(output_address, output.len()) {
-        let alignment =
-            region_dma_alignment(output_address).ok_or(Error::UnsupportedMemoryRegion)?;
-        if !output_address.is_multiple_of(alignment) || !output.len().is_multiple_of(alignment) {
-            return Err(Error::UnalignedBuffer);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(esp32p4)]
@@ -956,83 +832,4 @@ fn needs_macro_block_order_bypass(
     // and <https://github.com/espressif/esp-idf/issues/19462>.
     (output_width > width_divisor || height > MACRO_BLOCK_HEIGHT)
         && last_bits <= DMA2D_FIFO_DEPTH_BITS
-}
-
-cfg_select! {
-    esp32s31 => {
-        use crate::peripherals::HP_SYS;
-
-        /// Forces the PPA memory on, and restores its low-power control when dropped.
-        #[derive(Debug)]
-        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-        struct MemoryPower {
-            force_ctrl: bool,
-            low_power: bool,
-        }
-
-        impl MemoryPower {
-            fn force_on() -> Self {
-                let memory = HP_SYS::regs().ppa_mem_lp_ctrl();
-                let previous = memory.read();
-                memory.modify(|_, w| {
-                    w.ppa_sprf_mem_force_ctrl().set_bit();
-                    w.ppa_sprf_mem_lp_en().clear_bit()
-                });
-                Self {
-                    force_ctrl: previous.ppa_sprf_mem_force_ctrl().bit(),
-                    low_power: previous.ppa_sprf_mem_lp_en().bit(),
-                }
-            }
-        }
-
-        impl Drop for MemoryPower {
-            fn drop(&mut self) {
-                HP_SYS::regs().ppa_mem_lp_ctrl().modify(|_, w| {
-                    w.ppa_sprf_mem_force_ctrl().bit(self.force_ctrl);
-                    w.ppa_sprf_mem_lp_en().bit(self.low_power)
-                });
-            }
-        }
-    }
-    _ => {
-        // The PPA memory has no software low-power control.
-        #[derive(Debug)]
-        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-        struct MemoryPower;
-
-        impl MemoryPower {
-            fn force_on() -> Self {
-                Self
-            }
-        }
-    }
-}
-
-// DMA2D uses 24-byte descriptors aligned to 8 bytes. Word 1 encodes the pixel size in bits 28–31.
-// See <https://github.com/espressif/esp-idf/blob/ce2100de51a4d9a372f26578fd2ee763ca4b1279/components/esp_hal_dma/include/hal/dma2d_types.h#L22-L76>.
-#[repr(C, align(8))]
-struct Descriptor([u32; 6]);
-
-impl Descriptor {
-    fn new(
-        buffer: *const u8,
-        picture: Size,
-        block: Size,
-        offset: Offset,
-        format: PixelFormat,
-    ) -> Self {
-        const DMA2D: u32 = 1 << 29;
-        const EOF: u32 = 1 << 30;
-        const OWNER: u32 = 1 << 31;
-        Self([
-            block.height as u32 | ((block.width as u32) << 14) | DMA2D | EOF | OWNER,
-            picture.height as u32
-                | ((picture.width as u32) << 14)
-                | (format.info().dma_pixel_size << 28),
-            offset.y as u32 | ((offset.x as u32) << 14),
-            buffer as u32,
-            0,
-            0,
-        ])
-    }
 }
