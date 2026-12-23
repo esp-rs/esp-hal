@@ -4,7 +4,13 @@ use alloc::vec;
 
 use allocator_api2::vec::Vec;
 use esp_alloc::DmaCompatibleExternalMemory;
-use esp_hal::jpeg::{EncodeConfig, Encoder, Error, PixelFormat, Subsampling};
+use esp_hal::jpeg::{
+    EncodeConfig,
+    EncodeError as JpegEncodeError,
+    EncodeFormat,
+    Encoder,
+    Subsampling,
+};
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 use zune_jpeg::{JpegDecoder, errors::DecodeErrors};
 
@@ -17,7 +23,7 @@ const QUALITY: u8 = 90;
 
 pub enum EncodeError {
     OutOfMemory,
-    Jpeg(Error),
+    Jpeg(JpegEncodeError),
 }
 
 impl core::fmt::Display for EncodeError {
@@ -37,7 +43,7 @@ pub fn encode(
         width: WIDTH as u16,
         height: HEIGHT as u16,
         quality: QUALITY,
-        input_format: PixelFormat::Rgb565Be,
+        input_format: EncodeFormat::Rgb565Be,
         subsampling: Subsampling::Yuv444,
     };
 
@@ -52,7 +58,7 @@ pub fn encode(
                 jpeg.truncate(size);
                 return Ok(jpeg);
             }
-            Err(Error::OutputTooSmall) => capacity *= 2,
+            Err(JpegEncodeError::OutputTooSmall) => capacity *= 2,
             Err(error) => return Err(EncodeError::Jpeg(error)),
         }
     }

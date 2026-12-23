@@ -8,7 +8,7 @@
 
 use allocator_api2::boxed::Box;
 use esp_alloc::ExternalMemory;
-use esp_hal::jpeg::{EncodeConfig, Encoder, Error, PixelFormat, Subsampling};
+use esp_hal::jpeg::{EncodeConfig, EncodeError, EncodeFormat, Encoder, Subsampling};
 use hil_test as _;
 
 const WIDTH: u16 = 33;
@@ -108,7 +108,7 @@ mod tests {
             width: WIDTH,
             height: HEIGHT,
             quality: 90,
-            input_format: PixelFormat::Rgb565Le,
+            input_format: EncodeFormat::Rgb565Le,
             subsampling: Subsampling::Yuv420,
         };
         // Exercise SRAM output with the smallest alignment.
@@ -126,7 +126,7 @@ mod tests {
         let mut encode = |output: &mut [u8]| jpeg.encode(psram_input, output, config);
         assert_eq!(
             encode(&mut output.0[..capacity - PSRAM_ALIGNMENT]),
-            Err(Error::OutputTooSmall)
+            Err(EncodeError::OutputTooSmall)
         );
         assert_eq!(encode(&mut output.0[..capacity]), Ok(size));
         assert!(jpeg_bytes == &output.0[..size]);
@@ -150,17 +150,17 @@ mod tests {
             width: WIDTH,
             height: HEIGHT,
             quality: 90,
-            input_format: PixelFormat::Gray8,
+            input_format: EncodeFormat::Gray8,
             subsampling: Subsampling::Yuv444,
         };
         assert_eq!(
             jpeg.encode(&input.0, &mut output.0, config),
-            Err(Error::UnsupportedFormat)
+            Err(EncodeError::UnsupportedFormat)
         );
         for (format, subsampling, components, factor) in [
-            (PixelFormat::Rgb565Le, Subsampling::Yuv444, 3, 0x11),
-            (PixelFormat::Gray8, Subsampling::Grayscale, 1, 0x11),
-            (PixelFormat::Rgb565Le, Subsampling::Yuv422, 3, 0x21),
+            (EncodeFormat::Rgb565Le, Subsampling::Yuv444, 3, 0x11),
+            (EncodeFormat::Gray8, Subsampling::Grayscale, 1, 0x11),
+            (EncodeFormat::Rgb565Le, Subsampling::Yuv422, 3, 0x21),
         ] {
             let config = EncodeConfig {
                 input_format: format,
@@ -214,8 +214,8 @@ mod tests {
         let mut reference = Buffer([0; 4096]);
         let mut output = Buffer([0; 4096]);
         for (little, big) in [
-            (PixelFormat::Rgb565Le, PixelFormat::Rgb565Be),
-            (PixelFormat::Bgr565Le, PixelFormat::Bgr565Be),
+            (EncodeFormat::Rgb565Le, EncodeFormat::Rgb565Be),
+            (EncodeFormat::Bgr565Le, EncodeFormat::Bgr565Be),
         ] {
             let config = EncodeConfig {
                 width: WIDTH,
@@ -253,7 +253,7 @@ mod tests {
             width: SIDE,
             height: SIDE,
             quality: 90,
-            input_format: PixelFormat::Yuv420Packed,
+            input_format: EncodeFormat::Yuv420Packed,
             subsampling: Subsampling::Yuv420,
         };
 
@@ -282,7 +282,7 @@ mod tests {
             &uyvy.0,
             &mut output.0,
             EncodeConfig {
-                input_format: PixelFormat::Uyvy422,
+                input_format: EncodeFormat::Uyvy422,
                 ..config
             },
         );
