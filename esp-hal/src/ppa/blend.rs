@@ -9,15 +9,18 @@
 //! ## Overview
 //!
 //! The pixel processing accelerator (PPA) blending engine composites a foreground image over a
-//! background image into a destination image using Porter-Duff source-over alpha blending and
-//! color space conversion.
+//! background image into a destination image using Porter-Duff source-over alpha blending,
+//! optional color keying, palette lookup (CLUT), alpha masks (`A4` and `A8`), and color space
+//! conversion.
 //!
 //! ## Configuration
 //!
 //! [`Background`], [`Foreground`], and [`Output`] describe the three image buffers and their
 //! offsets, and [`Blend::run`] takes the shared dimensions of the blended rectangle. [`Config`]
-//! configures channel or byte swaps, alpha updates, YUV color space parameters, and grayscale
-//! weights.
+//! configures channel or byte swaps, alpha updates, fixed foreground RGB color for alpha masks,
+//! color keying, YUV color space parameters, and grayscale weights. Indexed formats (`L4` and
+//! `L8`) require loading the corresponding palette first via [`Blend::set_background_clut`] or
+//! [`Blend::set_foreground_clut`].
 //!
 //! Image buffers must meet the following requirements:
 //!
@@ -118,6 +121,99 @@ use crate::{
 
 const BLEND_BG_TX_TRIGGER: u8 = 2;
 const BLEND_FG_TX_TRIGGER: u8 = 3;
+const MAX_CLUT_ENTRIES: usize = 256;
+
+/// 24-bit RGB color value.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub struct Rgb {
+    /// Red channel.
+    pub r: u8,
+    /// Green channel.
+    pub g: u8,
+    /// Blue channel.
+    pub b: u8,
+}
+
+/// 32-bit ARGB color value for CLUT palette entries.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub struct Argb {
+    /// Alpha channel.
+    pub a: u8,
+    /// Red channel.
+    pub r: u8,
+    /// Green channel.
+    pub g: u8,
+    /// Blue channel.
+    pub b: u8,
+}
+
+impl Argb {
+    const fn to_clut_word(self) -> u32 {
+        ((self.a as u32) << 24) | ((self.r as u32) << 16) | ((self.g as u32) << 8) | (self.b as u32)
+    }
+}
+
+/// Inclusive per-channel RGB threshold range for color keying.
+///
+/// Each channel of [`Self::low`] must be less than or equal to the corresponding channel of
+/// [`Self::high`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub struct ColorKeyRange {
+    /// Minimum RGB threshold (inclusive).
+    pub low: Rgb,
+    /// Maximum RGB threshold (inclusive).
+    pub high: Rgb,
+}
+
+impl ColorKeyRange {
+    const fn is_valid(self) -> bool {
+        self.low.r <= self.high.r && self.low.g <= self.high.g && self.low.b <= self.high.b
+    }
+}
+
+/// Pixel selected when only the background matches its color-key range.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+#[instability::unstable]
+pub enum ColorKeyMatchOutput {
+    /// Outputs the background pixel.
+    #[default]
+    Background,
+    /// Outputs the foreground pixel.
+    Foreground,
+}
+
+/// Color keying configuration for a PPA blend operation.
+///
+/// For each pixel, after input format conversion, palette lookup, or fixed foreground RGB
+/// expansion:
+///
+/// - If neither layer matches its key range, normal alpha blending applies.
+/// - If only the foreground matches, the background pixel is output.
+/// - If only the background matches, the layer selected by [`Self::background_match_output`] is
+///   output.
+/// - If both layers match, [`Self::default_color`] is output.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, procmacros::BuilderLite)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+#[instability::unstable]
+pub struct ColorKey {
+    /// Background color-key range. When `None`, background color keying is disabled.
+    background_range: Option<ColorKeyRange>,
+    /// Foreground color-key range. When `None`, foreground color keying is disabled.
+    foreground_range: Option<ColorKeyRange>,
+    /// Fallback RGB color output when both layers match their color-key ranges.
+    default_color: Rgb,
+    /// Pixel selected when only the background matches its color-key range.
+    background_match_output: ColorKeyMatchOutput,
+}
 
 /// Pixel formats supported for the blend background layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,6 +227,14 @@ pub enum BackgroundFormat {
     Rgb888,
     /// RGB565 in native byte order.
     Rgb565,
+    /// 8-bit indexed color using the background CLUT loaded via [`Blend::set_background_clut`].
+    L8,
+    /// 4-bit indexed color using the first 16 entries of the background CLUT loaded via
+    /// [`Blend::set_background_clut`].
+    ///
+    /// Each byte packs two pixels, with the even-column pixel in the low nibble and the odd-column
+    /// pixel in the high nibble. Widths, horizontal offsets, and region widths must be even.
+    L4,
     /// Packed YUV 4:2:0 (12 bits per pixel).
     ///
     /// Each 2x2 block stores `Cb, Y00, Y01` in the first row and `Cr, Y10, Y11` in the second.
@@ -175,6 +279,8 @@ impl BackgroundFormat {
             Self::Argb8888 => FormatSpec::ARGB8888,
             Self::Rgb888 => FormatSpec::RGB888,
             Self::Rgb565 => FormatSpec::RGB565,
+            Self::L8 => FormatSpec::L8,
+            Self::L4 => FormatSpec::L4,
             Self::Yuv420 => FormatSpec::YUV420,
             Self::Uyvy422 => FormatSpec::UYVY422,
             Self::Vyuy422 => FormatSpec::VYUY422,
@@ -182,6 +288,10 @@ impl BackgroundFormat {
             Self::Yvyu422 => FormatSpec::YVYU422,
             Self::Gray8 => FormatSpec::GRAY8,
         }
+    }
+
+    const fn requires_clut(self) -> bool {
+        matches!(self, Self::L8 | Self::L4)
     }
 }
 
@@ -197,6 +307,23 @@ pub enum ForegroundFormat {
     Rgb888,
     /// RGB565 in native byte order.
     Rgb565,
+    /// 8-bit indexed color using the foreground CLUT loaded via [`Blend::set_foreground_clut`].
+    L8,
+    /// 4-bit indexed color using the first 16 entries of the foreground CLUT loaded via
+    /// [`Blend::set_foreground_clut`].
+    ///
+    /// Each byte packs two pixels, with the even-column pixel in the low nibble and the odd-column
+    /// pixel in the high nibble. Widths, horizontal offsets, and region widths must be even.
+    L4,
+    /// 8-bit alpha mask combined with [`Config::with_foreground_fixed_rgb`].
+    A8,
+    /// 4-bit alpha mask combined with [`Config::with_foreground_fixed_rgb`].
+    ///
+    /// Each byte packs two pixels, with the even-column pixel in the low nibble and the odd-column
+    /// pixel in the high nibble. Each 4-bit alpha value is expanded to 8 bits by zero-filling the
+    /// lower 4 bits (`0xf` expands to `240`). Widths, horizontal offsets, and region widths must
+    /// be even.
+    A4,
 }
 
 impl ForegroundFormat {
@@ -218,7 +345,15 @@ impl ForegroundFormat {
             Self::Argb8888 => FormatSpec::ARGB8888,
             Self::Rgb888 => FormatSpec::RGB888,
             Self::Rgb565 => FormatSpec::RGB565,
+            Self::L8 => FormatSpec::L8,
+            Self::L4 => FormatSpec::L4,
+            Self::A8 => FormatSpec::A8,
+            Self::A4 => FormatSpec::A4,
         }
+    }
+
+    const fn requires_clut(self) -> bool {
+        matches!(self, Self::L8 | Self::L4)
     }
 }
 
@@ -340,6 +475,11 @@ pub struct Config {
     foreground_byte_swap: bool,
     /// Alpha channel update applied to the foreground image.
     foreground_alpha_update: AlphaUpdate,
+    /// Fixed RGB color used with [`ForegroundFormat::A4`] and [`ForegroundFormat::A8`]. Ignored
+    /// for other foreground formats.
+    foreground_fixed_rgb: Rgb,
+    /// Optional color keying configuration.
+    color_key: Option<ColorKey>,
     /// Color value range of YUV output. Ignored for non-YUV outputs.
     output_yuv_range: ColorRange,
     /// Color conversion standard of YUV output. Ignored for non-YUV outputs.
@@ -356,6 +496,8 @@ pub struct Config {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
 pub struct Blend<'d, Dm: DriverMode> {
+    // Dropped before `ppa` so CLUT memory is disabled while the PPA clock is still enabled.
+    clut: ClutState,
     ppa: PpaPeripheral<'d>,
     channels: Channels<'d, 2>,
     _mode: PhantomData<Dm>,
@@ -373,6 +515,7 @@ impl<'d> Blend<'d, Blocking> {
     ) -> Self {
         let channels = Channels::new([background_tx.into(), foreground_tx.into()], rx);
         Self {
+            clut: ClutState::default(),
             ppa: PpaPeripheral::new(ppa),
             channels,
             _mode: PhantomData,
@@ -381,6 +524,54 @@ impl<'d> Blend<'d, Blocking> {
 }
 
 impl<Dm: DriverMode> Blend<'_, Dm> {
+    /// Loads the background color look-up table (CLUT) used by [`BackgroundFormat::L4`] and
+    /// [`BackgroundFormat::L8`].
+    ///
+    /// Entries are written starting at index `0`, and any remaining slots up to `256` are cleared
+    /// to transparent black. The loaded palette remains active across subsequent [`Self::run`]
+    /// calls until overwritten, cleared with [`Self::clear_background_clut`], or reset by a
+    /// hardware error.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidConfig`] when `entries` is empty or contains more than `256` items.
+    #[instability::unstable]
+    pub fn set_background_clut(&mut self, entries: &[Argb]) -> Result<(), Error> {
+        self.clut
+            .load(&mut self.ppa, ClutLayer::Background, entries)
+    }
+
+    /// Clears the background CLUT state and disables CLUT memory if the foreground CLUT is not
+    /// loaded.
+    #[instability::unstable]
+    pub fn clear_background_clut(&mut self) {
+        self.clut.clear(&mut self.ppa, ClutLayer::Background);
+    }
+
+    /// Loads the foreground color look-up table (CLUT) used by [`ForegroundFormat::L4`] and
+    /// [`ForegroundFormat::L8`].
+    ///
+    /// Entries are written starting at index `0`, and any remaining slots up to `256` are cleared
+    /// to transparent black. The loaded palette remains active across subsequent [`Self::run`]
+    /// calls until overwritten, cleared with [`Self::clear_foreground_clut`], or reset by a
+    /// hardware error.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidConfig`] when `entries` is empty or contains more than `256` items.
+    #[instability::unstable]
+    pub fn set_foreground_clut(&mut self, entries: &[Argb]) -> Result<(), Error> {
+        self.clut
+            .load(&mut self.ppa, ClutLayer::Foreground, entries)
+    }
+
+    /// Clears the foreground CLUT state and disables CLUT memory if the background CLUT is not
+    /// loaded.
+    #[instability::unstable]
+    pub fn clear_foreground_clut(&mut self) {
+        self.clut.clear(&mut self.ppa, ClutLayer::Foreground);
+    }
+
     /// Composites `foreground` over `background` into `output` over a rectangle of size `region`.
     ///
     /// The blended `region` must fit within each image at its offset. Inputs without an alpha
@@ -389,7 +580,8 @@ impl<Dm: DriverMode> Blend<'_, Dm> {
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidConfig`] when swap or grayscale weight settings are invalid.
+    /// - [`Error::InvalidConfig`] when swap, color key, or grayscale weight settings are invalid,
+    ///   or when an indexed layer does not have its CLUT loaded.
     /// - [`Error::InvalidSize`] when image dimensions, offsets, region size, or buffer lengths are
     ///   invalid.
     /// - [`Error::UnalignedBuffer`] when the destination address or length is unaligned.
@@ -397,7 +589,8 @@ impl<Dm: DriverMode> Blend<'_, Dm> {
     ///   PSRAM.
     /// - [`Error::Hardware`] on a peripheral error.
     ///
-    /// The destination contents are unspecified after a hardware error.
+    /// After a hardware error, the destination contents are unspecified and any loaded CLUTs must
+    /// be reloaded before using indexed formats again.
     #[instability::unstable]
     pub fn run(
         &mut self,
@@ -407,7 +600,7 @@ impl<Dm: DriverMode> Blend<'_, Dm> {
         region: Size,
         config: Config,
     ) -> Result<(), Error> {
-        validate_config(background.format, foreground.format, &config)?;
+        validate_config(background.format, foreground.format, &self.clut, &config)?;
         validate_geometry(&background, &foreground, &output, region)?;
         validate_memory_region(background.data)?;
         validate_memory_region(foreground.data)?;
@@ -476,6 +669,12 @@ impl<Dm: DriverMode> Blend<'_, Dm> {
             w.blend1_rx_fix_alpha().bits(fg_fix);
             w.blend1_rx_alpha_inv().bit(fg_inv)
         });
+        ppa.blend_rgb().write(|w| unsafe {
+            w.blend1_rx_r().bits(config.foreground_fixed_rgb.r);
+            w.blend1_rx_g().bits(config.foreground_fixed_rgb.g);
+            w.blend1_rx_b().bits(config.foreground_fixed_rgb.b)
+        });
+        configure_color_key(ppa, config.color_key);
         self.ppa.set_rgb2gray(config.rgb2gray);
 
         writeback(background.data);
@@ -497,6 +696,7 @@ impl<Dm: DriverMode> Blend<'_, Dm> {
         self.channels.reset();
         if result.is_err() {
             self.ppa.reset();
+            self.clut.reset();
         }
         // RX can write the destination before reporting an error.
         // SAFETY: A cached destination covers whole cache lines because of the alignment check.
@@ -510,14 +710,166 @@ impl<Dm: DriverMode> Blend<'_, Dm> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ClutLayer {
+    Background,
+    Foreground,
+}
+
+#[derive(Debug, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+struct ClutState {
+    background_loaded: bool,
+    foreground_loaded: bool,
+}
+
+impl ClutState {
+    fn is_enabled(&self) -> bool {
+        self.background_loaded || self.foreground_loaded
+    }
+
+    fn load(
+        &mut self,
+        ppa: &mut PpaPeripheral<'_>,
+        layer: ClutLayer,
+        entries: &[Argb],
+    ) -> Result<(), Error> {
+        if entries.is_empty() || entries.len() > MAX_CLUT_ENTRIES {
+            return Err(Error::InvalidConfig);
+        }
+
+        let regs = ppa.regs();
+        set_clut_mem_enabled(regs, true);
+        // Resetting the FIFO pointer does not clear SRAM, so clear any trailing entries up to 256.
+        let words = entries
+            .iter()
+            .map(|entry| entry.to_clut_word())
+            .chain(core::iter::repeat_n(0, MAX_CLUT_ENTRIES - entries.len()));
+        match layer {
+            ClutLayer::Background => {
+                regs.clut_conf()
+                    .modify(|_, w| w.blend0_clut_mem_rst().set_bit());
+                regs.clut_conf()
+                    .modify(|_, w| w.blend0_clut_mem_rst().clear_bit());
+                for word in words {
+                    regs.blend0_clut_data()
+                        .write(|w| unsafe { w.rdwr_word_blend0_clut().bits(word) });
+                }
+                self.background_loaded = true;
+            }
+            ClutLayer::Foreground => {
+                regs.clut_conf()
+                    .modify(|_, w| w.blend1_clut_mem_rst().set_bit());
+                regs.clut_conf()
+                    .modify(|_, w| w.blend1_clut_mem_rst().clear_bit());
+                for word in words {
+                    regs.blend1_clut_data()
+                        .write(|w| unsafe { w.rdwr_word_blend1_clut().bits(word) });
+                }
+                self.foreground_loaded = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn clear(&mut self, ppa: &mut PpaPeripheral<'_>, layer: ClutLayer) {
+        let was_enabled = self.is_enabled();
+        match layer {
+            ClutLayer::Background => self.background_loaded = false,
+            ClutLayer::Foreground => self.foreground_loaded = false,
+        }
+        if was_enabled && !self.is_enabled() {
+            set_clut_mem_enabled(ppa.regs(), false);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.background_loaded = false;
+        self.foreground_loaded = false;
+    }
+}
+
+impl Drop for ClutState {
+    fn drop(&mut self) {
+        if self.is_enabled() {
+            set_clut_mem_enabled(PPA::regs(), false);
+        }
+    }
+}
+
+fn set_clut_mem_enabled(ppa: &crate::pac::ppa::RegisterBlock, enabled: bool) {
+    ppa.clut_conf().modify(|_, w| {
+        w.apb_fifo_mask().clear_bit();
+        w.blend_clut_mem_force_pd().clear_bit();
+        w.blend_clut_mem_clk_ena().bit(enabled);
+        w.blend_clut_mem_force_pu().bit(enabled)
+    });
+}
+
+fn configure_color_key(ppa: &crate::pac::ppa::RegisterBlock, color_key: Option<ColorKey>) {
+    // Setting the lower threshold above the upper threshold disables color keying for that layer.
+    // See <https://github.com/espressif/esp-idf/blob/ce2100de51a4d9a372f26578fd2ee763ca4b1279/components/esp_driver_ppa/src/ppa_blend.c#L158-L168>.
+    const DISABLED: ColorKeyRange = ColorKeyRange {
+        low: Rgb {
+            r: 0xff,
+            g: 0xff,
+            b: 0xff,
+        },
+        high: Rgb { r: 0, g: 0, b: 0 },
+    };
+
+    let (bg, fg, default_color, reverse) = match color_key {
+        Some(ck) => (
+            ck.background_range.unwrap_or(DISABLED),
+            ck.foreground_range.unwrap_or(DISABLED),
+            ck.default_color,
+            ck.background_match_output == ColorKeyMatchOutput::Foreground,
+        ),
+        None => (DISABLED, DISABLED, Rgb::default(), false),
+    };
+
+    ppa.ck_bg_low().write(|w| unsafe {
+        w.colorkey_bg_r_low().bits(bg.low.r);
+        w.colorkey_bg_g_low().bits(bg.low.g);
+        w.colorkey_bg_b_low().bits(bg.low.b)
+    });
+    ppa.ck_bg_high().write(|w| unsafe {
+        w.colorkey_bg_r_high().bits(bg.high.r);
+        w.colorkey_bg_g_high().bits(bg.high.g);
+        w.colorkey_bg_b_high().bits(bg.high.b)
+    });
+    ppa.ck_fg_low().write(|w| unsafe {
+        w.colorkey_fg_r_low().bits(fg.low.r);
+        w.colorkey_fg_g_low().bits(fg.low.g);
+        w.colorkey_fg_b_low().bits(fg.low.b)
+    });
+    ppa.ck_fg_high().write(|w| unsafe {
+        w.colorkey_fg_r_high().bits(fg.high.r);
+        w.colorkey_fg_g_high().bits(fg.high.g);
+        w.colorkey_fg_b_high().bits(fg.high.b)
+    });
+    ppa.ck_default().write(|w| unsafe {
+        w.colorkey_default_r().bits(default_color.r);
+        w.colorkey_default_g().bits(default_color.g);
+        w.colorkey_default_b().bits(default_color.b);
+        w.colorkey_fg_bg_reverse().bit(reverse)
+    });
+}
+
 fn validate_config(
     background: BackgroundFormat,
     foreground: ForegroundFormat,
+    clut: &ClutState,
     config: &Config,
 ) -> Result<(), Error> {
     let bg_spec = background.spec();
     let fg_spec = foreground.spec();
     if !config.rgb2gray.is_valid() {
+        return Err(Error::InvalidConfig);
+    }
+    if (background.requires_clut() && !clut.background_loaded)
+        || (foreground.requires_clut() && !clut.foreground_loaded)
+    {
         return Err(Error::InvalidConfig);
     }
     if (config.background_byte_swap && !bg_spec.byte_swap_supported)
@@ -526,6 +878,16 @@ fn validate_config(
         || (config.foreground_rgb_swap && !fg_spec.rgb_swap_supported)
     {
         return Err(Error::InvalidConfig);
+    }
+    if let Some(color_key) = config.color_key {
+        for range in [color_key.background_range, color_key.foreground_range]
+            .into_iter()
+            .flatten()
+        {
+            if !range.is_valid() {
+                return Err(Error::InvalidConfig);
+            }
+        }
     }
     Ok(())
 }

@@ -157,7 +157,8 @@ pub enum Error {
     InvalidSize,
     /// A scaling factor is outside the supported range or is NaN.
     InvalidScale,
-    /// An unsupported format, swap, color conversion, or grayscale weight configuration.
+    /// An invalid format, swap, color key, CLUT, color conversion, or grayscale weight
+    /// configuration.
     InvalidConfig,
     /// A destination address or length does not meet the cache-line alignment requirements.
     UnalignedBuffer,
@@ -227,6 +228,42 @@ impl FormatSpec {
         alignment: (1, 1),
         byte_swap_supported: true,
         rgb_swap_supported: true,
+    };
+    const L8: Self = Self {
+        bits_per_pixel: 8,
+        dma_pixel_size: 1,
+        color_mode: 4,
+        yuv422_byte_order: 0,
+        alignment: (1, 1),
+        byte_swap_supported: false,
+        rgb_swap_supported: false,
+    };
+    const L4: Self = Self {
+        bits_per_pixel: 4,
+        dma_pixel_size: 0,
+        color_mode: 5,
+        yuv422_byte_order: 0,
+        alignment: (2, 1),
+        byte_swap_supported: false,
+        rgb_swap_supported: false,
+    };
+    const A8: Self = Self {
+        bits_per_pixel: 8,
+        dma_pixel_size: 1,
+        color_mode: 6,
+        yuv422_byte_order: 0,
+        alignment: (1, 1),
+        byte_swap_supported: false,
+        rgb_swap_supported: false,
+    };
+    const A4: Self = Self {
+        bits_per_pixel: 4,
+        dma_pixel_size: 0,
+        color_mode: 7,
+        yuv422_byte_order: 0,
+        alignment: (2, 1),
+        byte_swap_supported: false,
+        rgb_swap_supported: false,
     };
     const YUV420: Self = Self {
         bits_per_pixel: 12,
