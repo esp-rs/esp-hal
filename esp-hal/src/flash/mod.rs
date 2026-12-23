@@ -52,10 +52,10 @@
   [`Flash::new`] fails with [`ConfigError::UnknownFlashChip`] if identification is missing
   (including the ROM placeholder ID `0x001540EF`, a valid W25Q16 ID on other chips)."
 )]
-//! - Driver bounds checks use the JEDEC density from the ROM-cached device ID. ROM operations also
-//!   check the ROM-cached chip size, which a bootloader can set from the application image header.
-//!   An operation within [`Flash`] capacity can still fail in the ROM if the ROM-cached size is
-//!   smaller.
+//! - Driver bounds checks use the JEDEC density from the ROM-cached device ID, clamped to 16 MiB.
+//!   ROM operations also check the ROM-cached chip size, which a bootloader can set from the
+//!   application image header. An operation within [`Flash`] capacity can still fail in the ROM if
+//!   the ROM-cached size is smaller.
 //! - Operations do not check whether the target flash range is mapped. Writing or erasing a mapped
 //!   section (such as `.text` or `.rodata`) can corrupt running code or immutable data.
 //! - Each [`Flash::read`] or [`Flash::write`] call executes one ROM operation. The flash cache
@@ -110,6 +110,9 @@ const PAGE_SIZE: u32 = 256;
 const SECTOR_SIZE: u32 = 4096;
 /// Erase block size in bytes.
 const BLOCK_SIZE: u32 = 65536;
+/// Maximum flash size addressable with 24-bit ROM commands (16 MiB).
+// TODO: Lift this limitation once 4-byte flash addressing is implemented.
+const MAX_24BIT_FLASH_SIZE: usize = 16 * 1024 * 1024;
 /// Flash-encryption AES block size, and the public encrypted-write alignment.
 const ENCRYPT_BLOCK_SIZE: u32 = 16;
 /// ESP32 ROM encrypted-write row (two AES blocks that share a tweak).
@@ -239,7 +242,9 @@ pub enum Error {
     /// 16-byte address and a word count that is a multiple of 4 (16 bytes).
     /// [`Flash::erase`] requires a 4096-byte range.
     NotAligned,
-    /// Address range exceeds [`Flash::capacity`], or `from > to`.
+    /// Address range exceeds [`Flash::capacity`] (or, for
+    /// [`Flash::read_encrypted`], the flash MMU's addressable range), or
+    /// `from > to`.
     ///
     /// Capacity is the JEDEC density, not the ROM cached chip size. An address
     /// range within this limit can still fail in the ROM if the cached size is
@@ -362,7 +367,19 @@ impl<'d> Flash<'d, Blocking> {
     #[instability::unstable]
     pub fn new(flash: FLASH<'d>, config: Config) -> Result<Self, ConfigError> {
         let raw_id = rom::cached_device_id();
-        let capacity = rom::capacity_from_cached_id(raw_id)?;
+        let raw_capacity = rom::capacity_from_cached_id(raw_id)?;
+        // ROM flash functions only issue 24-bit (3-byte) addresses, so accesses at or above
+        // 16 MiB silently wrap around on the SPI bus. Clamp the usable capacity to 16 MiB until
+        // proper 4-byte addressing is implemented.
+        let capacity = if raw_capacity > MAX_24BIT_FLASH_SIZE {
+            warn!(
+                "Flash capacity ({} bytes) exceeds 16 MiB; clamping to 16 MiB because 4-byte addressing is not yet supported",
+                raw_capacity
+            );
+            MAX_24BIT_FLASH_SIZE
+        } else {
+            raw_capacity
+        };
         let chip_id = raw_id & 0x00FF_FFFF;
         #[cfg(not(multi_core))]
         let _ = config;
@@ -392,7 +409,7 @@ impl<'d> Flash<'d, Blocking> {
         Ok(())
     }
 
-    /// Returns the JEDEC-decoded flash capacity in bytes.
+    /// Returns the JEDEC-decoded flash capacity in bytes, clamped to 16 MiB.
     ///
     /// Driver bounds checks use this value. ROM read, write, and erase operations
     /// also check the ROM-cached chip size, which a bootloader can set from the
@@ -540,12 +557,14 @@ impl<'d> Flash<'d, Blocking> {
     ///
     /// `offset` is a flash byte address and must be a multiple of 4. `data`
     /// must reside in DRAM, not in flash, IRAM, RTC memory, or PSRAM. An empty
-    /// `data` slice only checks that `offset` is within [`Self::capacity`].
+    /// `data` slice only checks that `offset` is within [`Self::capacity`] and
+    /// the flash MMU's addressable range.
     ///
     /// # Errors
     ///
     /// - [`Error::NotAligned`] if `data` is non-empty and `offset` is not a multiple of 4.
-    /// - [`Error::OutOfBounds`] if the range exceeds [`Self::capacity`].
+    /// - [`Error::OutOfBounds`] if the range exceeds [`Self::capacity`] or the flash MMU's
+    ///   addressable range.
     /// - [`Error::NotSupported`] if `data` is not in DRAM or no MMU entry is available.
     #[cfg_attr(
         multi_core,
@@ -557,12 +576,13 @@ impl<'d> Flash<'d, Blocking> {
         let Some(len) = byte_len(data) else {
             return Err(Error::OutOfBounds);
         };
+        let limit = self.capacity.min(mmu::max_flash_size());
         if data.is_empty() {
-            return self.check_bounds(offset, 0);
+            return check_bounds_within(limit, offset, 0);
         }
 
         self.check_word_offset(offset)?;
-        self.check_bounds(offset, len)?;
+        check_bounds_within(limit, offset, len)?;
         check_buffer(data)?;
         self.with_mmu_guard(|_| mmu::read_flash_encrypted(offset, data))
     }
@@ -731,6 +751,15 @@ fn prepare_xts_row(
     (row_addr, row_size as u32, row_size)
 }
 
+#[inline(always)]
+fn check_bounds_within(limit: usize, offset: u32, length: usize) -> Result<(), Error> {
+    let offset = offset as usize;
+    if length > limit || offset > limit - length {
+        return Err(Error::OutOfBounds);
+    }
+    Ok(())
+}
+
 impl Flash<'_, Blocking> {
     #[inline(always)]
     fn check_word_offset(&self, offset: u32) -> Result<(), Error> {
@@ -750,11 +779,7 @@ impl Flash<'_, Blocking> {
 
     #[inline(always)]
     fn check_bounds(&self, offset: u32, length: usize) -> Result<(), Error> {
-        let offset = offset as usize;
-        if length > self.capacity || offset > self.capacity - length {
-            return Err(Error::OutOfBounds);
-        }
-        Ok(())
+        check_bounds_within(self.capacity, offset, length)
     }
 
     /// With code in flash, park and disable interrupts without suspending the cache.
