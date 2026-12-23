@@ -37,9 +37,9 @@ impl Frame {
         unsafe { slice::from_raw_parts(self.0.as_ptr().cast(), PIXELS) }
     }
 
-    pub fn pixels_mut(&mut self) -> &mut [u16] {
-        // SAFETY: as in `pixels`.
-        unsafe { slice::from_raw_parts_mut(self.0.as_mut_ptr().cast(), PIXELS) }
+    /// Returns the big-endian RGB565 bytes of the visible image.
+    pub fn bytes_mut(&mut self) -> &mut [u8] {
+        &mut self.0[..BYTES]
     }
 }
 
