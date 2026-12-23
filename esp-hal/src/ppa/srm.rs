@@ -70,13 +70,19 @@
 use core::marker::PhantomData;
 
 use super::{
+    AlphaUpdate,
+    ColorRange,
+    ColorStandard,
     Descriptor,
+    DescriptorMode,
     Error,
+    FormatSpec,
     MAX_DIMENSION,
     Offset,
     PpaPeripheral,
+    Rgb2Gray,
     Size,
-    buffer_len,
+    configure_dma_channels,
     fits_in_image,
     validate_memory_region,
     validate_output_memory,
@@ -85,16 +91,7 @@ use super::{
 use crate::{
     Blocking,
     DriverMode,
-    dma2d::{
-        AnyDma2dRxChannel,
-        AnyDma2dTxChannel,
-        BURST_128_BYTES,
-        Channels,
-        MACRO_BLOCK_NONE,
-        YuvStandard,
-        invalidate,
-        writeback,
-    },
+    dma2d::{AnyDma2dRxChannel, AnyDma2dTxChannel, Channels, YuvStandard, invalidate, writeback},
     peripherals::{DMA2D, PPA},
 };
 
@@ -105,76 +102,6 @@ const OUTPUT_BLOCK_SIZE: Size = Size {
     width: 2,
     height: 2,
 };
-
-/// YUV color value range.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[non_exhaustive]
-#[instability::unstable]
-pub enum ColorRange {
-    /// Limited (narrow) range: Y in `16..=235`, U and V in `16..=240`.
-    #[default]
-    Limited,
-    /// Full range: Y, U, and V in `0..=255`.
-    Full,
-}
-
-/// YUV color conversion standard.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[non_exhaustive]
-#[instability::unstable]
-pub enum ColorStandard {
-    /// ITU-R BT.601.
-    #[default]
-    Bt601,
-    /// ITU-R BT.709.
-    Bt709,
-}
-
-/// Alpha channel update mode applied to an input image.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[non_exhaustive]
-#[instability::unstable]
-pub enum AlphaUpdate {
-    /// Keeps the input alpha channel unchanged.
-    #[default]
-    Preserve,
-    /// Replaces every pixel's alpha channel with a fixed value.
-    Replace(u8),
-    /// Scales every pixel's alpha channel by `factor / 256`.
-    ///
-    /// A factor of `0` sets every pixel's alpha to `0` (fully transparent).
-    Scale(u8),
-    /// Inverts every pixel's alpha channel (`255 - alpha`).
-    Invert,
-}
-
-/// RGB-to-grayscale conversion weights.
-///
-/// The hardware computes `(r * R + g * G + b * B) >> 8`. The three weights must sum to `256`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[instability::unstable]
-pub struct Rgb2Gray {
-    /// Red channel weight.
-    pub r: u8,
-    /// Green channel weight.
-    pub g: u8,
-    /// Blue channel weight.
-    pub b: u8,
-}
-
-impl Default for Rgb2Gray {
-    fn default() -> Self {
-        Self {
-            r: 85,
-            g: 86,
-            b: 85,
-        }
-    }
-}
 
 /// Pixel formats supported by the PPA SRM operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -223,121 +150,59 @@ pub enum PixelFormat {
 }
 
 struct FormatInfo {
-    bits_per_pixel: usize,
-    dma_pixel_size: u32,
-    color_mode: u8,
-    yuv422_rx_byte_order: u8,
-    alignment: (usize, usize),
+    spec: FormatSpec,
     // DMA2D port block size for a 32x32 SRM macroblock.
     // See <https://github.com/espressif/esp-idf/blob/ce2100de51a4d9a372f26578fd2ee763ca4b1279/components/esp_hal_ppa/esp32s31/include/hal/ppa_ll.h#L586-L605>.
     input_block_size: (u16, u16),
     output_supported: bool,
-    byte_swap_supported: bool,
-    rgb_swap_supported: bool,
 }
 
 impl PixelFormat {
     /// Returns the number of bits per pixel.
     #[instability::unstable]
     pub fn bits_per_pixel(self) -> usize {
-        self.info().bits_per_pixel
+        self.info().spec.bits_per_pixel
     }
 
     /// Returns the minimum buffer length in bytes for an image of `size`, or `None` if the
     /// dimensions do not satisfy the format's alignment requirements or the length overflows.
     #[instability::unstable]
     pub fn buffer_len(self, size: Size) -> Option<usize> {
-        let info = self.info();
-        buffer_len(size, info.bits_per_pixel, info.alignment)
+        self.info().spec.buffer_len(size)
     }
 
     const fn info(self) -> FormatInfo {
-        const fn yuv422(yuv422_rx_byte_order: u8, output_supported: bool) -> FormatInfo {
+        const fn entry(
+            spec: FormatSpec,
+            input_block_size: (u16, u16),
+            output_supported: bool,
+        ) -> FormatInfo {
             FormatInfo {
-                bits_per_pixel: 16,
-                dma_pixel_size: 3,
-                color_mode: 9,
-                yuv422_rx_byte_order,
-                alignment: (2, 1),
-                input_block_size: (36, 34),
+                spec,
+                input_block_size,
                 output_supported,
-                byte_swap_supported: false,
-                rgb_swap_supported: false,
             }
         }
 
         match self {
-            Self::Uyvy422 => yuv422(0, true),
-            Self::Vyuy422 => yuv422(1, false),
-            Self::Yuyv422 => yuv422(2, false),
-            Self::Yvyu422 => yuv422(3, false),
-            Self::Yuv420 => FormatInfo {
-                bits_per_pixel: 12,
-                dma_pixel_size: 2,
-                color_mode: 8,
-                yuv422_rx_byte_order: 0,
-                alignment: (2, 2),
-                input_block_size: (36, 36),
-                output_supported: true,
-                byte_swap_supported: false,
-                rgb_swap_supported: false,
-            },
+            Self::Uyvy422 => entry(FormatSpec::UYVY422, (36, 34), true),
+            Self::Vyuy422 => entry(FormatSpec::VYUY422, (36, 34), false),
+            Self::Yuyv422 => entry(FormatSpec::YUYV422, (36, 34), false),
+            Self::Yvyu422 => entry(FormatSpec::YVYU422, (36, 34), false),
+            Self::Yuv420 => entry(FormatSpec::YUV420, (36, 36), true),
             // SRM sees RGB888 (color_mode = 1) after DMA2D TX CSC.
-            Self::Yuv444 => FormatInfo {
-                bits_per_pixel: 24,
-                dma_pixel_size: 4,
-                color_mode: 1,
-                yuv422_rx_byte_order: 0,
-                alignment: (1, 1),
-                input_block_size: (34, 34),
-                output_supported: false,
-                byte_swap_supported: false,
-                rgb_swap_supported: false,
-            },
-            Self::Rgb565 => FormatInfo {
-                bits_per_pixel: 16,
-                dma_pixel_size: 3,
-                color_mode: 2,
-                yuv422_rx_byte_order: 0,
-                alignment: (1, 1),
-                input_block_size: (34, 34),
-                output_supported: true,
-                byte_swap_supported: true,
-                rgb_swap_supported: true,
-            },
-            Self::Rgb888 => FormatInfo {
-                bits_per_pixel: 24,
-                dma_pixel_size: 4,
-                color_mode: 1,
-                yuv422_rx_byte_order: 0,
-                alignment: (1, 1),
-                input_block_size: (34, 34),
-                output_supported: true,
-                byte_swap_supported: false,
-                rgb_swap_supported: true,
-            },
-            Self::Argb8888 => FormatInfo {
-                bits_per_pixel: 32,
-                dma_pixel_size: 5,
-                color_mode: 0,
-                yuv422_rx_byte_order: 0,
-                alignment: (1, 1),
-                input_block_size: (34, 34),
-                output_supported: true,
-                byte_swap_supported: true,
-                rgb_swap_supported: true,
-            },
-            Self::Gray8 => FormatInfo {
-                bits_per_pixel: 8,
-                dma_pixel_size: 1,
-                color_mode: 12,
-                yuv422_rx_byte_order: 0,
-                alignment: (1, 1),
-                input_block_size: (34, 34),
-                output_supported: true,
-                byte_swap_supported: false,
-                rgb_swap_supported: false,
-            },
+            Self::Yuv444 => entry(
+                FormatSpec {
+                    rgb_swap_supported: false,
+                    ..FormatSpec::RGB888
+                },
+                (34, 34),
+                false,
+            ),
+            Self::Rgb565 => entry(FormatSpec::RGB565, (34, 34), true),
+            Self::Rgb888 => entry(FormatSpec::RGB888, (34, 34), true),
+            Self::Argb8888 => entry(FormatSpec::ARGB8888, (34, 34), true),
+            Self::Gray8 => entry(FormatSpec::GRAY8, (34, 34), true),
         }
     }
 }
@@ -522,7 +387,7 @@ pub struct Output<'a> {
 #[instability::unstable]
 pub struct Srm<'d, Dm: DriverMode> {
     ppa: PpaPeripheral<'d>,
-    channels: Channels<'d>,
+    channels: Channels<'d, 1>,
     _mode: PhantomData<Dm>,
 }
 
@@ -534,7 +399,7 @@ impl<'d> Srm<'d, Blocking> {
         tx: impl Into<AnyDma2dTxChannel<'d>>,
         rx: impl Into<AnyDma2dRxChannel<'d>>,
     ) -> Self {
-        let channels = Channels::new(tx, rx);
+        let channels = Channels::new([tx.into()], rx);
         Self {
             ppa: PpaPeripheral::new(ppa),
             channels,
@@ -580,35 +445,22 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             input.size,
             crop_size,
             config.crop_offset,
-            input_info.dma_pixel_size,
+            input_info.spec.dma_pixel_size,
         );
         let mut rx = Descriptor::new(
             output.data.as_mut_ptr(),
             output.size,
             OUTPUT_BLOCK_SIZE,
             output.offset,
-            output_info.dma_pixel_size,
+            output_info.spec.dma_pixel_size,
         );
         self.reset_for_transfer();
 
         let dma = DMA2D::regs();
-        let (tx_channel, rx_channel) = self.channels.indices();
+        let ([tx_channel], _) = self.channels.indices();
         let ppa = self.ppa.regs();
-        self.channels.connect(SRM_TRIGGER);
-        dma.out_conf0_ch(tx_channel).modify(|_, w| unsafe {
-            w.out_dscr_port_en_ch().set_bit();
-            w.out_page_bound_en_ch().set_bit();
-            w.out_mem_burst_length_ch().bits(BURST_128_BYTES);
-            w.out_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
-            w.outdscr_burst_en_ch().set_bit()
-        });
-        dma.in_conf0_ch(rx_channel).modify(|_, w| unsafe {
-            w.in_dscr_port_en_ch().set_bit();
-            w.in_page_bound_en_ch().set_bit();
-            w.in_mem_burst_length_ch().bits(BURST_128_BYTES);
-            w.in_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
-            w.indscr_burst_en_ch().set_bit()
-        });
+        self.channels.connect([SRM_TRIGGER], SRM_TRIGGER);
+        configure_dma_channels(&mut self.channels, DescriptorMode::Port);
         let (block_w, block_h) = input_info.input_block_size;
         dma.out_dscr_port_blk_ch(tx_channel).write(|w| unsafe {
             w.out_dscr_port_blk_h_ch().bits(block_w);
@@ -637,8 +489,8 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             w.srm_rx_rgb_swap_en().bit(config.rgb_swap)
         });
         ppa.srm_color_mode().write(|w| unsafe {
-            w.srm_rx_cm().bits(input_info.color_mode);
-            w.srm_tx_cm().bits(output_info.color_mode);
+            w.srm_rx_cm().bits(input_info.spec.color_mode);
+            w.srm_tx_cm().bits(output_info.spec.color_mode);
             w.yuv_rx_range()
                 .bit(config.input_yuv_range == ColorRange::Full);
             w.yuv2rgb_protocal()
@@ -648,24 +500,15 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             w.rgb2yuv_protocal()
                 .bit(config.output_yuv_standard == ColorStandard::Bt709);
             w.yuv422_rx_byte_order()
-                .bits(input_info.yuv422_rx_byte_order)
+                .bits(input_info.spec.yuv422_byte_order)
         });
-        let (alpha_mod, alpha_fix, alpha_inv) = match config.alpha_update {
-            AlphaUpdate::Preserve => (0, 0, false),
-            AlphaUpdate::Replace(value) => (1, value, false),
-            AlphaUpdate::Scale(factor) => (2, factor, false),
-            AlphaUpdate::Invert => (0, 0, true),
-        };
+        let (alpha_mod, alpha_fix, alpha_inv) = config.alpha_update.reg_fields();
         ppa.srm_fix_alpha().write(|w| unsafe {
             w.srm_rx_alpha_mod().bits(alpha_mod);
             w.srm_rx_fix_alpha().bits(alpha_fix);
             w.srm_rx_alpha_inv().bit(alpha_inv)
         });
-        ppa.rgb2gray().write(|w| unsafe {
-            w.r().bits(config.rgb2gray.r);
-            w.g().bits(config.rgb2gray.g);
-            w.b().bits(config.rgb2gray.b)
-        });
+        self.ppa.set_rgb2gray(config.rgb2gray);
         ppa.srm_scal_rotate().write(|w| unsafe {
             w.srm_scal_x_int().bits((scale_x >> 4) as u8);
             w.srm_scal_x_frag().bits((scale_x & 15) as u8);
@@ -683,7 +526,7 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
         // SAFETY: The descriptors and buffers stay live through channel cleanup.
         unsafe {
             self.channels
-                .start((&raw mut tx) as u32, (&raw mut rx) as u32)
+                .start([(&raw mut tx) as u32], (&raw mut rx) as u32)
         };
         ppa.srm_scal_rotate()
             .modify(|_, w| w.scal_rotate_start().set_bit());
@@ -710,7 +553,7 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
 
     fn wait_for_completion(&self) -> Result<(), Error> {
         let dma = DMA2D::regs();
-        let (tx_channel, rx_channel) = self.channels.indices();
+        let ([tx_channel], rx_channel) = self.channels.indices();
         let ppa = self.ppa.regs();
         loop {
             let rx_status = dma.in_int_raw_ch(rx_channel).read();
@@ -756,17 +599,16 @@ fn validate_config(
     if !output_info.output_supported {
         return Err(Error::InvalidConfig);
     }
-    let Rgb2Gray { r, g, b } = config.rgb2gray;
-    if r as u16 + g as u16 + b as u16 != 256 {
+    if !config.rgb2gray.is_valid() {
         return Err(Error::InvalidConfig);
     }
     if input_format == PixelFormat::Yuv444 && config.input_yuv_range == ColorRange::Full {
         return Err(Error::InvalidConfig);
     }
-    if config.byte_swap && !input_info.byte_swap_supported {
+    if config.byte_swap && !input_info.spec.byte_swap_supported {
         return Err(Error::InvalidConfig);
     }
-    if config.rgb_swap && !input_info.rgb_swap_supported {
+    if config.rgb_swap && !input_info.spec.rgb_swap_supported {
         return Err(Error::InvalidConfig);
     }
     Ok(())
@@ -779,23 +621,19 @@ fn validate_geometry(
 ) -> Result<(Size, u16, u16), Error> {
     let crop_size = config.crop_size.unwrap_or(input.size);
     let (transformed, scale_x, scale_y) = config.output_size_and_scale(input.size)?;
-    let input_info = input.format.info();
     validate_region(
         input.size,
         crop_size,
         config.crop_offset,
         input.data.len(),
-        input_info.bits_per_pixel,
-        input_info.alignment,
+        input.format.info().spec,
     )?;
-    let output_info = output.format.info();
     validate_region(
         output.size,
         transformed,
         output.offset,
         output.data.len(),
-        output_info.bits_per_pixel,
-        output_info.alignment,
+        output.format.info().spec,
     )?;
     Ok((crop_size, scale_x, scale_y))
 }

@@ -13,22 +13,25 @@ use esp_hal::{
     dma::aligned::DmaAlignedMut,
     peripherals::{DMA2D, DMA2D_RX_CH0, DMA2D_RX_CH2, DMA2D_TX_CH0, DMA2D_TX_CH1, PPA, TIMG0},
     ppa::{
+        AlphaUpdate,
+        ColorRange,
+        ColorStandard,
         Error,
         Offset,
+        Rgb2Gray,
         Size,
-        fill::{Color as FillColor, Fill, Output as FillOutput},
-        srm::{
-            AlphaUpdate,
-            ColorRange,
-            ColorStandard,
-            Config,
-            Input,
-            Output,
-            PixelFormat,
-            Rgb2Gray,
-            Rotation,
-            Srm,
+        blend::{
+            Background,
+            BackgroundFormat,
+            Blend,
+            Config as BlendConfig,
+            Foreground,
+            ForegroundFormat,
+            Output as BlendOutput,
+            OutputFormat as BlendOutputFormat,
         },
+        fill::{Color as FillColor, Fill, Output as FillOutput},
+        srm::{Config, Input, Output, PixelFormat, Rotation, Srm},
     },
     timer::timg::TimerGroup,
 };
@@ -1980,6 +1983,491 @@ mod tests {
                     color,
                 ),
                 Err(Error::InvalidSize),
+            );
+        }
+    }
+
+    #[test]
+    fn test_blend_rgb_and_options(mut ctx: Context) {
+        let mut blend = Blend::new(
+            ctx.ppa.reborrow(),
+            ctx.tx0.reborrow(),
+            ctx.tx1.reborrow(),
+            ctx.rx0.reborrow(),
+        );
+        let region = Size {
+            width: 12,
+            height: 10,
+        };
+        let layer_size = Size {
+            width: 16,
+            height: 12,
+        };
+        let canvas = Size {
+            width: 24,
+            height: 20,
+        };
+        let bg_offset = Offset { x: 2, y: 1 };
+        let fg_offset = Offset { x: 3, y: 2 };
+        let out_offset = Offset { x: 5, y: 4 };
+
+        let layer_bytes = layer_size.width * layer_size.height * 4;
+        let (bg_buf, rest) = ctx.source.split_at_mut(layer_bytes);
+        let fg_buf = &mut rest[..layer_bytes];
+        // Fill full layers with sentinel and populate only the selected BG/FG sub-rectangles.
+        bg_buf.fill(0x33);
+        fg_buf.fill(0x77);
+        for y in 0..region.height {
+            for x in 0..region.width {
+                let bg_idx = ((bg_offset.y + y) * layer_size.width + bg_offset.x + x) * 4;
+                let fg_idx = ((fg_offset.y + y) * layer_size.width + fg_offset.x + x) * 4;
+                // BG = blue with A=0 (requires BG alpha update to become opaque);
+                // FG = red with A=192 (non-symmetric so Invert differs from Preserve).
+                bg_buf[bg_idx..bg_idx + 4].copy_from_slice(&[200, 0, 0, 0]);
+                fg_buf[fg_idx..fg_idx + 4].copy_from_slice(&[0, 0, 200, 192]);
+            }
+        }
+
+        let out_bytes = (canvas.width * canvas.height * 4).next_multiple_of(SRAM_ALIGNMENT);
+        let dst = &mut ctx.destination[..out_bytes];
+
+        // 1. Sub-rectangle offsets on BG, FG, and Output with all AlphaUpdate modes.
+        for (bg_alpha, fg_alpha, expected_b, expected_r) in [
+            (
+                AlphaUpdate::Replace(255),
+                AlphaUpdate::Preserve,
+                50u8,
+                150u8,
+            ),
+            (
+                AlphaUpdate::Replace(255),
+                AlphaUpdate::Replace(64),
+                150u8,
+                50u8,
+            ),
+            (
+                AlphaUpdate::Replace(255),
+                AlphaUpdate::Scale(128),
+                125u8,
+                75u8,
+            ),
+            (AlphaUpdate::Invert, AlphaUpdate::Invert, 150u8, 50u8),
+        ] {
+            dst.fill(0xa5);
+            blend
+                .run(
+                    Background {
+                        data: bg_buf,
+                        size: layer_size,
+                        format: BackgroundFormat::Argb8888,
+                        offset: bg_offset,
+                    },
+                    Foreground {
+                        data: fg_buf,
+                        size: layer_size,
+                        format: ForegroundFormat::Argb8888,
+                        offset: fg_offset,
+                    },
+                    BlendOutput {
+                        data: dst,
+                        size: canvas,
+                        format: BlendOutputFormat::Argb8888,
+                        offset: out_offset,
+                    },
+                    region,
+                    BlendConfig::default()
+                        .with_background_alpha_update(bg_alpha)
+                        .with_foreground_alpha_update(fg_alpha),
+                )
+                .unwrap();
+
+            for y in 0..canvas.height {
+                for x in 0..canvas.width {
+                    let idx = (y * canvas.width + x) * 4;
+                    let inside = (out_offset.x..out_offset.x + region.width).contains(&x)
+                        && (out_offset.y..out_offset.y + region.height).contains(&y);
+                    let px = &dst[idx..idx + 4];
+                    if inside {
+                        assert!(
+                            px[0].abs_diff(expected_b) <= 2
+                                && px[1] == 0
+                                && px[2].abs_diff(expected_r) <= 2
+                                && px[3] == 255,
+                            "({bg_alpha:?}, {fg_alpha:?}) ({x}, {y}): {px:?}",
+                        );
+                    } else {
+                        assert_eq!(px, &[0xa5; 4], "guard ({x}, {y})");
+                    }
+                }
+            }
+        }
+
+        // 2. BG RGB565 byte_swap + FG RGB888 rgb_swap -> RGB888 output.
+        let small = Size {
+            width: 8,
+            height: 8,
+        };
+        let pixels = small.width * small.height;
+        let (bg_565, rest) = ctx.source.split_at_mut(pixels * 2);
+        let fg_888 = &mut rest[..pixels * 3];
+        // Big-endian RGB565 blue (0x001f -> [0x00, 0x1f]).
+        bg_565.as_chunks_mut::<2>().0.fill(0x001fu16.to_be_bytes());
+        // RGB888 with B=200, G=0, R=0; rgb_swap turns it into B=0, G=0, R=200.
+        fg_888.as_chunks_mut::<3>().0.fill([200, 0, 0]);
+        let rgb_dst = &mut ctx.destination[..(pixels * 3).next_multiple_of(SRAM_ALIGNMENT)];
+        rgb_dst.fill(0xa5);
+        blend
+            .run(
+                Background {
+                    data: bg_565,
+                    size: small,
+                    format: BackgroundFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                Foreground {
+                    data: fg_888,
+                    size: small,
+                    format: ForegroundFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: rgb_dst,
+                    size: small,
+                    format: BlendOutputFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                small,
+                BlendConfig::default()
+                    .with_background_byte_swap(true)
+                    .with_foreground_rgb_swap(true)
+                    .with_foreground_alpha_update(AlphaUpdate::Replace(128)),
+            )
+            .unwrap();
+        for (i, px) in rgb_dst[..pixels * 3].as_chunks::<3>().0.iter().enumerate() {
+            // RGB565 blue 0x001f expands to B=248; 50% blend with R=200 => B≈124, G=0, R≈100.
+            assert!(
+                px[0].abs_diff(124) <= 3 && px[1] == 0 && px[2].abs_diff(100) <= 2,
+                "swap blend pixel {i}: {px:?}",
+            );
+        }
+
+        // 3. Reinitialize Blend with swapped TX channels and RX CH2 targeting PSRAM: BG RGB888
+        //    rgb_swap + FG RGB565 byte_swap (50% alpha) -> PSRAM RGB565.
+        drop(blend);
+        let mut blend = Blend::new(
+            ctx.ppa.reborrow(),
+            ctx.tx1.reborrow(),
+            ctx.tx0.reborrow(),
+            ctx.rx2.reborrow(),
+        );
+        const PSRAM_SIZE: Size = Size {
+            width: 16,
+            height: 16,
+        };
+        const PSRAM_PIXELS: usize = PSRAM_SIZE.width * PSRAM_SIZE.height;
+        const PSRAM_OUT_BYTES: usize = PSRAM_PIXELS * 2;
+        let (bg_888, rest) = ctx.source.split_at_mut(PSRAM_PIXELS * 3);
+        let fg_565 = &mut rest[..PSRAM_PIXELS * 2];
+        // RGB888 red [0, 0, 248]; background_rgb_swap turns it into blue [248, 0, 0].
+        bg_888.as_chunks_mut::<3>().0.fill([0, 0, 248]);
+        // Big-endian RGB565 red (0xf800 -> [0xf8, 0x00]); foreground_byte_swap restores red.
+        fg_565.as_chunks_mut::<2>().0.fill(0xf800u16.to_be_bytes());
+        let mut psram = Box::new_in(Buffer([0xa5u8; PSRAM_OUT_BYTES]), ExternalMemory);
+        let psram_off = Offset { x: 4, y: 4 };
+        let psram_reg = Size {
+            width: 8,
+            height: 8,
+        };
+        blend
+            .run(
+                Background {
+                    data: bg_888,
+                    size: PSRAM_SIZE,
+                    format: BackgroundFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Foreground {
+                    data: fg_565,
+                    size: PSRAM_SIZE,
+                    format: ForegroundFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: &mut psram.0,
+                    size: PSRAM_SIZE,
+                    format: BlendOutputFormat::Rgb565,
+                    offset: psram_off,
+                },
+                psram_reg,
+                BlendConfig::default()
+                    .with_background_rgb_swap(true)
+                    .with_foreground_byte_swap(true)
+                    .with_foreground_alpha_update(AlphaUpdate::Replace(128)),
+            )
+            .unwrap();
+        for y in 0..PSRAM_SIZE.height {
+            for x in 0..PSRAM_SIZE.width {
+                let idx = (y * PSRAM_SIZE.width + x) * 2;
+                let inside = (psram_off.x..psram_off.x + psram_reg.width).contains(&x)
+                    && (psram_off.y..psram_off.y + psram_reg.height).contains(&y);
+                let bytes = [psram.0[idx], psram.0[idx + 1]];
+                if inside {
+                    let px = u16::from_le_bytes(bytes);
+                    let r5 = (px >> 11) & 0x1f;
+                    let g6 = (px >> 5) & 0x3f;
+                    let b5 = px & 0x1f;
+                    assert!(
+                        r5.abs_diff(15) <= 1 && g6 == 0 && b5.abs_diff(15) <= 1,
+                        "psram ({x}, {y}): {px:#06x}",
+                    );
+                } else {
+                    assert_eq!(bytes, [0xa5, 0xa5], "psram guard ({x}, {y})");
+                }
+            }
+        }
+        assert_eq!(
+            blend.run(
+                Background {
+                    data: bg_888,
+                    size: PSRAM_SIZE,
+                    format: BackgroundFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Foreground {
+                    data: fg_565,
+                    size: PSRAM_SIZE,
+                    format: ForegroundFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: &mut psram.0[1..],
+                    size: small,
+                    format: BlendOutputFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                small,
+                BlendConfig::default(),
+            ),
+            Err(Error::UnalignedBuffer),
+        );
+    }
+
+    #[test]
+    fn test_blend_yuv_gray_and_errors(mut ctx: Context) {
+        let mut blend = Blend::new(
+            ctx.ppa.reborrow(),
+            ctx.tx0.reborrow(),
+            ctx.tx1.reborrow(),
+            ctx.rx0.reborrow(),
+        );
+        let size = Size {
+            width: 16,
+            height: 8,
+        };
+        let pixels = size.width * size.height;
+        let run_full = |blend: &mut Blend<'_, Blocking>,
+                        bg: (&[u8], BackgroundFormat),
+                        fg: (&[u8], ForegroundFormat),
+                        out: (&mut [u8], BlendOutputFormat),
+                        config: BlendConfig| {
+            blend.run(
+                Background {
+                    data: bg.0,
+                    size,
+                    format: bg.1,
+                    offset: Offset::default(),
+                },
+                Foreground {
+                    data: fg.0,
+                    size,
+                    format: fg.1,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: out.0,
+                    size,
+                    format: out.1,
+                    offset: Offset::default(),
+                },
+                size,
+                config,
+            )
+        };
+
+        // 1. All four BG YUV422 pack orders (BT.601 limited red: Y=82, U=90, V=240) with
+        //    transparent FG -> RGB888 output.
+        let (bg_yuv, rest) = ctx.source.split_at_mut(pixels * 2);
+        let fg_rgb = &mut rest[..pixels * 3];
+        fg_rgb.fill(0);
+        let dst_rgb = &mut ctx.destination[..(pixels * 3).next_multiple_of(SRAM_ALIGNMENT)];
+        for (format, pair) in [
+            (BackgroundFormat::Uyvy422, [90u8, 82, 240, 82]),
+            (BackgroundFormat::Vyuy422, [240, 82, 90, 82]),
+            (BackgroundFormat::Yuyv422, [82, 90, 82, 240]),
+            (BackgroundFormat::Yvyu422, [82, 240, 82, 90]),
+        ] {
+            bg_yuv.as_chunks_mut::<4>().0.fill(pair);
+            dst_rgb.fill(0xa5);
+            run_full(
+                &mut blend,
+                (bg_yuv, format),
+                (fg_rgb, ForegroundFormat::Rgb888),
+                (dst_rgb, BlendOutputFormat::Rgb888),
+                BlendConfig::default().with_foreground_alpha_update(AlphaUpdate::Replace(0)),
+            )
+            .unwrap();
+            for (i, px) in dst_rgb[..pixels * 3].as_chunks::<3>().0.iter().enumerate() {
+                assert!(
+                    px[0] <= 4 && px[1] <= 4 && px[2] >= 250,
+                    "{format:?} pixel {i}: {px:?}",
+                );
+            }
+        }
+
+        // 2. BG YUV420 (BT.709 full red) with 0-alpha FG -> YUV420 and UYVY422 outputs.
+        let yuv420_bytes = BackgroundFormat::Yuv420.buffer_len(size).unwrap();
+        assert_eq!(yuv420_bytes, pixels * 3 / 2);
+        assert_eq!(
+            BlendOutputFormat::Yuv420.buffer_len(Size {
+                width: 2,
+                height: 3,
+            }),
+            None,
+        );
+        let (bg_420, rest) = ctx.source.split_at_mut(yuv420_bytes);
+        let fg_420 = &mut rest[..pixels * 3];
+        fg_420.fill(0);
+        // Full-range BT.709 pure red: Y≈54, U≈99, V≈255 (2x2 block: row0=[U,Y,Y], row1=[V,Y,Y]).
+        for row_pair in 0..size.height / 2 {
+            let r0 = (row_pair * 2) * (size.width * 3 / 2);
+            let r1 = (row_pair * 2 + 1) * (size.width * 3 / 2);
+            for col_pair in 0..size.width / 2 {
+                let c = col_pair * 3;
+                bg_420[r0 + c..r0 + c + 3].copy_from_slice(&[99, 54, 54]);
+                bg_420[r1 + c..r1 + c + 3].copy_from_slice(&[255, 54, 54]);
+            }
+        }
+        let bt709_full = BlendConfig::default()
+            .with_background_yuv_range(ColorRange::Full)
+            .with_background_yuv_standard(ColorStandard::Bt709)
+            .with_output_yuv_range(ColorRange::Full)
+            .with_output_yuv_standard(ColorStandard::Bt709)
+            .with_foreground_alpha_update(AlphaUpdate::Replace(0));
+        let dst_420 = &mut ctx.destination[..yuv420_bytes.next_multiple_of(SRAM_ALIGNMENT)];
+        dst_420.fill(0xa5);
+        run_full(
+            &mut blend,
+            (bg_420, BackgroundFormat::Yuv420),
+            (fg_420, ForegroundFormat::Rgb888),
+            (dst_420, BlendOutputFormat::Yuv420),
+            bt709_full,
+        )
+        .unwrap();
+        for (i, (&actual, &expected)) in dst_420[..yuv420_bytes]
+            .iter()
+            .zip(bg_420.iter())
+            .enumerate()
+        {
+            assert!(
+                actual.abs_diff(expected) <= 4,
+                "yuv420 round-trip byte {i}: actual={actual}, expected={expected}",
+            );
+        }
+
+        // Odd YUV420 offset rejected.
+        assert_eq!(
+            blend.run(
+                Background {
+                    data: bg_420,
+                    size,
+                    format: BackgroundFormat::Yuv420,
+                    offset: Offset { x: 1, y: 0 },
+                },
+                Foreground {
+                    data: fg_420,
+                    size,
+                    format: ForegroundFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: dst_420,
+                    size,
+                    format: BlendOutputFormat::Yuv420,
+                    offset: Offset::default(),
+                },
+                Size {
+                    width: 4,
+                    height: 4,
+                },
+                bt709_full,
+            ),
+            Err(Error::InvalidSize),
+        );
+
+        let dst_422 = &mut ctx.destination[..(pixels * 2).next_multiple_of(SRAM_ALIGNMENT)];
+        dst_422.fill(0xa5);
+        run_full(
+            &mut blend,
+            (bg_420, BackgroundFormat::Yuv420),
+            (fg_420, ForegroundFormat::Rgb888),
+            (dst_422, BlendOutputFormat::Uyvy422),
+            bt709_full,
+        )
+        .unwrap();
+        for (i, chunk) in dst_422[..pixels * 2].as_chunks::<4>().0.iter().enumerate() {
+            for (byte, (&actual, expected)) in chunk.iter().zip([99u8, 54, 255, 54]).enumerate() {
+                assert!(
+                    actual.abs_diff(expected) <= 4,
+                    "uyvy422 pair {i} byte {byte}: actual={actual}, expected={expected}",
+                );
+            }
+        }
+
+        // 3. BG Gray8 + FG RGB888 -> Gray8 with custom Rgb2Gray weights (red-only).
+        let (bg_gray, rest) = ctx.source.split_at_mut(pixels);
+        let fg_gray_rgb = &mut rest[..pixels * 3];
+        bg_gray.fill(40);
+        fg_gray_rgb.as_chunks_mut::<3>().0.fill([10, 20, 200]); // B=10, G=20, R=200
+        let dst_gray = &mut ctx.destination[..pixels.next_multiple_of(SRAM_ALIGNMENT)];
+        dst_gray.fill(0xa5);
+        run_full(
+            &mut blend,
+            (bg_gray, BackgroundFormat::Gray8),
+            (fg_gray_rgb, ForegroundFormat::Rgb888),
+            (dst_gray, BlendOutputFormat::Gray8),
+            BlendConfig::default()
+                .with_foreground_alpha_update(AlphaUpdate::Replace(128))
+                .with_rgb2gray(Rgb2Gray { r: 255, g: 1, b: 0 }),
+        )
+        .unwrap();
+        // 50% blend of BG gray=40 and FG R=200 => R≈120, G≈30 => (255*120 + 1*30) >> 8 ≈ 119.
+        for (i, &actual) in dst_gray[..pixels].iter().enumerate() {
+            assert!(
+                actual.abs_diff(119) <= 3,
+                "gray8 pixel {i}: actual={actual}"
+            );
+        }
+
+        // 4. Blend-specific config validation errors (shared validators are tested above).
+        for bad_config in [
+            BlendConfig::default().with_rgb2gray(Rgb2Gray {
+                r: 100,
+                g: 100,
+                b: 100,
+            }),
+            BlendConfig::default().with_background_byte_swap(true),
+            BlendConfig::default().with_background_rgb_swap(true),
+            BlendConfig::default().with_foreground_byte_swap(true),
+        ] {
+            assert_eq!(
+                run_full(
+                    &mut blend,
+                    (bg_gray, BackgroundFormat::Gray8),
+                    (fg_gray_rgb, ForegroundFormat::Rgb888),
+                    (dst_gray, BlendOutputFormat::Gray8),
+                    bad_config,
+                ),
+                Err(Error::InvalidConfig),
             );
         }
     }
