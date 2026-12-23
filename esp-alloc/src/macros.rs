@@ -18,8 +18,7 @@ macro_rules! heap_allocator {
 
         unsafe {
             $crate::HEAP.add_region($crate::HeapRegion::new(
-                HEAP.as_mut_ptr() as *mut u8,
-                $size,
+                HEAP.as_mut_ptr() as *mut [u8],
                 $crate::MemoryCapability::Internal.into(),
             ));
         }
@@ -57,8 +56,7 @@ macro_rules! psram_allocator {
         let (start, size) = $psram.raw_parts();
         unsafe {
             $crate::HEAP.add_region($crate::HeapRegion::new(
-                start,
-                size,
+                core::ptr::slice_from_raw_parts_mut(start, size),
                 $crate::MemoryCapability::External.into(),
             ));
         }
