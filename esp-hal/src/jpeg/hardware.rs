@@ -17,6 +17,7 @@ use crate::{
         AnyDma2dTxChannel,
         BURST_128_BYTES,
         Channels,
+        MACRO_BLOCK_NONE,
         invalidate,
         writeback,
     },
@@ -27,6 +28,11 @@ use crate::{
 };
 
 const JPEG_TRIGGER: u8 = 0;
+
+enum Reorder {
+    Tx { swap_bytes: bool },
+    Rx,
+}
 
 pub(super) enum TransferError {
     Hardware,
@@ -76,23 +82,40 @@ impl<'d> Codec<'d> {
     }
 
     pub(super) fn configure_encoder_dma(&mut self, subsampling: Subsampling, swap_bytes: bool) {
+        self.configure_dma(subsampling, Reorder::Tx { swap_bytes });
+    }
+
+    pub(super) fn configure_decoder_dma(&mut self, subsampling: Subsampling) {
+        self.configure_dma(subsampling, Reorder::Rx);
+    }
+
+    fn configure_dma(&mut self, subsampling: Subsampling, reorder: Reorder) {
         let dma = DMA2D::regs();
         let ([tx_channel], rx_channel) = self.channels.indices();
         self.channels.connect([JPEG_TRIGGER], JPEG_TRIGGER);
-        if swap_bytes {
+        let tx_reorder = matches!(reorder, Reorder::Tx { .. });
+        if matches!(reorder, Reorder::Tx { swap_bytes: true }) {
             self.channels.swap_tx_pixel_bytes();
         }
         let block_size = sampling_bits(subsampling);
         dma.out_conf0_ch(tx_channel).modify(|_, w| unsafe {
-            w.out_reorder_en_ch().set_bit();
+            w.out_reorder_en_ch().bit(tx_reorder);
             w.out_mem_burst_length_ch().bits(BURST_128_BYTES);
             w.out_page_bound_en_ch().set_bit();
-            w.out_macro_block_size_ch().bits(block_size);
+            w.out_macro_block_size_ch().bits(if tx_reorder {
+                block_size
+            } else {
+                MACRO_BLOCK_NONE
+            });
             w.outdscr_burst_en_ch().set_bit()
         });
         dma.in_conf0_ch(rx_channel).modify(|_, w| unsafe {
             w.in_mem_burst_length_ch().bits(BURST_128_BYTES);
             w.in_page_bound_en_ch().set_bit();
+            if !tx_reorder {
+                w.in_reorder_en_ch().set_bit();
+                w.in_macro_block_size_ch().bits(block_size);
+            }
             w.indscr_burst_en_ch().set_bit()
         });
     }
@@ -187,6 +210,8 @@ pub(super) fn set_picture_size(width: u16, height: u16) {
 pub(super) enum QuantizationSlot {
     T0,
     T1,
+    T2,
+    T3,
 }
 
 pub(super) fn write_quantization_table(slot: QuantizationSlot, values: &[u8; 64]) {
@@ -202,6 +227,8 @@ pub(super) fn write_quantization_table(slot: QuantizationSlot, values: &[u8; 64]
     match slot {
         QuantizationSlot::T0 => write_table!(t0qnr, t0_qnr_val),
         QuantizationSlot::T1 => write_table!(t1qnr, t1_qnr_val),
+        QuantizationSlot::T2 => write_table!(t2qnr, t2_qnr_val),
+        QuantizationSlot::T3 => write_table!(t3qnr, t3_qnr_val),
     }
 }
 

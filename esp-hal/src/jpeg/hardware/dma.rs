@@ -77,6 +77,20 @@ impl Descriptor {
         ])
     }
 
+    pub(in crate::jpeg) fn linear_tx(address: u32, length: usize) -> Self {
+        let length = length as u32;
+        let low = length & DMA_FIELD_MASK;
+        let high = length >> DMA_FIELD_BITS;
+        Self([
+            DMA_OWNED | (low << DMA_FIELD_BITS) | low,
+            ((PixelPacking::Bits8 as u32) << 28) | (high << DMA_FIELD_BITS) | high,
+            0,
+            address,
+            0,
+            0,
+        ])
+    }
+
     pub(in crate::jpeg) fn received_len(&self) -> usize {
         // SAFETY: DMA has stopped and the descriptor was invalidated.
         let word0 = unsafe { ptr::read_volatile(&raw const self.0[0]) };

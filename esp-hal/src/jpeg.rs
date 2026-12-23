@@ -1,4 +1,4 @@
-//! Hardware baseline JPEG encoding.
+//! Hardware baseline JPEG encoding and decoding.
 //!
 //! ## Supported Formats
 //!
@@ -9,12 +9,18 @@
 //! | YCbCr 4:2:2 (YUYV, UYVY) | 4:2:2, 4:2:0 |
 //! | Packed YCbCr 4:2:0 | 4:2:0 |
 //! | Grayscale | Grayscale |
+//!
+//! See [`Decoder`] and [`DecodeFormat`] for supported decoder inputs and outputs.
 
+mod decoder;
 mod encoder;
 mod hardware;
 mod tables;
 
-pub use self::encoder::{EncodeConfig, EncodeError, EncodeFormat, Encoder};
+pub use self::{
+    decoder::{DecodeError, DecodeFormat, DecodeInfo, Decoder},
+    encoder::{EncodeConfig, EncodeError, EncodeFormat, Encoder},
+};
 
 /// Chroma subsampling of a JPEG image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
