@@ -63,6 +63,9 @@ pub enum Chip {
     Esp32h2,
     /// ESP32-H4
     Esp32h4,
+    /// ESP32-H21
+    #[value(alias = "h21")]
+    Esp32h21,
     /// ESP32-P4 (chip revision v3.x / eco5 only)
     #[value(alias = "p4")]
     Esp32p4,
@@ -313,9 +316,11 @@ fn input_hash(workspace: &Path) -> Result<String> {
     for file in files {
         let relative = file.strip_prefix(&root).unwrap();
         hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
-        hasher.update(
-            std::fs::read(&file).with_context(|| format!("Failed to read {}", file.display()))?,
-        );
+        // Git checks text files out as CRLF on Windows. That is not a metadata change.
+        let contents = std::fs::read_to_string(&file)
+            .with_context(|| format!("Failed to read {}", file.display()))?
+            .replace("\r\n", "\n");
+        hasher.update(contents.as_bytes());
     }
 
     Ok(format!("{:x}", hasher.finalize()))

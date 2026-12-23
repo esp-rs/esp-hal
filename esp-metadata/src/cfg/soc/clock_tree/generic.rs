@@ -31,7 +31,7 @@ use crate::{
             expr_compiler::{ExprCompiler, Operand},
             mux::{MultiplexerVariant, variant_bounds},
         },
-        soc::ProcessedClockData,
+        soc::{ApplyTarget, ProcessedClockData},
     },
     number,
 };
@@ -299,6 +299,11 @@ impl ClockTreeNodeType for Generic {
         // TODO: support reject exprs - implement `value(node, property)` in expressions
 
         let func_body = if num_inputs == 1 {
+            let hal_target = if instance.update_group.is_some() {
+                quote! { group }
+            } else {
+                quote! { clocks }
+            };
             // An always-on node holds its source from the first configuration on.
             let hold_upstream = if instance.properties.always_on() {
                 let request_upstream =
@@ -313,7 +318,7 @@ impl ClockTreeNodeType for Generic {
             };
             quote! {
                 #hold_upstream
-                #hal_impl(clocks, old_config, config);
+                #hal_impl(#hal_target, old_config, config);
             }
         } else {
             let request_upstream = self.impl_request_upstream(instance, tree, quote! { config });
@@ -386,6 +391,12 @@ impl ClockTreeNodeType for Generic {
             let mut variables = HashMap::new();
 
             for (var, param) in self.params.iter() {
+                if matches!(param, NodeParameter::Source(_)) {
+                    // A source parameter resolves to the frequency of the selected source.
+                    let (_, source) = self.source_frequency_operand(instance, tree, receiver);
+                    variables.insert(var.as_str(), source);
+                    continue;
+                }
                 let param_fn = format_ident!("{}", var);
                 variables.insert(
                     var.as_str(),
@@ -400,9 +411,20 @@ impl ClockTreeNodeType for Generic {
         });
 
         let config_field = instance.properties.indexed_config_accessor();
+        let (params, clock_binding) = if instance.update_group.is_some() {
+            let target = instance.config_apply_target(ApplyTarget::Used);
+            (
+                quote! { #target },
+                quote! { let clocks = &mut *group.clocks; },
+            )
+        } else {
+            (quote! { #(#receiver,)* clocks: &mut ClockTree }, quote! {})
+        };
+
         quote! {
-            pub fn #apply_fn_name(#(#receiver,)* clocks: &mut ClockTree, config: #ty_name) {
+            pub fn #apply_fn_name(#params, config: #ty_name) {
                 #reject_exprs
+                #clock_binding
                 let old_config = #config_field.replace(config);
 
                 #refresh_call
@@ -410,6 +432,20 @@ impl ClockTreeNodeType for Generic {
                 #func_body
             }
         }
+    }
+
+    fn update_group_release(
+        &self,
+        instance: &ClockTreeNodeInstance,
+        _tree: &ProcessedClockData,
+        _selector: TokenStream,
+    ) -> Result<Option<TokenStream>> {
+        anyhow::ensure!(
+            self.upstream_clocks().len() == 1,
+            "Clock node `{}`: a generic node with a source parameter can not be in an update group",
+            instance.name_str()
+        );
+        Ok(None)
     }
 
     fn validate_configures_expr(
@@ -681,50 +717,9 @@ impl ClockTreeNodeType for Generic {
     ) -> TokenStream {
         let mut variables = HashMap::new();
 
-        // Source clock
-        let source_param_name = self.clock_source_parameter();
-        let source_frequency_tokens = match self.upstream_clocks() {
-            ClockSource::Fixed(input) => {
-                let source_node = instance.resolve_node(tree, &input);
-                source_node.frequency_call_with_receiver(frequency_receiver)
-            }
-            ClockSource::Mux(inputs) if inputs.len() == 1 => {
-                let source_node = instance.resolve_node(tree, &inputs[0].outputs);
-                source_node.frequency_call_with_receiver(frequency_receiver)
-            }
-            ClockSource::Mux(inputs) => {
-                let ty_name = self.param_type_name(instance, source_param_name);
-                let source_param_name = format_ident!("{source_param_name}");
-
-                let (variants, variant_frequencies) = inputs
-                    .iter()
-                    .map(|variant| {
-                        let cfg_attr = variant.cfg_attr();
-                        let name = variant.config_enum_variant_name();
-                        let source_node = instance.resolve_node(tree, &variant.outputs);
-
-                        (
-                            quote! { #cfg_attr #ty_name::#name },
-                            source_node.frequency_call_with_receiver(frequency_receiver),
-                        )
-                    })
-                    .unzip::<_, _, Vec<_>, Vec<_>>();
-
-                quote! {
-                    match config.#source_param_name {
-                        #(#variants => #variant_frequencies,)*
-                    }
-                }
-            }
-        };
-        let source_bounds = match self.upstream_clocks() {
-            ClockSource::Fixed(input) => instance.upstream_bounds(tree, input),
-            ClockSource::Mux(inputs) => variant_bounds(inputs, instance, tree),
-        };
-        variables.insert(
-            source_param_name,
-            Operand::new(source_frequency_tokens, source_bounds),
-        );
+        let (source_param_name, source) =
+            self.source_frequency_operand(instance, tree, frequency_receiver);
+        variables.insert(source_param_name, source);
 
         // Numeric parameters
         variables.extend(self.params.iter().flat_map(|(var, p)| {
@@ -962,6 +957,60 @@ impl Generic {
                 .map(|variant| instance.resolve_node(tree, &variant.outputs))
                 .collect(),
         }
+    }
+
+    /// Returns the source clock variable of the output expression, and the frequency of the
+    /// source selected by `config`.
+    fn source_frequency_operand(
+        &self,
+        instance: &ClockTreeNodeInstance,
+        tree: &ProcessedClockData,
+        frequency_receiver: &[TokenStream],
+    ) -> (&str, Operand) {
+        let source_param_name = self.clock_source_parameter();
+        let source_frequency_tokens = match self.upstream_clocks() {
+            ClockSource::Fixed(input) => {
+                let source_node = instance.resolve_node(tree, input);
+                source_node.frequency_call_with_receiver(frequency_receiver)
+            }
+            ClockSource::Mux(inputs) if inputs.len() == 1 => {
+                let source_node = instance.resolve_node(tree, &inputs[0].outputs);
+                source_node.frequency_call_with_receiver(frequency_receiver)
+            }
+            ClockSource::Mux(inputs) => {
+                let ty_name = self.param_type_name(instance, source_param_name);
+                let source_param_name = format_ident!("{source_param_name}");
+
+                let (variants, variant_frequencies) = inputs
+                    .iter()
+                    .map(|variant| {
+                        let cfg_attr = variant.cfg_attr();
+                        let name = variant.config_enum_variant_name();
+                        let source_node = instance.resolve_node(tree, &variant.outputs);
+
+                        (
+                            quote! { #cfg_attr #ty_name::#name },
+                            source_node.frequency_call_with_receiver(frequency_receiver),
+                        )
+                    })
+                    .unzip::<_, _, Vec<_>, Vec<_>>();
+
+                quote! {
+                    match config.#source_param_name {
+                        #(#variants => #variant_frequencies,)*
+                    }
+                }
+            }
+        };
+        let source_bounds = match self.upstream_clocks() {
+            ClockSource::Fixed(input) => instance.upstream_bounds(tree, input),
+            ClockSource::Mux(inputs) => variant_bounds(inputs, instance, tree),
+        };
+
+        (
+            source_param_name,
+            Operand::new(source_frequency_tokens, source_bounds),
+        )
     }
 
     /// Returns the range of values a parameter can take.

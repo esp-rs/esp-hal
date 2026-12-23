@@ -6,7 +6,7 @@ use super::super::{
 use crate::{gpio::OutputSignal, pac::ledc::RegisterBlock, soc::clocks, time::Rate};
 
 pub(super) fn set_global_slow_clock(ledc: &RegisterBlock, clock_source: LSGlobalClkSource) {
-    let pcr = unsafe { &*crate::peripherals::PCR::ptr() };
+    let pcr = crate::peripherals::PCR::regs();
     pcr.ledc_sclk_conf().write(|w| w.ledc_sclk_en().set_bit());
     match clock_source {
         LSGlobalClkSource::APBClk => {

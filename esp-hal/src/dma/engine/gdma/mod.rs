@@ -24,6 +24,30 @@ use crate::{
 #[cfg_attr(dma_gdma_version = "3", path = "ahb_v3.rs")]
 mod implementation;
 
+for_each_dma_engine! {
+    ("AHB_GDMA", $($level:literal),+) => {
+        priority_enum!(AhbPriority, "AHB GDMA", $($level),+);
+    };
+}
+
+for_each_dma_engine! {
+    (
+        "AHB_GDMA",
+        internal = [$($internal:ident),+],
+        external = [$($external:ident),*],
+        external_default = $external_default:ident
+    ) => {
+        declare_engine_config!(
+            /// Configuration of an AHB GDMA channel.
+            AhbGdmaConfig, "an AHB GDMA channel", Ahb,
+            internal = [$($internal),+],
+            external = [$($external),*],
+            external_default = $external_default,
+            priority = AhbPriority
+        );
+    };
+}
+
 /// Immutable per-channel metadata owned by each `DMA_CH*` singleton.
 pub(crate) struct ChannelInfo {
     /// Hardware channel index used to select the register bank.
@@ -96,6 +120,7 @@ impl AhbGdmaChannel<'_> {
 
 impl crate::private::Sealed for AhbGdmaChannel<'_> {}
 impl<'d> DmaChannel for AhbGdmaChannel<'d> {
+    type Config = AhbGdmaConfig;
     type Rx = AhbGdmaRxChannel<'d>;
     type Tx = AhbGdmaTxChannel<'d>;
 
@@ -240,7 +265,6 @@ for_each_dma_channel! {
 
 fn init_dma_racey() {
     // FIXME: reset/clock enable belongs to metadata
-    use crate::RegisterToggle;
     DMA::regs()
         .misc_conf()
         .toggle(|w, en| w.ahbm_rst_inter().bit(en));

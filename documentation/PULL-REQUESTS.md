@@ -98,7 +98,7 @@ you submit, so review and test it before you ask for a review.
   documentation does. Follow its [Style](./API-DOC-RULES.md#style) and
   [Wording](./API-DOC-RULES.md#wording) rules: short sentences with one idea each, active voice,
   and the present tense.
-- Leave out the template's greeting and submission checklist, and start the body at
+- Leave out the template's greeting and guideline links, and start the body at
   `#### Description`.
 - Do not walk through the diff, restate the issue, or describe how you found the bug.
 - Raise trade-offs, open questions, or follow-ups only when you need a reviewer's decision.
@@ -115,8 +115,8 @@ maintainer will either write them or apply the `skip-changelog` label before the
 PR is merged.
 
 If you do want to document your change, add entries directly in the PR description
-using the structured sections in the template. Do **not** edit `CHANGELOG.md`.
-Those files are updated automatically at release time from the PR descriptions.
+using the structured sections in the template. Do **not** edit `CHANGELOG.md` or
+`MIGRATING-*.md`. Those files are updated automatically at release time from the PR descriptions.
 
 ### Format
 
@@ -169,6 +169,10 @@ Each item in the `# Changelog` section must begin with one of:
 If your change requires user code to be updated, add a `# Migration guide` section. Each breaking
 change needs a `## crate/area` heading and a `### Title` for the specific change, followed by the
 migration steps.
+
+Write a migration guide entry only when users need a step that the changelog entry does not give,
+for example a replacement API or a changed signature. Do not repeat the changelog entry in other
+words. For example, "Removed: Support for embassy-sync 0.6 and 0.7." needs no migration guide entry.
 
 If your change breaks the stable API of a crate, the PR needs the `breaking-change-<crate-name>`
 label (e.g. `breaking-change-esp-hal`). Without it, the semver check in CI fails. Ask a maintainer

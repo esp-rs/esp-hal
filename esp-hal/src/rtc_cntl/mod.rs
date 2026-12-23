@@ -123,10 +123,16 @@ unstable_module! {
     // only include sleep where it's been implemented
     #[cfg(sleep_driver_supported)]
     pub mod sleep;
+    // Public for esp-radio, which builds the REGDMA nodes of the radios.
+    #[cfg(modem_retention = "regdma")]
+    #[doc(hidden)]
+    pub mod regdma;
+    #[cfg(bod_driver_supported)]
+    pub mod brownout;
 }
 
 cfg_select! {
-    any(supports_cpu_power_down, modem_retention = "backup_dma") => {
+    any(supports_cpu_power_down, supports_modem_power_down) => {
         mod retention_memory;
         #[doc(hidden)]
         #[instability::unstable]
@@ -172,6 +178,7 @@ cfg_select! {
 #[cfg_attr(esp32c6, path = "rtc/esp32c6.rs")]
 #[cfg_attr(esp32c61, path = "rtc/esp32c61.rs")]
 #[cfg_attr(esp32h2, path = "rtc/esp32h2.rs")]
+#[cfg_attr(esp32h21, path = "rtc/esp32h21.rs")]
 #[cfg_attr(esp32h4, path = "rtc/esp32h4.rs")]
 #[cfg_attr(esp32p4, path = "rtc/esp32p4.rs")]
 #[cfg_attr(esp32s2, path = "rtc/esp32s2.rs")]
@@ -326,43 +333,6 @@ impl<'d> Rtc<'d> {
         Duration::from_micros(crate::clock::rtc_ticks_to_us(self.time_since_boot_raw()))
     }
 
-    /// Reads the current value of the boot time registers in microseconds.
-    #[cfg(lp_timer_driver_supported)]
-    fn boot_time_us(&self) -> u64 {
-        // For more info on about how RTC setting works and what it has to do with boot time, see https://github.com/esp-rs/esp-hal/pull/1883
-        let (low_reg, high_reg) = cfg_select! {
-            esp32s31 => (LP_AON::regs().lp_store(2), LP_AON::regs().lp_store(3)),
-            esp32p4 => (LP_AON::regs().lp_store2(), LP_AON::regs().lp_store3()),
-            _ => (LP_AON::regs().store2(), LP_AON::regs().store3()),
-        };
-
-        let l = low_reg.read().bits() as u64;
-        let h = high_reg.read().bits() as u64;
-
-        // https://github.com/espressif/esp-idf/blob/23e4823f17a8349b5e03536ff7653e3e584c9351/components/newlib/port/esp_time_impl.c#L115
-        l + (h << 32)
-    }
-
-    /// Sets the current value of the boot time registers in microseconds.
-    #[cfg(lp_timer_driver_supported)]
-    fn set_boot_time_us(&self, boot_time_us: u64) {
-        // Please see `boot_time_us` for documentation on registers and peripherals
-        // used for certain SOCs.
-
-        let (low_reg, high_reg) = cfg_select! {
-            esp32s31 => (LP_AON::regs().lp_store(2), LP_AON::regs().lp_store(3)),
-            esp32p4 => (LP_AON::regs().lp_store2(), LP_AON::regs().lp_store3()),
-            _ => (LP_AON::regs().store2(), LP_AON::regs().store3()),
-        };
-
-        // https://github.com/espressif/esp-idf/blob/23e4823/components/newlib/port/esp_time_impl.c#L102-L103
-
-        low_reg // Low bits
-            .write(|w| unsafe { w.bits((boot_time_us & 0xffff_ffff) as u32) });
-        high_reg // High bits
-            .write(|w| unsafe { w.bits((boot_time_us >> 32) as u32) });
-    }
-
     #[procmacros::doc_replace]
     /// Returns the current time in microseconds.
     ///
@@ -392,7 +362,7 @@ impl<'d> Rtc<'d> {
         // Current time is boot time + time since boot
 
         let rtc_time_us = self.time_since_power_up().as_micros();
-        let boot_time_us = self.boot_time_us();
+        let boot_time_us = boot_time_us();
         let wrapped_boot_time_us = u64::MAX - boot_time_us;
 
         // We can detect if we wrapped the boot time by checking if rtc time is greater
@@ -419,9 +389,9 @@ impl<'d> Rtc<'d> {
             // Subtracting time since boot and adding current new time is equivalent and
             // avoids overflow. We just checked that rtc_time_us is less than time_us
             // so this won't overflow.
-            self.set_boot_time_us(u64::MAX - rtc_time_us + current_time_us)
+            set_boot_time_us(u64::MAX - rtc_time_us + current_time_us)
         } else {
-            self.set_boot_time_us(current_time_us - rtc_time_us)
+            set_boot_time_us(current_time_us - rtc_time_us)
         }
     }
 
@@ -723,14 +693,46 @@ impl Swd {
     }
 }
 
+/// Reads the boot time registers, in microseconds.
+///
+/// The current time is the boot time plus the time since power-up. ESP-IDF keeps the boot time in
+/// the same registers, so the time survives a switch between the two.
+///
+/// See <https://github.com/espressif/esp-idf/blob/23e4823f17a8349b5e03536ff7653e3e584c9351/components/newlib/port/esp_time_impl.c#L102-L115>.
+#[cfg(lp_timer_driver_supported)]
+pub(crate) fn boot_time_us() -> u64 {
+    let (low_reg, high_reg) = cfg_select! {
+        esp32s31 => (LP_AON::regs().lp_store(2), LP_AON::regs().lp_store(3)),
+        esp32p4 => (LP_AON::regs().lp_store2(), LP_AON::regs().lp_store3()),
+        _ => (LP_AON::regs().store2(), LP_AON::regs().store3()),
+    };
+
+    let l = low_reg.read().bits() as u64;
+    let h = high_reg.read().bits() as u64;
+
+    l + (h << 32)
+}
+
+/// Writes the boot time registers, in microseconds.
+#[cfg(lp_timer_driver_supported)]
+pub(crate) fn set_boot_time_us(boot_time_us: u64) {
+    let (low_reg, high_reg) = cfg_select! {
+        esp32s31 => (LP_AON::regs().lp_store(2), LP_AON::regs().lp_store(3)),
+        esp32p4 => (LP_AON::regs().lp_store2(), LP_AON::regs().lp_store3()),
+        _ => (LP_AON::regs().store2(), LP_AON::regs().store3()),
+    };
+
+    low_reg.write(|w| unsafe { w.bits((boot_time_us & 0xffff_ffff) as u32) });
+    high_reg.write(|w| unsafe { w.bits((boot_time_us >> 32) as u32) });
+}
+
 /// Reads the LP timer counter, in its own tick units.
 ///
 /// `Rtc` owns `RTC_TIMER`, but the sleep alarm needs the same counter without the peripheral. This
 /// read is therefore a free function. A read first writes a register to make a snapshot, and then
 /// reads the snapshot from other registers. Two callers that do this at the same time can read the
 /// snapshot of the other caller, and the lock prevents that. The lock keeps interrupts disabled for
-/// the time of the snapshot, which is up to approximately 20 µs on esp32. That chip needs the
-/// update request set for one slow-clock period.
+/// the time of the snapshot, which on esp32 is up to one slow-clock period.
 #[cfg(lp_timer_driver_supported)]
 pub(crate) fn time_since_boot_raw() -> u64 {
     static SNAPSHOT: esp_sync::NonReentrantMutex<()> = esp_sync::NonReentrantMutex::new(());
@@ -741,13 +743,7 @@ pub(crate) fn time_since_boot_raw() -> u64 {
         // Load counter value
         cfg_select! {
             any(esp32, esp32s2, esp32s3, esp32c2, esp32c3) => {
-                // Keep update high for at least one RTC slowclk period, assumes 150k RTC_SLOWCLK
-                // Without this, this function may return a stale value
-                const UPDATE_COUNT: usize = if cfg!(esp32) { 20 } else { 10 };
-                for _ in 0..UPDATE_COUNT {
-                    rtc.time_update().write(|w| w.time_update().set_bit());
-                    crate::rom::ets_delay_us(1);
-                }
+                rtc.time_update().write(|w| w.time_update().set_bit());
             }
             _ => {
                 rtc.update().write(|w| w.main_timer_update().set_bit());
@@ -757,6 +753,7 @@ pub(crate) fn time_since_boot_raw() -> u64 {
         // Read counter value
         cfg_select! {
             esp32 => {
+                // The snapshot registers hold the previous value until `time_valid` sets.
                 while rtc.time_update().read().time_valid().bit_is_clear() {
                     // Might take 1 RTC slowclk period, don't flood RTC bus
                     crate::rom::ets_delay_us(1);
@@ -849,6 +846,8 @@ cfg_select! {
 
 Note: This chip does not support automatic light sleep. On this chip, `WakeLock` does nothing."
 )]
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[instability::unstable]
 #[non_exhaustive]
 pub struct WakeLock;

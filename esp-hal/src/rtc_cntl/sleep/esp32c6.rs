@@ -276,6 +276,11 @@ impl PowerSleepConfig {
         PMU::regs()
             .hp_sleep_xtal()
             .modify(|_, w| w.hp_sleep_xpd_xtal().bit(self.hp_sys.xtal.xpd_xtal()));
+        // Light sleep can enter the modem state, which must power the CPU domain as the sleep does.
+        PMU::regs().hp_modem_dig_power().modify(|_, w| {
+            w.hp_modem_pd_hp_cpu_pd_en()
+                .bit(self.hp_sys.dig_power.cpu_pd_en())
+        });
 
         // LP ACTIVE (hp_sleep_lp_*)
         PMU::regs()
@@ -727,6 +732,8 @@ impl RtcSleepConfig {
             // which is the dominant saving.
             self.pd_flags.set_pd_xtal(true);
             self.pd_flags.set_pd_rc_fast(true);
+            self.pd_flags
+                .set_pd_modem(crate::rtc_cntl::regdma::modem_power_down());
             self.pd_flags.set_pd_xtal32k(!lp_slow_uses_xtal32k);
         }
     }
@@ -825,7 +832,7 @@ impl RtcSleepConfig {
     ///
     /// The caller waits for the result of the request.
     #[inline(always)]
-    pub(crate) fn enter_sleep(&self) -> bool {
+    pub(crate) fn enter_sleep(&self, _saved: &SavedState) -> bool {
         request_sleep()
     }
 
@@ -856,3 +863,13 @@ impl SavedState {
         });
     }
 }
+
+/// Requests a light sleep with CPU retention. The ESP32-C6 needs no steps around the request.
+#[inline(always)]
+pub(crate) fn pmu_sleep_start(_saved: &SavedState) -> bool {
+    request_sleep()
+}
+
+/// Runs the wake steps after a CPU power-down. The ESP32-C6 has no wake steps.
+#[inline(always)]
+pub(crate) fn pmu_sleep_finish(_saved: &SavedState) {}

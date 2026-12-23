@@ -216,7 +216,8 @@ jobs:
           components: ""
           alias: "true"
 
+      # Required for nightly rustc changes. Change back after cargo-docs-rs is released on crates.io.
       - name: Install cargo-docs-rs
-        run: cargo install cargo-docs-rs --locked
+        run: cargo install --git https://github.com/syphar/cargo-docs-rs --rev 9859937a8454699f8891167a7881c989678f40bf
       - name: Run cargo-docs-rs
         run: cd esp-hal && cargo docs-rs

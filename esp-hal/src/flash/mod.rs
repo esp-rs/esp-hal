@@ -64,20 +64,42 @@
 //!   including a read.
 //! - Each operation suspends the caches. See [Optimization level](crate#optimization-level) for the
 //!   build requirement.
+#![cfg_attr(
+    psram_supports_code_in_psram,
+    doc = "
+## With `code-in-psram`
+
+The program runs from RAM and PSRAM, so the application's flash operations do not compete with
+code and read-only data fetches from flash. A flash operation leaves interrupts enabled, the caches
+on, and the other core running."
+)]
+#![cfg_attr(
+    all(psram_supports_code_in_psram, multi_core),
+    doc = "The other core does not fetch code or read-only data from flash, so every strategy
+behaves like [`MultiCoreStrategy::Ignore`]."
+)]
+#![cfg_attr(
+    psram_supports_code_in_psram,
+    doc = "
+Do not map flash during an erase or a write."
+)]
 
 use core::marker::PhantomData;
 
+#[cfg(not(code_in_psram))]
+use esp_sync::{
+    RestoreState,
+    raw::{RawLock, SingleCoreInterruptLock},
+};
 use procmacros::{BuilderLite, ram};
 
-use crate::{
-    Blocking,
-    DriverMode,
-    interrupt::free,
-    peripherals::FLASH,
-    soc::{cache, is_slice_in_dram},
-};
+#[cfg(all(multi_core, not(code_in_psram)))]
+use crate::system::{Cpu, multi_core};
+use crate::{Blocking, DriverMode, peripherals::FLASH, soc::is_slice_in_dram};
+#[cfg(not(code_in_psram))]
+use crate::{interrupt::free, soc::cache};
 
-mod mmu;
+pub(crate) mod mmu;
 mod rom;
 
 /// Word size required by the read and write paths, in bytes.
@@ -104,16 +126,19 @@ pub struct Config {
     ///
     /// [`MultiCoreStrategy::ignore`] is safe only when the other core cannot
     /// fetch from flash during the operation.
-    #[doc = cfg_select! {
-        feature = "rt" => "\n\nDefault: [`MultiCoreStrategy::AutoPark`].",
-        _ => "\n\nDefault: [`MultiCoreStrategy::Error`].",
-    }]
+    ///
+    /// Default: [`MultiCoreStrategy::AutoPark`].
     #[cfg(multi_core)]
     #[builder_lite(unstable)]
     multi_core_strategy: MultiCoreStrategy,
 }
 
 /// Strategy for the other core during flash operations.
+#[cfg_attr(
+    psram_supports_code_in_psram,
+    doc = "\n\nWith `code-in-psram`, the other core does not fetch code or read-only data from \
+           flash, so every strategy behaves like [`MultiCoreStrategy::Ignore`]."
+)]
 #[cfg(multi_core)]
 #[instability::unstable]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -121,18 +146,14 @@ pub struct Config {
 #[non_exhaustive]
 pub enum MultiCoreStrategy {
     /// Returns [`Error::OtherCoreRunning`] if the other core is running.
-    #[cfg_attr(not(feature = "rt"), default)]
     Error,
-    /// Posts an IPC function on the other core for the operation.
+    /// Parks the other core for the operation, as [`crate::system::CpuControl::park_core`] does.
     ///
-    /// The function runs from RAM. The function masks interrupts on that core and waits until
-    /// the operation finishes. The operation waits until that core enters the function. A core
-    /// that does not take the IPC interrupt delays the operation.
-    ///
-    /// If [`crate::system::CpuControl`] did not start the APP core, the CPU-control registers
-    /// stall that core instead.
-    #[cfg(feature = "rt")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "rt")))]
+    /// The operation waits until the other core parks. If the other core never takes the IPC
+    /// interrupt, the operation waits forever. Do not start the operation while the current core
+    /// holds a lock that an interrupt handler on the other core can wait for, for example a
+    /// critical section or a mutex. If the other core runs no code of this program, the operation
+    /// does not park the other core. See [`crate::system::is_running`].
     #[default]
     AutoPark,
     /// Does not check or stop the other core.
@@ -292,6 +313,11 @@ pub fn flash_mmu_drom_entries() -> core::ops::Range<u32> {
 ///
 /// Returns `None` when `index` is outside [`flash_mmu_drom_entries`], or when
 /// the entry is invalid or maps PSRAM.
+#[cfg_attr(
+    psram_supports_code_in_psram,
+    doc = "\n\nWith `code-in-psram`, the start-up unmaps flash. For entry `end - 1`, the function \
+           returns the offset of the app's first page, which the bootloader mapped."
+)]
 #[instability::unstable]
 pub fn flash_mmu_entry_offset(index: u32) -> Option<u32> {
     mmu::drom_entry_offset(index)
@@ -405,7 +431,8 @@ impl<'d> Flash<'d, Blocking> {
     /// - [`Error::NotSupported`] if `data` is not in DRAM.
     #[cfg_attr(
         multi_core,
-        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`]."
+        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`], \
+               without `code-in-psram`."
     )]
     /// - [`Error::IoError`], [`Error::IoTimeout`], or [`Error::Unknown`] if the ROM reports an I/O
     ///   error.
@@ -439,7 +466,8 @@ impl<'d> Flash<'d, Blocking> {
     /// - [`Error::NotSupported`] if `data` is not in DRAM.
     #[cfg_attr(
         multi_core,
-        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`]."
+        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`], \
+               without `code-in-psram`."
     )]
     /// - [`Error::IoError`], [`Error::IoTimeout`], or [`Error::Unknown`] if the ROM reports an I/O
     ///   error.
@@ -478,7 +506,8 @@ impl<'d> Flash<'d, Blocking> {
     /// - [`Error::OutOfBounds`] if `from > to` or the range exceeds [`Self::capacity`].
     #[cfg_attr(
         multi_core,
-        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`]."
+        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`], \
+               without `code-in-psram`."
     )]
     /// - [`Error::IoError`], [`Error::IoTimeout`], or [`Error::Unknown`] if the ROM reports an I/O
     ///   error.
@@ -520,7 +549,8 @@ impl<'d> Flash<'d, Blocking> {
     /// - [`Error::NotSupported`] if `data` is not in DRAM or no MMU entry is available.
     #[cfg_attr(
         multi_core,
-        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`]."
+        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`], \
+               without `code-in-psram`."
     )]
     #[instability::unstable]
     pub fn read_encrypted(&mut self, offset: u32, data: &mut [u32]) -> Result<(), Error> {
@@ -565,7 +595,8 @@ impl<'d> Flash<'d, Blocking> {
     ///   fails because no MMU entry is available.
     #[cfg_attr(
         multi_core,
-        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`]."
+        doc = "- [`Error::OtherCoreRunning`] on dual-core chips with [`MultiCoreStrategy::Error`], \
+               without `code-in-psram`."
     )]
     /// - [`Error::IoError`], [`Error::IoTimeout`], or [`Error::Unknown`] if the ROM reports an I/O
     ///   error.
@@ -726,18 +757,22 @@ impl Flash<'_, Blocking> {
         Ok(())
     }
 
-    /// Park and disable interrupts without suspending the cache.
+    /// With code in flash, park and disable interrupts without suspending the cache.
     ///
-    /// Encrypted reads map flash through the MMU and copy with the cache on, so
-    /// neither this guard nor anything it calls has to live in RAM.
+    /// Encrypted reads map flash through the MMU and copy it, which can suspend the cache. Only
+    /// the code that runs while the cache is suspended lives in RAM.
     fn with_mmu_guard<R>(
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        free(|| {
-            let _park = ParkGuard::enter(self)?;
-            f(self)
-        })
+        crate::needs_optimized_build("A flash operation");
+        cfg_select! {
+            code_in_psram => f(self),
+            _ => {
+                let _park = ParkGuard::enter(self)?;
+                free(|| f(self))
+            }
+        }
     }
 
     /// Plaintext of row halves the write will touch but not replace.
@@ -767,15 +802,26 @@ impl Flash<'_, Blocking> {
         invalidate: Option<(u32, u32)>,
         f: impl FnOnce() -> Result<R, rom::RomError>,
     ) -> Result<R, Error> {
-        free(|| {
-            let _park = ParkGuard::enter(self)?;
-            let result = with_caches_suspended(invalidate.is_some(), f);
-            #[cfg(not(esp32))]
-            if let Some((start, len)) = invalidate {
-                mmu::invalidate_mapped(start, len);
+        crate::needs_optimized_build("A flash operation");
+        cfg_select! {
+            // The module's limits forbid a mapped flash page during an erase or a write. So the
+            // operation does not invalidate the cache.
+            code_in_psram => {
+                let _ = invalidate;
+                Ok(f()?)
             }
-            Ok(result?)
-        })
+            _ => {
+                let _park = ParkGuard::enter(self)?;
+                free(|| {
+                    let result = with_caches_suspended(invalidate.is_some(), f);
+                    #[cfg(not(esp32))]
+                    if let Some((start, len)) = invalidate {
+                        mmu::invalidate_mapped(start, len);
+                    }
+                    Ok(result?)
+                })
+            }
+        }
     }
 
     #[ram]
@@ -810,12 +856,22 @@ impl Flash<'_, Blocking> {
 ///
 /// On ESP32, `flush` flushes every cache line before the caches resume. An invalidate by
 /// address is not available on ESP32.
+#[cfg(not(code_in_psram))]
 #[ram(unstable(checked))]
 fn with_caches_suspended<R>(
     #[cfg_attr(not(esp32), expect(unused_variables))] flush: bool,
     f: impl FnOnce() -> Result<R, rom::RomError>,
 ) -> Result<R, rom::RomError> {
-    let cache = cache::CacheGuard::suspend();
+    let cache = cfg_select! {
+        esp32 => {
+            if flush {
+                cache::CacheGuard::suspend_for_flush()
+            } else {
+                cache::CacheGuard::suspend()
+            }
+        }
+        _ => cache::CacheGuard::suspend(),
+    };
     let result = f();
     #[cfg(esp32)]
     if flush {
@@ -825,162 +881,57 @@ fn with_caches_suspended<R>(
     result
 }
 
-/// Stops the other core according to [`MultiCoreStrategy`]. [`Drop`] releases that core.
+/// Stops the other core according to [`MultiCoreStrategy`], and masks the interrupts of the
+/// current core. [`Drop`] releases that core, then ends the mask.
+///
+/// An interrupt handler of the current core thus never runs while the other core is parked.
+#[cfg(not(code_in_psram))]
 struct ParkGuard {
-    #[cfg(all(multi_core, feature = "rt"))]
-    release: Release,
+    /// The core that the guard parked.
+    #[cfg(multi_core)]
+    parked: Option<Cpu>,
+    mask: RestoreState,
 }
 
-#[cfg(multi_core)]
-#[cfg_attr(not(feature = "rt"), expect(dead_code))]
-#[derive(Clone, Copy)]
-enum Release {
-    None,
-    Ipc,
-    Unpark(crate::system::Cpu),
-}
-
+#[cfg(not(code_in_psram))]
 impl ParkGuard {
     #[ram]
     fn enter(_flash: &Flash<'_, Blocking>) -> Result<Self, Error> {
         cfg_select! {
             multi_core => {
-                #[cfg_attr(not(feature = "rt"), expect(unused_variables))]
-                let release = match _flash.multi_core_strategy {
+                let parked = match _flash.multi_core_strategy {
                     MultiCoreStrategy::Error => {
-                        for other in crate::system::Cpu::other() {
+                        for other in Cpu::other() {
                             if crate::system::is_running(other) {
                                 return Err(Error::OtherCoreRunning);
                             }
                         }
-                        Release::None
+                        None
                     }
-                    #[cfg(feature = "rt")]
-                    MultiCoreStrategy::AutoPark => {
-                        let mut release = Release::None;
-                        for other in crate::system::Cpu::other() {
-                            if !crate::system::is_running(other) {
-                                continue;
-                            }
-                            // A core that `CpuControl` did not start has no IPC handler. It can
-                            // run ROM code, which a CPU-control stall does not break.
-                            if (other == crate::system::Cpu::ProCpu
-                                || crate::system::multi_core::app_core_takes_ipc())
-                                && ipc_stall::enter(other)
-                            {
-                                release = Release::Ipc;
-                            } else {
-                                let mut cpu_ctrl = crate::system::CpuControl::new(unsafe {
-                                    crate::peripherals::CPU_CTRL::steal()
-                                });
-                                unsafe { cpu_ctrl.park_core(other) };
-                                release = Release::Unpark(other);
-                            }
-                        }
-                        release
-                    }
-                    MultiCoreStrategy::Ignore(_) => Release::None,
+                    MultiCoreStrategy::AutoPark => multi_core::park_other_masked(),
+                    MultiCoreStrategy::Ignore(_) => None,
                 };
-                Ok(Self {
-                    #[cfg(feature = "rt")]
-                    release,
-                })
+                let (parked, mask) = match parked {
+                    Some((core, mask)) => (Some(core), mask),
+                    None => (None, unsafe { SingleCoreInterruptLock.enter() }),
+                };
+                Ok(Self { parked, mask })
             }
-            _ => Ok(Self {}),
+            _ => Ok(Self {
+                mask: unsafe { SingleCoreInterruptLock.enter() },
+            }),
         }
     }
 }
 
+#[cfg(not(code_in_psram))]
 impl Drop for ParkGuard {
     #[ram]
     fn drop(&mut self) {
-        #[cfg(all(multi_core, feature = "rt"))]
-        match self.release {
-            Release::None => {}
-            Release::Ipc => ipc_stall::leave(),
-            Release::Unpark(core) => {
-                let mut cpu_ctrl = crate::system::CpuControl::new(unsafe {
-                    crate::peripherals::CPU_CTRL::steal()
-                });
-                cpu_ctrl.unpark_core(core);
-            }
+        #[cfg(multi_core)]
+        if let Some(core) = self.parked {
+            multi_core::unpark(core);
         }
-    }
-}
-
-/// RAM loop posted to the other core for [`MultiCoreStrategy::AutoPark`].
-#[cfg(all(multi_core, feature = "rt"))]
-mod ipc_stall {
-    use esp_sync::raw::{RawLock, SingleCoreInterruptLock};
-    use portable_atomic::{AtomicU8, Ordering};
-    use procmacros::ram;
-
-    use crate::{
-        interrupt::ipc::{Ipc, IpcError, IpcRequest},
-        peripherals::IPC,
-        private::DropGuard,
-        system::Cpu,
-    };
-
-    // `stall` runs with the caches suspended. An `atomic_enum` load can panic, and the panic code
-    // is in flash, so the phase is a plain `u8`.
-    #[derive(Clone, Copy)]
-    #[repr(u8)]
-    enum Phase {
-        /// The other core is outside the loop.
-        Idle,
-        /// The other core is inside the loop. Interrupts on that core are masked.
-        Ack,
-        /// The operation has finished. The caches are on. The other core leaves the loop.
-        Release,
-    }
-
-    static PHASE: AtomicU8 = AtomicU8::new(Phase::Idle as u8);
-
-    static STALL: [IpcRequest; Cpu::COUNT] = [const { IpcRequest::new(stall) }; Cpu::COUNT];
-
-    /// Stalls `core` in [`stall`], and returns `false` if `core` does not take IPC interrupts.
-    pub(super) fn enter(core: Cpu) -> bool {
-        let ipc = Ipc::new(unsafe { IPC::steal() });
-        match ipc.post(core, &STALL[core as usize]) {
-            Ok(_) => {}
-            Err(IpcError::Offline) => return false,
-            Err(error) => {
-                // Each request has one target.
-                debug_assert!(false, "Posting the flash stall failed: {:?}", error);
-                return false;
-            }
-        }
-
-        while PHASE.load(Ordering::Acquire) != Phase::Ack as u8 {
-            core::hint::spin_loop();
-        }
-        true
-    }
-
-    pub(super) fn leave() {
-        PHASE.store(Phase::Release as u8, Ordering::Release);
-        while PHASE.load(Ordering::Acquire) != Phase::Idle as u8 {
-            core::hint::spin_loop();
-        }
-    }
-
-    #[ram(unstable(checked))]
-    extern "C" fn stall() {
-        {
-            // The mask is taken before `Phase::Ack`. The guards drop after the cache is on again.
-            let token = unsafe { SingleCoreInterruptLock.enter() };
-            let _mask = DropGuard::new(token, |token| unsafe {
-                SingleCoreInterruptLock.exit(token)
-            });
-            #[cfg(soc_cpu_has_branch_predictor)]
-            let _predictor = crate::soc::branch_predictor::DisabledBranchPredictor::new();
-
-            PHASE.store(Phase::Ack as u8, Ordering::Release);
-            while PHASE.load(Ordering::Acquire) == Phase::Ack as u8 {
-                core::hint::spin_loop();
-            }
-        }
-        PHASE.store(Phase::Idle as u8, Ordering::Release);
+        unsafe { SingleCoreInterruptLock.exit(self.mask) };
     }
 }

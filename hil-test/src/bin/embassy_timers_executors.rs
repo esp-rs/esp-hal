@@ -91,12 +91,14 @@ mod timers_executors {
     }
 
     fn set_up_embassy_with_timg0(peripherals: Peripherals) {
+        hil_test::init_logger!(peripherals);
         let timg0 = TimerGroup::new(peripherals.TIMG0);
         esp_rtos::start(timg0.timer0);
     }
 
     #[cfg(not(feature = "esp32"))]
     fn set_up_embassy_with_systimer(peripherals: Peripherals) {
+        hil_test::init_logger!(peripherals);
         let systimer = SystemTimer::new(peripherals.SYSTIMER);
         esp_rtos::start(systimer.alarm0);
     }
@@ -123,6 +125,7 @@ mod timers_executors {
 
     #[test]
     fn test_periodic_timg(peripherals: Peripherals) {
+        hil_test::init_logger!(peripherals);
         let timg0 = TimerGroup::new(peripherals.TIMG0);
 
         run_test_periodic_timer(timg0.timer0);
@@ -131,6 +134,7 @@ mod timers_executors {
     #[test]
     #[cfg(not(feature = "esp32"))]
     fn test_periodic_systimer(peripherals: Peripherals) {
+        hil_test::init_logger!(peripherals);
         let systimer = SystemTimer::new(peripherals.SYSTIMER);
 
         run_test_periodic_timer(systimer.alarm0);
@@ -138,6 +142,7 @@ mod timers_executors {
 
     #[test]
     fn test_periodic_oneshot_timg(peripherals: Peripherals) {
+        hil_test::init_logger!(peripherals);
         let mut timg0 = TimerGroup::new(peripherals.TIMG0);
         run_test_periodic_timer(timg0.timer0.reborrow());
         run_test_oneshot_timer(timg0.timer0.reborrow());
@@ -146,6 +151,7 @@ mod timers_executors {
     #[test]
     #[cfg(not(feature = "esp32"))]
     fn test_periodic_oneshot_systimer(peripherals: Peripherals) {
+        hil_test::init_logger!(peripherals);
         let mut systimer = SystemTimer::new(peripherals.SYSTIMER);
         run_test_periodic_timer(systimer.alarm0.reborrow());
         run_test_oneshot_timer(systimer.alarm0.reborrow());
@@ -169,6 +175,7 @@ mod timers_executors {
     /// Test that the ticker works in tasks ran by the interrupt executors.
     #[test]
     async fn test_interrupt_executor(peripherals: Peripherals) {
+        hil_test::init_logger!(peripherals);
         let timg0 = TimerGroup::new(peripherals.TIMG0);
         esp_rtos::start(timg0.timer0);
 
@@ -304,10 +311,10 @@ mod interrupt_executor {
             response.wait().await;
         }
 
-        unsafe {
-            // Park the second core, we don't need it anymore
-            CpuControl::new(CPU_CTRL::steal()).park_core(Cpu::AppCpu);
-        }
+        // Park the second core, we don't need it anymore
+        CpuControl::new(unsafe { CPU_CTRL::steal() })
+            .park_core(Cpu::AppCpu)
+            .keep_parked();
         embedded_test::export::check_outcome(());
     }
 
@@ -320,6 +327,7 @@ mod interrupt_executor {
     #[init]
     fn init() -> Context {
         let peripherals = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(peripherals);
 
         let timg0 = TimerGroup::new(peripherals.TIMG0);
         esp_rtos::start(timg0.timer0);
@@ -419,7 +427,7 @@ mod interrupt_executor {
     }
 }
 
-#[cfg(any(soc_has_spi3, soc_has_i2s0))]
+#[cfg(all(spi_master_supports_dma, any(soc_has_spi3, i2s_driver_supported)))]
 #[embedded_test::tests(default_timeout = 3, executor = hil_test::Executor::new())]
 mod interrupt_spi_dma {
     use embassy_time::{Duration, Instant, Timer};
@@ -492,6 +500,7 @@ mod interrupt_spi_dma {
     #[test]
     async fn dma_does_not_lock_up_when_used_in_different_executors() {
         let peripherals = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(peripherals);
 
         let timg0 = TimerGroup::new(peripherals.TIMG0);
         esp_rtos::start(timg0.timer0);
@@ -618,7 +627,13 @@ mod interrupt_spi_dma {
                     .with_mode(Mode::_0);
 
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(esp_hal::spi::master::ClockSource::Xtal);
+                let config = config.with_clock_source(cfg_select! {
+                    any(esp32p4, esp32s31) => esp_hal::spi::master::ClockSource::new(
+                        esp_hal::clock::ll::SpiFunctionClockSclk::Xtal,
+                        0,
+                    ),
+                    _ => esp_hal::spi::master::ClockSource::Xtal,
+                });
 
                 config
             })
@@ -638,6 +653,7 @@ mod interrupt_spi_dma {
         }
 
         let peripherals = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(peripherals);
 
         let timg0 = TimerGroup::new(peripherals.TIMG0);
         esp_rtos::start(timg0.timer0);
@@ -679,9 +695,9 @@ mod interrupt_spi_dma {
         STOP_INTERRUPT_TASK.store(true, portable_atomic::Ordering::Relaxed);
         while INTERRUPT_TASK_WORKING.load(portable_atomic::Ordering::Relaxed) {}
 
-        unsafe {
-            // Park the second core, we don't need it anymore
-            CpuControl::new(CPU_CTRL::steal()).park_core(Cpu::AppCpu);
-        }
+        // Park the second core, we don't need it anymore
+        CpuControl::new(unsafe { CPU_CTRL::steal() })
+            .park_core(Cpu::AppCpu)
+            .keep_parked();
     }
 }

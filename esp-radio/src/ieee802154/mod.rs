@@ -19,7 +19,7 @@
 use byte::{BytesExt, TryRead};
 use docsplay::Display;
 use esp_hal::peripherals::IEEE802154;
-use esp_phy::{PhyClockGuard, PhyInitGuard};
+use esp_phy::PhyClockGuard;
 use esp_sync::NonReentrantMutex;
 use ieee802154::mac::{self, FooterMode, FrameSerDesContext};
 
@@ -41,23 +41,28 @@ mod raw;
 /// IEEE 802.15.4 errors
 #[derive(Display, Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
 #[instability::unstable]
-pub enum Error {
+pub enum Ieee802154Error {
     /// The requested data is bigger than available range, and/or the offset is
     /// invalid.
     Incomplete,
 
     /// The requested data content is invalid.
     BadInput,
+
+    /// The radio is in use by Wi-Fi.
+    #[cfg(feature = "wifi")]
+    InUse,
 }
 
-impl core::error::Error for Error {}
+impl core::error::Error for Ieee802154Error {}
 
-impl From<byte::Error> for Error {
+impl From<byte::Error> for Ieee802154Error {
     fn from(err: byte::Error) -> Self {
         match err {
-            byte::Error::Incomplete | byte::Error::BadOffset(_) => Error::Incomplete,
-            byte::Error::BadInput { .. } => Error::BadInput,
+            byte::Error::Incomplete | byte::Error::BadOffset(_) => Ieee802154Error::Incomplete,
+            byte::Error::BadInput { .. } => Ieee802154Error::BadInput,
         }
     }
 }
@@ -73,6 +78,13 @@ pub struct Config {
     pub promiscuous: bool,
     pub coordinator: bool,
     pub rx_when_idle: bool,
+    /// Gives the PHY reference back while the radio sleeps.
+    ///
+    /// The radio sleeps after [`Ieee802154::sleep`], and also after every operation when
+    /// `rx_when_idle` is false. With this option, the RF is then closed unless another radio still
+    /// uses it, and the next `transmit` or `start_receive` opens it again. Off by default: a
+    /// sleeping radio stops, but the RF stays on.
+    pub modem_sleep: bool,
     pub txpower: i8,
     pub channel: u8,
     pub cca_threshold: i8,
@@ -92,6 +104,7 @@ impl Default for Config {
             promiscuous: Default::default(),
             coordinator: Default::default(),
             rx_when_idle: Default::default(),
+            modem_sleep: Default::default(),
             txpower: 20,
             channel: 15,
             cca_threshold: CONFIG_IEEE802154_CCA_THRESHOLD,
@@ -111,34 +124,52 @@ impl Default for Config {
 pub struct Ieee802154<'a> {
     _align: u32,
     transmit_buffer: [u8; FRAME_SIZE],
-    // Before the PHY guards, so that it drops first.
+    // Fields drop in declaration order. The entropy count falls first, while the PHY is still
+    // enabled.
     _entropy_source_guard: EntropySourceGuard,
+    _radio_stop_guard: RadioStopGuard<'a>,
     _phy_clock_guard: PhyClockGuard<'a>,
-    _phy_init_guard: PhyInitGuard<'a>,
-    // Fields drop in declaration order: this guard must stay last so the PHY
-    // is torn down (which still needs the modem clocks) before the clocks are
-    // gated off.
+    // This guard must come after the PHY guards so the PHY is torn down (which still needs the
+    // modem clocks) before the clocks are gated off.
     _radio_clock_guard: RadioClockGuard,
+    // Lets Wi-Fi start only once the radio is down.
+    #[cfg(feature = "wifi")]
+    _exclusive_radio_guard: crate::ExclusiveRadioGuard,
 }
 
 impl<'a> Ieee802154<'a> {
     /// Construct a new driver, enabling the IEEE 802.15.4 radio in the process
     ///
     /// NOTE: Coexistence with Wi-Fi is currently not supported.
+    #[cfg_attr(
+        any(feature = "wifi", feature = "ble"),
+        doc = "
+# Panics
+
+Panics when the scheduler is not initialized."
+    )]
+    #[cfg_attr(
+        feature = "wifi",
+        doc = "\n# Errors\n\n[`Ieee802154Error::InUse`] when Wi-Fi is running."
+    )]
     #[instability::unstable]
-    pub fn new(radio: IEEE802154<'a>) -> Self {
-        #[cfg(ieee802154_requires_fast_cpu)]
-        esp_hal::clock::CpuFrequencyLock::acquire();
-        let (_entropy_source_guard, _phy_clock_guard, _phy_init_guard, _radio_clock_guard) =
+    pub fn new(radio: IEEE802154<'a>) -> Result<Self, Ieee802154Error> {
+        #[cfg(feature = "wifi")]
+        let _exclusive_radio_guard =
+            crate::ExclusiveRadioGuard::try_new().ok_or(Ieee802154Error::InUse)?;
+
+        let (_entropy_source_guard, _radio_stop_guard, _phy_clock_guard, _radio_clock_guard) =
             esp_ieee802154_enable(radio);
-        Self {
+        Ok(Self {
             _align: 0,
             transmit_buffer: [0u8; FRAME_SIZE],
             _entropy_source_guard,
+            _radio_stop_guard,
             _phy_clock_guard,
-            _phy_init_guard,
             _radio_clock_guard,
-        }
+            #[cfg(feature = "wifi")]
+            _exclusive_radio_guard,
+        })
     }
 
     /// Set the configuration for the driver
@@ -150,6 +181,7 @@ impl<'a> Ieee802154<'a> {
         set_promiscuous(cfg.promiscuous);
         set_coordinator(cfg.coordinator);
         set_rx_when_idle(cfg.rx_when_idle);
+        raw::set_modem_sleep(cfg.modem_sleep);
         set_tx_power(cfg.txpower);
         set_channel(cfg.channel);
         set_cca_threshold(cfg.cca_threshold);
@@ -179,6 +211,24 @@ impl<'a> Ieee802154<'a> {
         ieee802154_receive();
     }
 
+    /// Put the radio to sleep: stop whatever it is doing and stop receiving frames.
+    ///
+    /// A transmission that is not complete fails, and the TX-failed callback is called. A frame
+    /// that is being received is lost. A received frame whose ACK is being sent is delivered, but
+    /// the ACK is not sent.
+    ///
+    /// `transmit` and `start_receive` wake the radio up, so with `rx_when_idle` set the radio
+    /// receives again after the next `transmit`.
+    ///
+    /// While asleep, the radio does not keep the CPU clock at its configured frequency, so idle
+    /// frequency scaling can lower it. With [`Config::modem_sleep`], the PHY reference is given
+    /// back too, so the RF is closed unless another radio still uses it. The radio is then not a
+    /// source of true random numbers.
+    #[instability::unstable]
+    pub fn sleep(&mut self) {
+        ieee802154_sleep();
+    }
+
     /// Return the raw data of a received frame
     #[instability::unstable]
     pub fn raw_received(&mut self) -> Option<RawReceived> {
@@ -204,7 +254,7 @@ impl<'a> Ieee802154<'a> {
 
     /// Get a received frame, if available
     #[instability::unstable]
-    pub fn received(&mut self) -> Option<Result<ReceivedFrame, Error>> {
+    pub fn received(&mut self) -> Option<Result<ReceivedFrame, Ieee802154Error>> {
         raw::ensure_receive_enabled();
         if let Some(raw) = ieee802154_poll() {
             let maybe_decoded = if raw.data[0] as usize >= raw.data.len() {
@@ -249,7 +299,7 @@ impl<'a> Ieee802154<'a> {
     /// If `cca` is true, a Clear Channel Assessment is performed before
     /// transmitting. The transmission is aborted if the channel is busy.
     #[instability::unstable]
-    pub fn transmit(&mut self, frame: &Frame, cca: bool) -> Result<(), Error> {
+    pub fn transmit(&mut self, frame: &Frame, cca: bool) -> Result<(), Ieee802154Error> {
         let frm = mac::Frame {
             header: frame.header,
             content: frame.content,
@@ -277,7 +327,7 @@ impl<'a> Ieee802154<'a> {
     /// If `cca` is true, a Clear Channel Assessment is performed before
     /// transmitting. The transmission is aborted if the channel is busy.
     #[instability::unstable]
-    pub fn transmit_raw(&mut self, frame: &[u8], cca: bool) -> Result<(), Error> {
+    pub fn transmit_raw(&mut self, frame: &[u8], cca: bool) -> Result<(), Ieee802154Error> {
         self.transmit_buffer[1..][..frame.len()].copy_from_slice(frame);
         self.transmit_buffer[0] = frame.len() as u8;
 
@@ -376,8 +426,6 @@ impl Drop for Ieee802154<'_> {
         self.clear_rx_available_callback_fn();
         self.clear_tx_failed_callback();
         self.clear_tx_failed_callback_fn();
-        #[cfg(ieee802154_requires_fast_cpu)]
-        esp_hal::clock::CpuFrequencyLock::release();
     }
 }
 

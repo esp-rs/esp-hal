@@ -54,9 +54,11 @@ pub fn input_hash(workspace: &Path) -> Result<String> {
     for file in files {
         let relative = file.strip_prefix(&root).unwrap();
         hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
-        hasher.update(
-            std::fs::read(&file).with_context(|| format!("Failed to read {}", file.display()))?,
-        );
+        // Git checks text files out as CRLF on Windows. That is not a metadata change.
+        let contents = std::fs::read_to_string(&file)
+            .with_context(|| format!("Failed to read {}", file.display()))?
+            .replace("\r\n", "\n");
+        hasher.update(contents.as_bytes());
     }
 
     Ok(format!("{:x}", hasher.finalize()))
@@ -80,9 +82,13 @@ fn load_device_config(relative_path: &str) -> Config {
         })
         .unwrap();
 
-    let config: Config = toml::from_str(&content)
+    let mut config: Config = toml::from_str(&content)
         .with_context(|| format!("Failed to parse device configuration: {}", path.display()))
         .unwrap();
+
+    if let Some(dma) = config.device.peri_config.dma.as_mut() {
+        dma.engines.set_psram_max_burst(dma.psram_max_burst);
+    }
 
     config
         .validate()
@@ -235,6 +241,8 @@ string_enum! {
         Esp32c61 = "esp32c61",
         /// ESP32-H2
         Esp32h2 = "esp32h2",
+        /// ESP32-H21
+        Esp32h21 = "esp32h21",
         /// ESP32-H4
         Esp32h4 = "esp32h4",
         /// ESP32-P4 (chip revision v3.x / eco5 only)
@@ -303,6 +311,7 @@ impl Chip {
             Chip::Esp32c61 => "Esp32c61",
             Chip::Esp32h2 => "Esp32h2",
             Chip::Esp32h4 => "Esp32h4",
+            Chip::Esp32h21 => "Esp32h21",
             Chip::Esp32p4 => "Esp32p4",
             Chip::Esp32s2 => "Esp32s2",
             Chip::Esp32s3 => "Esp32s3",
@@ -320,6 +329,7 @@ impl Chip {
             Chip::Esp32c61 => "ESP32-C61",
             Chip::Esp32h2 => "ESP32-H2",
             Chip::Esp32h4 => "ESP32-H4",
+            Chip::Esp32h21 => "ESP32-H21",
             Chip::Esp32p4 => "ESP32-P4",
             Chip::Esp32s2 => "ESP32-S2",
             Chip::Esp32s3 => "ESP32-S3",
@@ -458,6 +468,7 @@ impl Config {
             Chip::Esp32c6 => cached_device_config!("devices/esp32c6/soc.toml"),
             Chip::Esp32c61 => cached_device_config!("devices/esp32c61/soc.toml"),
             Chip::Esp32h2 => cached_device_config!("devices/esp32h2/soc.toml"),
+            Chip::Esp32h21 => cached_device_config!("devices/esp32h21/soc.toml"),
             Chip::Esp32h4 => cached_device_config!("devices/esp32h4/soc.toml"),
             Chip::Esp32p4 => cached_device_config!("devices/esp32p4/soc.toml"),
             Chip::Esp32s2 => cached_device_config!("devices/esp32s2/soc.toml"),
@@ -515,6 +526,8 @@ impl Config {
         if let Some(dma) = self.device.peri_config.dma.as_ref() {
             dma.engines
                 .validate_mem2mem(dma.mem2mem_requires_peripheral)?;
+            dma.engines.validate_psram(dma.psram_max_burst)?;
+            dma.engines.validate_bursts()?;
         }
 
         if let Some(adc) = &self.device.peri_config.adc
@@ -760,7 +773,10 @@ impl Config {
 
         // TODO: repeat for all drivers that have Instance traits
         if let Some(peri) = self.device.peri_config.i2c_master.as_ref() {
-            tokens.extend(cfg::generate_i2c_master_peripherals(peri));
+            tokens.extend(cfg::generate_i2c_master_peripherals(
+                peri,
+                self.peripherals(),
+            ));
         };
         if let Some(peri) = self.device.peri_config.i2s.as_ref() {
             tokens.extend(cfg::generate_i2s_peripherals(peri));
@@ -790,6 +806,7 @@ impl Config {
         let mut all_peripherals = vec![];
         let mut singleton_peripherals = vec![];
         let mut dma_peripherals: Vec<(String, u32, proc_macro2::Ident)> = vec![];
+        let mut dma2d_channels = TokenStream::new();
 
         let mut stable_peris = vec![];
 
@@ -845,7 +862,7 @@ This pin may be available with certain limitations. Check your hardware to make 
         }
 
         if let Some(dma) = self.device.peri_config.dma.as_ref() {
-            for engine in dma.engines.0.iter() {
+            for engine in dma.engines.engines.iter() {
                 for channel in engine.channels.iter() {
                     let ch_name = format_ident!("{}", channel.name);
                     let singleton_doc = format!("{} peripheral singleton", channel.name);
@@ -883,6 +900,30 @@ This pin may be available with certain limitations. Check your hardware to make 
             }
         }
 
+        if let Some(dma2d) = self.device.peri_config.dma2d.as_ref()
+            && dma2d.support_status.is_supported()
+        {
+            let mut tx = vec![];
+            let mut rx = vec![];
+            for (direction, variant_prefix, count, channels) in [
+                ("TX", "Tx", dma2d.tx_channel_count, &mut tx),
+                ("RX", "Rx", dma2d.rx_channel_count, &mut rx),
+            ] {
+                for index in 0..count {
+                    let name = format_ident!("DMA2D_{direction}_CH{index}");
+                    let variant = format_ident!("{variant_prefix}Ch{index}");
+                    let docs = format!("{name} peripheral singleton");
+                    let index = number(index);
+                    all_peripherals.push(quote! {
+                        @peri_type #[doc = #docs] #name <= virtual () (unstable)
+                    });
+                    singleton_peripherals.push(unstable_singleton(&quote! {}, &name));
+                    channels.push(quote! { #index, #name, #variant });
+                }
+            }
+            dma2d_channels = generate_for_each_macro("dma2d_channel", &[("tx", &tx), ("rx", &rx)]);
+        }
+
         if let Some(pcnt) = self.device.peri_config.pcnt.as_ref()
             && pcnt.support_status.is_supported()
         {
@@ -913,6 +954,39 @@ This pin may be available with certain limitations. Check your hardware to make 
             }
         }
 
+        if let Some(sdmmc) = self.device.peri_config.sdmmc.as_ref()
+            && sdmmc.support_status.is_supported()
+        {
+            for index in 0..sdmmc.slot_config.len() {
+                let name = format_ident!("SDMMC_SLOT{index}");
+                let singleton_doc = format!("SDMMC slot {index}.");
+                let tokens = quote! {
+                    #[doc = #singleton_doc] #name <= virtual ()
+                };
+                all_peripherals.push(quote! { @peri_type #tokens (unstable) });
+                singleton_peripherals.push(unstable_singleton(&quote! {}, &name));
+            }
+        }
+
+        if let Some(rmt) = self.device.peri_config.rmt.as_ref()
+            && rmt.support_status.is_supported()
+        {
+            for (channel, capability) in rmt.channels.0.iter().enumerate() {
+                let name = format_ident!("RMT_CH{channel}");
+                let direction = match capability {
+                    cfg::RmtChannelCapability::Tx => "Transmit only.",
+                    cfg::RmtChannelCapability::Rx => "Receive only.",
+                    cfg::RmtChannelCapability::RxTx => "Transmit or receive.",
+                };
+                let singleton_doc = format!("RMT channel {channel}. {direction}");
+                let tokens = quote! {
+                    #[doc = #singleton_doc] #name <= virtual ()
+                };
+                all_peripherals.push(quote! { @peri_type #tokens (unstable) });
+                singleton_peripherals.push(unstable_singleton(&quote! {}, &name));
+            }
+        }
+
         if let Some(sdm) = self.device.peri_config.sdm.as_ref()
             && sdm.support_status.is_supported()
         {
@@ -924,6 +998,20 @@ This pin may be available with certain limitations. Check your hardware to make 
                 };
                 all_peripherals.push(quote! { @peri_type #tokens (unstable) });
                 singleton_peripherals.push(unstable_singleton(&quote! {}, &ch_name));
+            }
+        }
+
+        if let Some(etm) = self.device.peri_config.etm.as_ref()
+            && etm.support_status.is_supported()
+        {
+            for channel in 0..etm.channel_count.count {
+                let name = format_ident!("ETM_CH{channel}");
+                let singleton_doc = format!("{name} peripheral singleton");
+                let tokens = quote! {
+                    #[doc = #singleton_doc] #name <= virtual ()
+                };
+                all_peripherals.push(quote! { @peri_type #tokens (unstable) });
+                singleton_peripherals.push(unstable_singleton(&quote! {}, &name));
             }
         }
 
@@ -965,7 +1053,7 @@ This pin may be available with certain limitations. Check your hardware to make 
         }
 
         if let Some(dma) = self.device.peri_config.dma.as_ref() {
-            for engine in dma.engines.0.iter() {
+            for engine in dma.engines.engines.iter() {
                 use convert_case::{Case, Casing};
                 let channel = engine.name.from_case(Case::Snake).to_case(Case::Pascal);
                 let any_channel = format_ident!("{channel}Channel");
@@ -999,14 +1087,15 @@ This pin may be available with certain limitations. Check your hardware to make 
             dma_eligible.push(quote! { #peri, #variant_name, #dma_id_num, #any_channel });
         }
 
-        generate_for_each_macro(
+        dma2d_channels.extend(generate_for_each_macro(
             "peripheral",
             &[
                 ("all", &all_peripherals),
                 ("singletons", &singleton_peripherals),
                 ("dma_eligible", &dma_eligible),
             ],
-        )
+        ));
+        dma2d_channels
     }
 
     pub fn active_cfgs(&self) -> Vec<String> {
@@ -1580,6 +1669,11 @@ pub fn generate_lib_rs() -> TokenStream {
 
         #[cfg(any(feature = "build-script", docsrs))]
         include!( "_build_script_utils.rs");
+
+        #[cfg(feature = "build-script")]
+        mod linker_scripts;
+        #[cfg(feature = "build-script")]
+        pub use linker_scripts::LinkerScriptRenderer;
     }
 }
 

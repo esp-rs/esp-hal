@@ -10,7 +10,7 @@
 
 use esp_backtrace as _;
 use esp_hal::{
-    etm::Etm,
+    etm::Channel,
     gpio::{
         Level,
         Output,
@@ -30,8 +30,9 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 #[main]
 fn main() -> ! {
-    esp_println::logger::init_logger_from_env();
     let peripherals = esp_hal::init(esp_hal::Config::default());
+
+    esp_log::init_uart!(peripherals);
 
     let mut led = Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
     led.set_high();
@@ -52,8 +53,7 @@ fn main() -> ! {
         },
     );
 
-    let etm = Etm::new(peripherals.ETM);
-    let channel0 = etm.channel0;
+    let channel0 = Channel::new(peripherals.ETM_CH0);
 
     // make sure the configured channel doesn't get dropped - dropping it will
     // disable the channel

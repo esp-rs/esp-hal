@@ -15,6 +15,7 @@ pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
     let mut persistent = false;
     let mut zeroed = false;
     let mut uncached = false;
+    let mut psram = false;
 
     for attr_arg in &attr_args {
         match attr_arg {
@@ -45,6 +46,7 @@ pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
                                 i if i == "dcache_reclaimed" => &mut dcache_reclaimed,
                                 i if i == "zeroed" => &mut zeroed,
                                 i if i == "uncached" => &mut uncached,
+                                i if i == "psram" => &mut psram,
                                 i => {
                                     return syn::Error::new(
                                         i.span(),
@@ -166,6 +168,7 @@ pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
         (dram2_uninit, "reclaimed"),
         (dcache_reclaimed, "dcache_reclaimed"),
         (uncached, "uncached"),
+        (psram, "psram"),
         (persistent, "persistent"),
         (zeroed, "zeroed"),
     ]
@@ -187,6 +190,10 @@ pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
 
         (false, ["uncached"]) => Ok(".uncached.data"),
         (false, ["uncached", "zeroed"]) => Ok(".uncached.bss"),
+
+        (false, ["psram"]) => Ok(".psram.data"),
+        // The compiler emits a static as NOBITS only when the section name starts with `.bss`.
+        (false, ["psram", "zeroed"]) => Ok(".bss.psram"),
 
         (false, ["rtc_fast"]) => Ok(".rtc_fast.data"),
         (false, ["rtc_fast", "persistent"]) => Ok(".rtc_fast.persistent"),
@@ -243,15 +250,7 @@ pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
         None
     };
     let trait_check = trait_check.map(|name| {
-        use proc_macro_crate::{FoundCrate, crate_name};
-
-        let hal = Ident::new(
-            match crate_name("esp-hal") {
-                Ok(FoundCrate::Name(ref name)) => name,
-                _ => "crate",
-            },
-            Span::call_site(),
-        );
+        let hal = hal_crate();
 
         let assertion = quote::format_ident!("assert_is_{name}");
         let Item::Static(ref item) = item else {
@@ -263,10 +262,18 @@ pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
         }
     });
 
+    let psram_check = psram.then(|| {
+        let hal = hal_crate();
+        quote::quote! {
+            const _: () = #hal::__macro_implementation::assert_psram_available();
+        }
+    });
+
     quote::quote! {
         #section
         #item
         #trait_check
+        #psram_check
     }
 }
 
@@ -278,6 +285,19 @@ fn is_naked(attrs: &[syn::Attribute]) -> bool {
                     .parse_args::<syn::Path>()
                     .is_ok_and(|path| path.is_ident("naked")))
     })
+}
+
+/// The path to esp-hal in the crate that uses the attribute, or `crate` inside esp-hal.
+fn hal_crate() -> Ident {
+    use proc_macro_crate::{FoundCrate, crate_name};
+
+    Ident::new(
+        match crate_name("esp-hal") {
+            Ok(FoundCrate::Name(ref name)) => name,
+            _ => "crate",
+        },
+        Span::call_site(),
+    )
 }
 
 #[cfg(test)]
@@ -882,6 +902,99 @@ mod tests {
             .into(),
             quote::quote! {
                 static mut FOO: [u8; 4] = [0; 4];
+            }
+            .into(),
+        );
+
+        assert_eq!(
+            result.to_string(),
+            quote::quote! {
+                ::core::compile_error!{ "Invalid combination of ram arguments" }
+            }
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn test_psram_zeroed() {
+        let result = ram(
+            quote::quote! {
+                unstable(psram, zeroed)
+            }
+            .into(),
+            quote::quote! {
+                static mut FOO: [u8; 4] = [0; 4];
+            }
+            .into(),
+        );
+
+        assert_eq!(
+            result.to_string(),
+            quote::quote! {
+                #[unsafe(link_section = ::core::concat!(".bss.psram.", ::core::module_path!(), ".", "FOO"))]
+                static mut FOO: [u8; 4] = [0; 4];
+                const _: () = crate::__macro_implementation::assert_is_zeroable::<[u8; 4]>();
+                const _: () = crate::__macro_implementation::assert_psram_available();
+            }
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn test_psram() {
+        let result = ram(
+            quote::quote! {
+                unstable(psram)
+            }
+            .into(),
+            quote::quote! {
+                static mut FOO: [u8; 4] = [1; 4];
+            }
+            .into(),
+        );
+
+        assert_eq!(
+            result.to_string(),
+            quote::quote! {
+                #[unsafe(link_section = ::core::concat!(".psram.data.", ::core::module_path!(), ".", "FOO"))]
+                static mut FOO: [u8; 4] = [1; 4];
+                const _: () = crate::__macro_implementation::assert_psram_available();
+            }
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn test_psram_persistent() {
+        let result = ram(
+            quote::quote! {
+                unstable(psram, persistent)
+            }
+            .into(),
+            quote::quote! {
+                static mut FOO: [u8; 4] = [0; 4];
+            }
+            .into(),
+        );
+
+        assert_eq!(
+            result.to_string(),
+            quote::quote! {
+                ::core::compile_error!{ "Invalid combination of ram arguments" }
+            }
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn test_psram_fn() {
+        let result = ram(
+            quote::quote! {
+                unstable(psram)
+            }
+            .into(),
+            quote::quote! {
+                fn foo() {}
             }
             .into(),
         );

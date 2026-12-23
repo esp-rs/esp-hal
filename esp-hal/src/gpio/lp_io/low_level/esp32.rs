@@ -134,8 +134,8 @@ lp_io_analog! {
     (GPIO39, 3,  sensor_pads(),    sense4_, sense4    )
     (GPIO34, 4,  adc_pad(),        adc1_,   adc1      )
     (GPIO35, 5,  adc_pad(),        adc2_,   adc2      )
-    (GPIO25, 6,  pad_dac1(),       "",      pdac1     )
-    (GPIO26, 7,  pad_dac2(),       "",      pdac2     )
+    (GPIO25, 6,  pad_dac(0),       "",      pdac1     )
+    (GPIO26, 7,  pad_dac(1),       "",      pdac2     )
     (GPIO33, 8,  xtal_32k_pad(),   x32n_,   x32n      )
     (GPIO32, 9,  xtal_32k_pad(),   x32p_,   x32p      )
     (GPIO4,  10, touch_pad0(),     "",      touch_pad0)
@@ -259,8 +259,7 @@ pub(crate) fn clear_wakeup_status() {
 pub(crate) fn wakeup_enabled_mask() -> u32 {
     let mut mask = 0;
     let mut pads = ALL_PADS;
-    while pads != 0 {
-        let lp = pads.trailing_zeros();
+    while let Some(lp) = pads.lowest_one() {
         pads &= !(1 << lp);
 
         if RTC_IO::regs()

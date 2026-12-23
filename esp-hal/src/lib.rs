@@ -98,8 +98,8 @@ let mut i2c = I2c::new(peripherals.I2C0, /* ... */);
 //! for the ESP32-C6, as follows:
 //!
 //! ```bash
-//! cargo install esp-generate
-//! esp-generate --chip=esp32c6 your-project
+//! cargo install esp-generate --locked
+//! esp-generate -o esp32c6 your-project
 //! ```
 #![cfg_attr(
     // Feature-gated so that this doesn't prevent gradual device bringup. Any
@@ -163,11 +163,15 @@ fn main() -> ! {
 //! must not call code in flash. The documentation of each operation with this requirement links to
 //! this section.
 //!
-//! To use these operations, build esp-hal at `opt-level` 2 or 3 in each profile. At other levels,
-//! the link can fail with `prohibited cross reference from '.rwtext.checked'` and the
-//! name of a helper function. GNU ld, the default linker for the ESP32, ESP32-S2 and ESP32-S3,
-//! finds only some of these calls. The link can then pass, and the chip locks up at run time. The
-//! `Cargo.toml` of the application can set the level for esp-hal only:
+//! To use these operations, build esp-hal at `opt-level` 2 or 3 in each profile. At `opt-level` 0
+//! or 1, each of these operations panics. At `opt-level` `s` or `z`, the link can fail with
+//! `prohibited cross reference from '.rwtext.checked'` and the name of a helper function.
+#![cfg_attr(
+    xtensa,
+    doc = "GNU ld, the default linker for the ESP32, ESP32-S2 and ESP32-S3, finds only some of these",
+    doc = "calls. The link can then pass, and the chip locks up at run time."
+)]
+//! The `Cargo.toml` of the application can set the level for esp-hal only:
 //!
 //! ```toml
 //! [profile.dev.package.esp-hal]
@@ -177,6 +181,16 @@ fn main() -> ! {
 //! opt-level = 2
 //! ```
 //!
+//! With `-Z stack-protector`, the code of these operations is instrumented too. If it detects
+//! stack corruption while the caches are suspended, the panic handler cannot run, because it lives
+//! in flash, and the chip locks up instead of reporting the corruption.
+#![cfg_attr(
+    psram_supports_code_in_psram,
+    doc = "",
+    doc = "The `code-in-psram` option needs this level in every build, because its start-up runs",
+    doc = "in every firmware. The build stops at `opt-level` 0 or 1."
+)]
+#![doc = ""]
 //! ## Don't use `core::mem::forget`
 //!
 //! You should never use `core::mem::forget` on any type defined in [esp crates].
@@ -399,6 +413,8 @@ unstable_driver! {
     #[cfg(cordic_driver_supported)]
     pub mod cordic;
     pub mod delay;
+    #[cfg(dma2d_driver_supported)]
+    pub mod dma2d;
     #[cfg(ecc_driver_supported)]
     pub mod ecc;
     #[cfg(flash_driver_supported)]
@@ -407,6 +423,8 @@ unstable_driver! {
     pub mod hmac;
     #[cfg(i2s_driver_supported)]
     pub mod i2s;
+    #[cfg(jpeg_driver_supported)]
+    pub mod jpeg;
     #[cfg(soc_has_lcd_cam)]
     pub mod lcd_cam;
     #[cfg(ledc_driver_supported)]
@@ -462,36 +480,6 @@ pub mod trapframe {
 // be directly exposed.
 mod soc;
 
-// Some PAC-related utility
-use crate::pac::generic::{Readable, Reg, Resettable, W, Writable};
-
-#[allow(unused)]
-trait RegisterToggle {
-    type Reg: Readable + Resettable + Writable;
-
-    /// Toggles bits in the register, applying the given operation to set and clear them.
-    ///
-    /// More efficient than two modify calls, because it does not read the register
-    /// value twice.
-    fn toggle(&self, op: impl Fn(&mut W<Self::Reg>, bool) -> &mut W<Self::Reg>);
-}
-
-impl<REG> RegisterToggle for Reg<REG>
-where
-    REG: Readable + Resettable + Writable,
-{
-    type Reg = REG;
-
-    fn toggle(&self, op: impl Fn(&mut W<REG>, bool) -> &mut W<REG>) {
-        let bits = self.modify(|_, w| op(w, true));
-
-        self.write(|w| {
-            unsafe { w.bits(bits) };
-            op(w, false)
-        });
-    }
-}
-
 #[cfg(is_debug_build)]
 procmacros::warning! {"
 WARNING: use --release
@@ -500,6 +488,20 @@ WARNING: use --release
   slower than release, and may cause issues with timing-sensitive
   peripherals or devices.
 "}
+
+/// Panics if esp-hal is built at `opt-level` 0 or 1, because `operation` needs `opt-level` 2 or 3.
+#[cfg(any(flash_driver_supported, soc_has_psram, cpu_retention = "software"))]
+#[inline(always)]
+#[track_caller]
+pub(crate) fn needs_optimized_build(operation: &str) {
+    if cfg!(is_debug_build) {
+        panic!(
+            "{} needs esp-hal built at opt-level 2 or 3. See \"Optimization level\" in the esp-hal \
+             documentation.",
+            operation
+        );
+    }
+}
 
 /// A marker trait for driver modes.
 ///
@@ -649,6 +651,15 @@ pub mod __macro_implementation {
 
     pub const fn assert_is_uninit<T: super::Uninit>() {}
 
+    // A PSRAM static needs the code-in-PSRAM start-up, which maps PSRAM before `main`, then copies
+    // or zeroes the static.
+    #[instability::unstable]
+    pub const fn assert_psram_available() {
+        if !cfg!(code_in_psram) {
+            core::panic!("`ram(unstable(psram))` needs the `code-in-psram` option");
+        }
+    }
+
     #[cfg(feature = "rt")]
     #[cfg(riscv)]
     pub use esp_riscv_rt::entry as __entry;
@@ -791,6 +802,9 @@ pub fn init(config: Config) -> Peripherals {
     let mut peripherals = Peripherals::take();
 
     crate::clock::init(config.clock_config());
+
+    #[cfg(code_in_psram)]
+    crate::psram::adopt_started_psram();
 
     // RTC domain must be enabled before we try to disable
     let mut rtc = crate::rtc_cntl::Rtc::new(peripherals.RTC_TIMER.reborrow());

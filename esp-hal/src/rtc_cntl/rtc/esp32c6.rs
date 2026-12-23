@@ -615,8 +615,10 @@ impl HpSystemInit {
         power.xtal.set_xpd_xtal(true);
 
         let mut clock = SystemClockParam {
-            icg_func: 0,
-            icg_apb: 0,
+            // The SARADC clocks stay on, because the PHY link powers the temperature sensor up in
+            // the modem state.
+            icg_func: 1 << 20,
+            icg_apb: 1 << 9,
             ..SystemClockParam::default()
         };
         clock.icg_modem.set_code(ICG_MODEM_CODE_MODEM);
@@ -1008,6 +1010,10 @@ pub(crate) fn init(config: &ClockConfig) {
 
     calibrate_ocode();
 
+    // The pre-init sets the clock maps for the active state only, so the full map must run
+    // after it.
+    modem_clk_domain_active_state_icg_map_preinit();
+
     // esp_perip_clk_init()
     modem_clock_domain_power_state_icg_map_init();
 
@@ -1021,7 +1027,6 @@ pub(crate) fn init(config: &ClockConfig) {
     let lpclk_src = config.lp_slow_clk.unwrap_or(LpSlowClkConfig::RcSlow);
 
     modem_clock_select_lp_clock_source_wifi(ModemClockLpclkSource::from(lpclk_src), 0);
-    modem_clk_domain_active_state_icg_map_preinit();
 }
 
 fn modem_clk_domain_active_state_icg_map_preinit() {

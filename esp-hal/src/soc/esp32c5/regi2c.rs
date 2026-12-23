@@ -133,7 +133,9 @@ define_regi2c! {
         reg: I2C_SAR_REG5(5) {
             field: ADC_SAR2_DREF(6..4)
         }
-        reg: I2C_SAR_REG6(6) {}
+        reg: I2C_SAR_REG6(6) {
+            field: I2C_SARADC_TSENS_DAC(3..0)
+        }
         // See <https://github.com/espressif/esp-idf/blob/v6.1/components/soc/esp32c5/include/soc/regi2c_saradc.h>
         reg: I2C_SAR_REG7(7) {
             field: ADC_SAR_ENT_PERIF(6..6),
@@ -149,10 +151,16 @@ define_regi2c! {
     }
 }
 
-fn regi2c_enable_block(block: u8) -> usize {
+/// Enables the clock of the analog I2C master. The registers of `I2C_ANA_MST` need the clock, and
+/// the PHY link of the PMU modem state turns it off.
+pub(crate) fn enable_master_clock() {
     MODEM_LPCON::regs()
         .clk_conf()
         .modify(|_, w| w.clk_i2c_mst_en().set_bit());
+}
+
+fn regi2c_enable_block(block: u8) -> usize {
+    enable_master_clock();
 
     // Before config I2C register, enable corresponding slave.
     let i2c_sel_bits = I2C_ANA_MST::regs().ana_conf2().read();

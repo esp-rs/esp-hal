@@ -216,22 +216,61 @@ If the test is supported by all the targets, you can omit the header. See [`xtas
 
 6. Write some documentation at the top of the `tests/$PERIPHERAL.rs` file with the pins being used and the required connections, if applicable.
 
-## Logging in tests
+## Serial tests
 
-The tests can use [defmt] to print logs. To enable log output, add the `defmt` feature to the test
-you want to run. Eg:
+probe-rs cannot run a test that stops the JTAG link or resets the chip, for example a sleep test.
+Such a test is a plain `#[main]` program with `//% SERIAL-TEST: true`, and reports its result on
+UART0:
 
 ```rust
-//! AES Test
+//% SERIAL-TEST: true
+//% FEATURES: unstable
 
-//% CHIP_FILTER: esp32 || esp32c3 || esp32c6 || esp32h2 || esp32s2 || esp32s3
-//% FEATURES: defmt
+#[esp_hal::main]
+fn main() -> ! {
+    let peripherals = esp_hal::init(esp_hal::Config::default());
+    hil_test::init_logger!(peripherals);
+    // ...
+    hil_test::assert!(ok, "what went wrong");
+    hil_test::pass()
+}
 ```
 
-Make sure to remove this addition before you commit any modifications.
+`hil_test::pass()` reports a pass, and a panic reports a failure. The test reports nothing before
+`hil_test::init_logger!`.
 
-> NOTE: log output is disabled by default. Enabling it can introduce some timing issues, which
-makes some tests fail randomly. This issue affects all Xtensa devices, as well as ESP32-C2 and
-ESP32-C3 currently.
+xtask runs the serial tests after the probe-rs tests, with espflash 4.5 or newer on `PATH` (4.7 for
+the ESP32-C61, ESP32-H4 and ESP32-S31). It uses the UART bridge in `ESPFLASH_PORT`, else the one
+that has the chip, and fails the test if there is none. After each test, xtask erases the app, so
+that the chip is awake for the next probe-rs test.
+
+Ctrl+C does not stop espflash. Outside Linux, stop an espflash that outlives xtask yourself.
+
+## Logging in tests
+
+The tests print [defmt] logs. The default `log-serial` feature prints them through `esp-log`,
+on the USB-Serial-JTAG port if the chip has one, and on UART0's default TX pin if not.
+`probe-rs run` reads the serial port of the probe and decodes the logs. It shows the log of a test
+only if the test fails. Use `--nocapture` to see the logs of all tests.
+
+A test installs the logger with `hil_test::init_logger!(peripherals)` after `esp_hal::init`. The
+macro moves the port it logs on out of `peripherals`. The logger uses the unstable UART and
+USB-Serial-JTAG drivers, so a test that does not enable `unstable` prints no logs.
+
+If the serial port of the probe is not connected to the chip, for example an ESP-Prog with the
+UART of the chip on a separate USB cable, set the port in the probe-rs configuration file:
+
+```toml
+[probes."0403:6010".serial]
+port = "/dev/ttyUSB2" # or `usb = "VID:PID[:serial]"`
+```
+
+A test that uses UART0 or the USB-Serial-JTAG port for itself logs over RTT instead. Polling RTT
+halts the cores, so use it only for these tests:
+
+```rust
+//% FEATURES: log-rtt
+//% DEFAULT-FEATURES: false
+```
 
 [defmt]: https://github.com/knurling-rs/defmt

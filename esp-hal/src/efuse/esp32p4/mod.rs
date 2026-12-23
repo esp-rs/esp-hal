@@ -32,6 +32,15 @@ pub fn block_version() -> (u8, u8) {
     )
 }
 
+/// Returns the factory temperature offset to subtract, in tenths of a degree Celsius.
+///
+/// See <https://github.com/espressif/esp-idf/blob/d445e947156f276dfe0db5804e4edf6ae90fe6fb/components/esp_hal_ana_conv/esp32p4/include/hal/temperature_sensor_ll.h#L273-L279>.
+#[instability::unstable]
+pub fn temperature_sensor_calibration() -> Option<i16> {
+    let value = super::read_field_le::<u16>(TEMPERATURE_SENSOR);
+    Some(super::sign_magnitude(u32::from(value), 9) as i16)
+}
+
 /// Returns the version of RTC calibration block.
 ///
 /// see <https://github.com/espressif/esp-idf/blob/08e0d30a74a/components/efuse/esp32p4/esp_efuse_rtc_calib.c#L21>
@@ -44,12 +53,27 @@ pub fn rtc_calib_version() -> u8 {
 
 /// Returns the major hardware revision.
 pub(crate) fn major_chip_version() -> u8 {
-    super::read_field_le(WAFER_VERSION_MAJOR)
+    // WAFER_VERSION_MAJOR_HI and WAFER_VERSION_MAJOR_LO are not adjacent.
+    // See <https://github.com/espressif/esp-idf/blob/e4df0c12f70/components/hal/esp32p4/include/hal/efuse_ll.h#L81-L84>.
+    (super::read_field_le::<u8>(WAFER_VERSION_MAJOR_HI) << 2)
+        | super::read_field_le::<u8>(WAFER_VERSION_MAJOR_LO)
 }
 
 /// Returns the minor hardware revision.
 pub(crate) fn minor_chip_version() -> u8 {
     super::read_field_le(WAFER_VERSION_MINOR)
+}
+
+/// Returns the `RECOVERY_BOOTLOADER_FLASH_SECTOR` eFuse value, which is split into six fields.
+///
+/// See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/hal/esp32p4/include/hal/efuse_ll.h#L117-L126>.
+pub(crate) fn recovery_bootloader_sector() -> u16 {
+    (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_11_11) << 11)
+        | (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_8_10) << 8)
+        | (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_7_7) << 7)
+        | (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_3_6) << 3)
+        | (super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_2_2) << 2)
+        | super::read_field_le::<u16>(RECOVERY_BOOTLOADER_FLASH_SECTOR_0_1)
 }
 
 #[derive(Debug, Clone, Copy, strum::FromRepr)]

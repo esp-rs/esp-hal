@@ -31,7 +31,6 @@ use esp_radio::wifi::{
 };
 use hil_test as _;
 use hil_test::mk_static;
-use semihosting as _;
 
 extern crate alloc;
 
@@ -55,13 +54,14 @@ async fn main(spawner: Spawner) -> ! {
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let p = esp_hal::init(config);
+    hil_test::init_logger!(p);
 
     let timg0 = TimerGroup::new(p.TIMG0);
     esp_rtos::start(timg0.timer0);
 
     let access_point_config = Config::AccessPoint(
         AccessPointConfig::default()
-            .with_ssid("AP".try_into().unwrap())
+            .with_ssid(hil_test::wifi::SSID.try_into().unwrap())
             .with_authentication(AuthenticationMethodConfig::Open),
     );
 

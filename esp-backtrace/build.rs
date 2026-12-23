@@ -8,7 +8,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let chip = esp_metadata_generated::Chip::from_cargo_feature()?;
 
     // Ensure that exactly a backend is selected:
-    assert_unique_used_features!("defmt", "println");
+    assert_unique_used_features!("defmt", "log-04");
 
     // Ensure that there aren't multiple halt methods selected:
     assert_unique_features!("custom-halt", "halt-cores", "semihosting");

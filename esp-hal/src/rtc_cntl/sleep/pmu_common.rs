@@ -1,5 +1,5 @@
 use crate::{
-    clock::{RtcClock, calibrate_rtc_fast_clock, calibrate_rtc_slow_clock, rtc_slow_cal_period},
+    clock::{RtcClock, calibrate_rtc_fast_clock, rtc_slow_cal_period},
     peripherals::PMU,
     rtc_cntl::sleep::PowerDownFlags,
     soc::clocks,
@@ -21,18 +21,10 @@ impl SleepTimeConfig {
         clocks::rc_fast_clk_frequency()
     }
 
-    fn rtc_clk_cal_slow(deep: bool) -> u32 {
-        if deep {
-            calibrate_rtc_slow_clock();
-        }
-
-        rtc_slow_cal_period()
-    }
-
     pub fn new(deep: bool) -> Self {
         Self {
             sleep_time_adjustment: 0,
-            slowclk_period: Self::rtc_clk_cal_slow(deep),
+            slowclk_period: rtc_slow_cal_period(),
             fastclk_frequency: Self::rtc_clk_cal_fast(deep),
         }
     }
@@ -40,7 +32,8 @@ impl SleepTimeConfig {
     pub fn light_sleep(pd_flags: PowerDownFlags) -> Self {
         let mut this = Self::new(false);
 
-        let sw = Self::LIGHT_SLEEP_TIME_OVERHEAD_US; // TODO
+        let sw = Self::LIGHT_SLEEP_TIME_OVERHEAD_US
+            + super::WAKEUP_SOFTWARE_TIME_US.load(core::sync::atomic::Ordering::Relaxed);
         let hw = this.pmu_sleep_calculate_hw_wait_time(pd_flags);
 
         this.sleep_time_adjustment = sw + hw;
@@ -78,7 +71,7 @@ impl SleepTimeConfig {
 /// registers and not the ROM helper, because the return of a call dirties the cache again.
 #[procmacros::ram(unstable(checked))]
 #[cfg(soc_internal_memory_cached)]
-fn writeback_data_cache() {
+pub(crate) fn writeback_data_cache() {
     // `CACHE_MAP_L1_DCACHE` of `esp32p4/rom/cache.h`.
     const L1_DATA_CACHE: u8 = 1 << 4;
 
@@ -94,8 +87,7 @@ fn writeback_data_cache() {
 
 /// Requests the sleep and returns whether the hardware rejected the request.
 ///
-/// The software retention path calls this through a function pointer after the critical frame is
-/// saved.
+/// The software retention path calls this after the critical frame is saved.
 #[cfg_attr(cpu_retention = "software", procmacros::ram(unstable(checked)))]
 #[cfg_attr(not(cpu_retention = "software"), inline(always))]
 pub(crate) fn request_sleep() -> bool {

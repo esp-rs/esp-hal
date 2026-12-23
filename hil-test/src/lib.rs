@@ -1,22 +1,111 @@
 #![no_std]
 
-// By default, we don't want probe-rs to interfere with test timings by halting
-// cores and polling RTT. The tests don't produce output most of the time
-// anyway. The only cases where output can be interesting are: during
-// development, and when a test fails. In these cases, you can enable
-// the `defmt` feature to get the output.
+// By default, the tests log through esp-log on the serial port that probe-rs reads, because
+// polling RTT halts the cores. The tests that use UART0 or the USB-Serial-JTAG port for themselves
+// log over RTT.
+
+#[cfg(all(feature = "log-serial", feature = "log-rtt"))]
+compile_error!(
+    "Enable only one of `log-serial` and `log-rtt`. Add `//% DEFAULT-FEATURES: false` to use `log-rtt`."
+);
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-use esp_hal as _;
+/// Returns whether the flash tool wrote the ELF file's SHA-256 into [`ESP_APP_DESC`].
+///
+/// The read must stay in the crate that declares the descriptor, where the compiler sees its
+/// initializer.
+#[inline(never)]
+pub fn app_elf_sha256_is_written() -> bool {
+    ESP_APP_DESC.app_elf_sha256().iter().any(|&byte| byte != 0)
+}
 
+use esp_hal as _;
+#[cfg(feature = "log-serial")]
+#[doc(hidden)]
+pub use esp_log;
+
+/// Installs the logger on the serial port that probe-rs reads: USB-Serial-JTAG where the chip has
+/// it, otherwise UART0 on its default TX pin. Moves the fields it uses out of `$peripherals`.
+///
+/// A serial test logs on UART0, where the serial test runner reads.
+///
+/// This does nothing unless the test enables `unstable`. It also does nothing with `log-rtt`.
+#[macro_export]
+macro_rules! init_logger {
+    ($peripherals:expr) => {
+        #[cfg(all(feature = "log-serial", feature = "unstable"))]
+        $crate::init_logger!(@install $peripherals);
+        #[cfg(not(all(feature = "log-serial", feature = "unstable")))]
+        let _ = &$peripherals;
+    };
+    (@install $peripherals:expr) => {{
+        cfg_select! {
+            // `esp_log::init_usb!` uses the pins of the default PHY, but the eFuse of some boards
+            // selects the other one.
+            all(usb_serial_jtag_driver_supported, not(feature = "serial-test")) => {
+                static WRITER: static_cell::StaticCell<
+                    esp_hal::usb::usb_serial_jtag::UsbSerialJtagTx<'static, esp_hal::Blocking>,
+                > = static_cell::StaticCell::new();
+                let (_, tx) = $crate::usb_serial_jtag!($peripherals, Default::default())
+                    .unwrap()
+                    .split();
+                $crate::esp_log::init(WRITER.init(tx));
+            }
+            // espflash reads an ESP32-C2 at the baud rate of its ROM, which assumes a 40 MHz crystal:
+            // 74880 with a 26 MHz one.
+            all(esp32c2, feature = "serial-test") => {
+                static WRITER: static_cell::StaticCell<
+                    esp_hal::uart::UartTx<'static, esp_hal::Blocking>,
+                > = static_cell::StaticCell::new();
+                let baudrate = 115_200 * esp_hal::clock::xtal_clock().as_mhz() / 40;
+                let tx = esp_hal::uart::UartTx::new(
+                    $peripherals.UART0,
+                    esp_hal::uart::Config::default().with_baudrate(baudrate),
+                )
+                .unwrap()
+                .with_tx($peripherals.GPIO20);
+                $crate::esp_log::init(WRITER.init(tx));
+            }
+            _ => {
+                $crate::esp_log::init_uart!($peripherals);
+            }
+        }
+    }};
+}
+
+/// Reports a pass and stops the serial test. A panic reports a failure.
+///
+/// Both report through the logger, so call [`init_logger!`] first.
+#[cfg(feature = "serial-test")]
+pub fn pass() -> ! {
+    defmt::println!("HIL-TEST-RESULT: PASS");
+    loop {}
+}
+
+#[cfg(feature = "serial-test")]
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    defmt::error!("{}", info);
+    fail()
+}
+
+#[cfg(feature = "serial-test")]
+#[defmt::panic_handler]
+fn fail() -> ! {
+    defmt::println!("HIL-TEST-RESULT: FAIL");
+    loop {}
+}
+
+#[cfg(not(feature = "serial-test"))]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // Without a debugger, a semihosting call raises a debug exception that panics again. On
     // Xtensa, the nested panics run at the debug interrupt level, so the stack grows into the
     // peripheral registers until the chip resets, and the chip state can stay damaged after the
-    // reset.
-    #[cfg(target_arch = "xtensa")]
+    // reset. On RISC-V, the stack grows over the trap handler at the bottom of SRAM.
+    // `debugger_connected` is always false on chips without ASSIST_DEBUG.
+    #[cfg(any(xtensa, soc_has_assist_debug))]
     if !esp_hal::debugger::debugger_connected() {
         loop {
             core::hint::spin_loop();
@@ -59,6 +148,17 @@ macro_rules! assert_ne {
 
 #[cfg(feature = "defmt")]
 #[macro_export]
+macro_rules! assert_matches {
+    ($left:expr, $pattern:pat $(if $guard:expr)? $(,)?) => {
+        defmt::assert!(::core::matches!($left, $pattern $(if $guard)?))
+    };
+    ($left:expr, $pattern:pat $(if $guard:expr)?, $($arg:tt)+) => {
+        defmt::assert!(::core::matches!($left, $pattern $(if $guard)?), $($arg)+)
+    };
+}
+
+#[cfg(feature = "defmt")]
+#[macro_export]
 macro_rules! panic {
     ($($t:tt)*) => { defmt::panic!($($t)*) }
 }
@@ -79,6 +179,12 @@ macro_rules! assert_eq {
 #[macro_export]
 macro_rules! assert_ne {
     ($($t:tt)*) => { ::core::assert_ne!($($t)*) }
+}
+
+#[cfg(not(feature = "defmt"))]
+#[macro_export]
+macro_rules! assert_matches {
+    ($($t:tt)*) => { ::core::assert_matches!($($t)*) }
 }
 
 #[cfg(not(feature = "defmt"))]
@@ -193,6 +299,70 @@ macro_rules! adc_pin {
     }};
 }
 
+// Creates the USB Serial/JTAG driver on the D+ and D- pins of the PHY that the controller uses.
+// With `other_phy`, it passes the pins of the other PHY of the chip instead.
+//
+// The H4 rig board has the `USB_PHY_SEL` eFuse burned, so the pins differ between boards.
+#[macro_export]
+macro_rules! usb_serial_jtag {
+    ($peripherals:expr, $config:expr) => {
+        $crate::usb_serial_jtag!(@new $peripherals, $config, $crate::usb_phy_sel_burned!())
+    };
+    ($peripherals:expr, $config:expr, other_phy) => {
+        $crate::usb_serial_jtag!(@new $peripherals, $config, !$crate::usb_phy_sel_burned!())
+    };
+    (@new $peripherals:expr, $config:expr, $usb_fs_phy:expr) => {{
+        // Order: (D+, D-)
+        cfg_select! {
+            esp32c3 => $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO19, GPIO18),
+            esp32c5 => $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO14, GPIO13),
+            any(esp32c6, esp32c61) => {
+                $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO13, GPIO12)
+            }
+            esp32h2 => $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO27, GPIO26),
+            esp32h4 => {
+                if $usb_fs_phy {
+                    $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO22, GPIO21)
+                } else {
+                    $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO14, GPIO13)
+                }
+            }
+            esp32p4 => {
+                if $usb_fs_phy {
+                    $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO27, GPIO26)
+                } else {
+                    $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO25, GPIO24)
+                }
+            }
+            esp32s3 => $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO20, GPIO19),
+            esp32s31 => $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO34, GPIO33),
+        }
+    }};
+    (@pins $peripherals:expr, $config:expr, $dp:ident, $dm:ident) => {
+        esp_hal::usb::usb_serial_jtag::UsbSerialJtag::new(
+            $peripherals.USB_DEVICE,
+            $peripherals.$dp,
+            $peripherals.$dm,
+            $config,
+        )
+    };
+}
+
+// Returns whether the `USB_PHY_SEL` eFuse moves USB Serial/JTAG to the USB FS PHY. The tests do not
+// write the PHY selection register, so the eFuse selects the PHY.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! usb_phy_sel_burned {
+    () => {
+        cfg_select! {
+            all(usb_serial_jtag_phy_pads_usj, usb_serial_jtag_phy_pads_usb_fs) => {
+                esp_hal::efuse::read_bit(esp_hal::efuse::USB_PHY_SEL)
+            }
+            _ => false,
+        }
+    };
+}
+
 #[macro_export]
 macro_rules! mk_static {
     ($t:ty,$val:expr) => {{
@@ -242,14 +412,18 @@ pub use esp_rtos::embassy::Executor;
 #[cfg(not(feature = "embassy"))]
 pub use executor::Executor;
 
-/// Starts the RTT logger and disables every watchdog timer with raw register writes.
+/// Starts the RTT logger if `log-rtt` is enabled, disables every watchdog timer with raw register
+/// writes, and leaves the crypto accelerators the way the ROM's Secure Boot check does.
 ///
 /// Disabling the watchdogs prevents the firmware reset loop if no debugger is attached. The
 /// function must not depend on esp-hal drivers, because a driver that is broken or half-initialized
 /// must not stop the tests from running.
+#[cfg(not(feature = "serial-test"))]
 #[embedded_test::setup]
 fn init_rtt_and_disable_watchdogs() {
-    #[cfg(feature = "defmt")]
+    disable_crypto_like_secure_boot();
+
+    #[cfg(feature = "log-rtt")]
     {
         let channels = cfg_select! {
             esp32p4 => rtt_target::rtt_init! {
@@ -346,5 +520,32 @@ fn init_rtt_and_disable_watchdogs() {
         timg1
             .wdtwprotect()
             .write(|w| unsafe { w.wdt_wkey().bits(0) });
+    }
+}
+
+// Secure Boot ends with these disables. They gate the SHA and RSA clocks and assert the resets.
+// Some ROMs count the enables, so each disable follows an enable.
+#[cfg(not(feature = "serial-test"))]
+fn disable_crypto_like_secure_boot() {
+    #[cfg(soc_has_sha)]
+    unsafe extern "C" {
+        fn ets_sha_enable();
+        fn ets_sha_disable();
+    }
+    #[cfg(soc_has_rsa)]
+    unsafe extern "C" {
+        fn ets_bigint_enable();
+        fn ets_bigint_disable();
+    }
+
+    #[cfg(soc_has_sha)]
+    unsafe {
+        ets_sha_enable();
+        ets_sha_disable();
+    }
+    #[cfg(soc_has_rsa)]
+    unsafe {
+        ets_bigint_enable();
+        ets_bigint_disable();
     }
 }

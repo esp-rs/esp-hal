@@ -1,9 +1,6 @@
 # ESP32-S3 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32s3"
@@ -25,13 +22,14 @@ has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
 
+bootloader_offset = 0x0
+
 [device.soc]
 multi_core_enabled = true
 has_swd_watchdog = true
 
 memory_map = { ranges = [
     { name = "dram", start = 0x3FC8_8000, end = 0x3FD0_0000 },
-    { name = "dram2_uninit", start = 0x3FCD_B700, end = 0x3FCE_D710 },
     { name = "irom", start = 0x4200_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x3C00_0000, end = 0x3E00_0000 },
 ] }
@@ -102,6 +100,7 @@ peripherals = [
     { name = "FLASH", virtual = true },
     { name = "GPIO_DEDICATED", virtual = true },
     { name = "PSRAM", virtual = true },
+    { name = "TOUCH", virtual = true },
     { name = "ULP_RISCV_CORE", virtual = true },
     { name = "WIFI", virtual = true, interrupts = { mac = "WIFI_MAC", pwr = "WIFI_PWR" }, stable = true },
     { name = "IPC", virtual = true },
@@ -146,6 +145,7 @@ gdma_version = 1
 separate_in_out_interrupts = true
 mem2mem_requires_peripheral = true
 ext_mem_configurable_block_size = true
+psram_max_burst = 64
 engines = [
     {
         name = "AHB_GDMA",
@@ -209,7 +209,11 @@ bus_timeout_is_exponential = true
 has_pd_en = true
 
 [device.i2c_slave]
-support_status = { status = "not_supported", issue = 1909 }
+support_status = { status = "partial", issue = 6761 }
+instances = [
+    { name = "i2c0" },
+    { name = "i2c1" },
+]
 
 [device.lp_i2c_master]
 support_status = { status = "partial", issue = 6766 }
@@ -325,7 +329,8 @@ has_sclk_enable = true
 support_status = { status = "partial", issue = 6783 }
 
 [device.touch]
-support_status = { status = "not_supported", issue = 1905 }
+support_status = { status = "partial", issue = 6780 }
+version = 2
 
 [device.ds]
 support_status = { status = "not_supported", issue = 884 }
@@ -491,15 +496,18 @@ support_status = { status = "partial", issue = 6781 }
 [device.usb_otg]
 support_status = { status = "partial", issue = 6785 }
 fifo_depth_words = 256
+tx_fifo_count = 5
 
 [device.usb_serial_jtag]
 support_status = { status = "partial", issue = 6787 }
+phy_pads = ["USB_FS"]
 
 ## Miscellaneous
 [device.io_mux]
 support_status = { status = "partial", issue = 6758 }
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "xtensa"
 extmem_origin = 0x3C000000
 octal_spi = true
 has_timing_tuning = true
@@ -528,3 +536,4 @@ controller = "btdm"
 [device.phy]
 combo_module = true
 backed_up_digital_register_count = 21
+hw_freq_hop = true

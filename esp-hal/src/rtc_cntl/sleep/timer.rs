@@ -43,6 +43,33 @@ pub(crate) fn clear_deadline() {
     disarm();
 }
 
+/// Moves the armed deadline to the slow clock period that a calibration just stored.
+///
+/// The comparator holds the deadline in ticks of `old_period`. The time until the deadline stays
+/// the same. A deadline that has passed keeps its value, because arming clears the status that
+/// reports it.
+pub(crate) fn rescale_deadline(old_period: u32) {
+    if !super::enabled_sources().contains(WakeupSource::Timer) {
+        return;
+    }
+
+    let target = target_ticks();
+    let now = crate::rtc_cntl::time_since_boot_raw();
+    if target <= now {
+        return;
+    }
+
+    // `remaining * old_period` can overflow, so the division comes first. The remainder is less
+    // than the period, so `r * old_period` does not overflow either.
+    let remaining = target - now;
+    let old_period = u64::from(old_period);
+    let new_period = u64::from(crate::clock::rtc_slow_cal_period());
+    let (q, r) = (remaining / new_period, remaining % new_period);
+    let scaled = q * old_period + r * old_period / new_period;
+
+    arm(now.saturating_add(scaled));
+}
+
 /// Returns whether the armed deadline is too near for the sleep transition to catch it.
 ///
 /// A deep sleep that misses the alarm does not wake. The transition is not rejected, and the
@@ -145,6 +172,18 @@ pub(crate) fn restore_after_limit(clamp: LimitClamp) {
         LimitClamp::Shortened { previous } => arm(previous),
         LimitClamp::Enabled => clear_deadline(),
     }
+}
+
+/// Returns the alarm time if the alarm is armed and its time is after `start` and not after `end`,
+/// in RTC counter ticks.
+#[cfg(feature = "rt")]
+pub(crate) fn alarm_between(start: u64, end: u64) -> Option<u64> {
+    if !super::enabled_sources().contains(WakeupSource::Timer) {
+        return None;
+    }
+
+    let target = target_ticks();
+    (start < target && target <= end).then_some(target)
 }
 
 /// Reads the comparator target, in RTC counter ticks.

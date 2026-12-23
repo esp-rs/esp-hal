@@ -385,7 +385,7 @@ impl Timer<'_> {
         self.timer as u8
     }
 
-    fn t(&self) -> &crate::pac::timg0::T {
+    fn t(&self) -> crate::pac::timg0::T {
         self.register_block().t(self.timer_number().into())
     }
 
@@ -582,6 +582,16 @@ pub enum MwdtStage {
 }
 
 /// Watchdog timer
+#[cfg_attr(
+    esp32,
+    doc = r#"
+
+<section class="warning">
+The cache live lock workaround (<code>ESP_HAL_CONFIG_CACHE_LIVELOCK_WORKAROUND</code>) uses the
+TIMG1 watchdog. Do not use the TIMG1 watchdog while the workaround is enabled.
+</section>
+"#
+)]
 pub struct Wdt<TG> {
     phantom: PhantomData<TG>,
 }
@@ -722,11 +732,12 @@ where
             w.wdt_clk_prescale().bits(prescaler)
         });
 
+        // `wdtconfig(0)` is WDTCONFIG2, the stage 0 timeout.
         let config_register = match stage {
-            MwdtStage::Stage0 => reg_block.wdtconfig2(),
-            MwdtStage::Stage1 => reg_block.wdtconfig3(),
-            MwdtStage::Stage2 => reg_block.wdtconfig4(),
-            MwdtStage::Stage3 => reg_block.wdtconfig5(),
+            MwdtStage::Stage0 => reg_block.wdtconfig(0),
+            MwdtStage::Stage1 => reg_block.wdtconfig(1),
+            MwdtStage::Stage2 => reg_block.wdtconfig(2),
+            MwdtStage::Stage3 => reg_block.wdtconfig(3),
         };
 
         config_register.write(|w| unsafe { w.hold().bits(timeout) });

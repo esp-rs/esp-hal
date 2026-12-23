@@ -603,11 +603,12 @@ fn scrap_path_deps(plan: &Plan) -> Result<()> {
         bail!("Cannot scrap path dependencies - run `init` first.");
     }
 
+    // `examples/qa` is already found by the examples walk. Visiting it again
+    // resolves the rewritten manifest instead of the path dependencies.
     let pkgs = [
         crate::Package::Examples.to_string(),
         crate::Package::HilTest.to_string(),
         crate::Package::HilTestRadio.to_string(),
-        crate::Package::QaTest.directory().to_string(),
     ];
 
     for pkg in pkgs {
@@ -669,7 +670,15 @@ fn scrap_path_deps(plan: &Plan) -> Result<()> {
                         for dep in toml[key].as_table_mut().unwrap().iter_mut() {
                             let krate = dep.0.get();
 
-                            if krate.starts_with("esp-") {
+                            // Path deps only. A git or crates.io crate whose name starts
+                            // with `esp-` (voice_assistant's `esp-sr`) is not a workspace
+                            // package; requiring a registry copy aborts the release check.
+                            if krate.starts_with("esp-")
+                                && dep
+                                    .1
+                                    .as_table_like()
+                                    .is_some_and(|table| table.get("path").is_some())
+                            {
                                 let registry_versions = registry_versions_of_crate(krate)?;
                                 // A crate that does not map to a `Package` cannot be in the
                                 // plan, so it takes the newest registry version like any frozen

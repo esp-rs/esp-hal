@@ -14,6 +14,7 @@ use crate::efuse::ChipRevision;
 #[cfg_attr(esp32c6, path = "esp32c6/mod.rs")]
 #[cfg_attr(esp32c61, path = "esp32c61/mod.rs")]
 #[cfg_attr(esp32h2, path = "esp32h2/mod.rs")]
+#[cfg_attr(esp32h21, path = "esp32h21/mod.rs")]
 #[cfg_attr(esp32h4, path = "esp32h4/mod.rs")]
 #[cfg_attr(esp32p4, path = "esp32p4/mod.rs")]
 #[cfg_attr(esp32s2, path = "esp32s2/mod.rs")]
@@ -24,79 +25,59 @@ mod implementation;
 #[cfg(soc_cpu_has_branch_predictor)]
 pub(crate) mod branch_predictor;
 
-#[cfg(any(feature = "unstable", cpu_retention = "software"))]
+#[cfg(any(
+    all(feature = "unstable", flash_driver_supported),
+    cpu_retention = "software"
+))]
 pub(crate) mod cache;
 
 #[cfg(soc_has_xtal32k_pads)]
 pub(crate) mod xtal32k;
 
+#[cfg(all(soc_has_usb_device, gpio_driver_supported))]
+pub(crate) mod usb_phy;
+
+/// Applies the CPU root clock and the CPU and bus dividers that the registers already hold.
+///
+/// The bus can stop when that combination is not valid.
 #[cfg(soc_has_bus_clock_update)]
-mod bus_clock_update {
-    use core::sync::atomic::{AtomicBool, Ordering};
+pub(crate) fn update_bus_clocks() {
+    cfg_select! {
+        soc_has_hp_sys_clkrst => {
+            use crate::peripherals::HP_SYS_CLKRST;
 
-    static DEFERRED: AtomicBool = AtomicBool::new(false);
-
-    /// Applies the new CPU root clock and the new CPU and bus clock dividers.
-    ///
-    /// Inside [`with_single_bus_clock_update`], this function does nothing. The bus can stop if
-    /// the new combination is not valid.
-    pub(crate) fn update_bus_clocks() {
-        if DEFERRED.load(Ordering::Relaxed) {
-            return;
-        }
-
-        cfg_select! {
-            soc_has_hp_sys_clkrst => {
-                use crate::peripherals::HP_SYS_CLKRST;
-
-                HP_SYS_CLKRST::regs()
-                    .root_clk_ctrl0()
-                    .modify(|_, w| w.soc_clk_div_update().set_bit());
-                while HP_SYS_CLKRST::regs()
-                    .root_clk_ctrl0()
-                    .read()
-                    .soc_clk_div_update()
-                    .bit_is_set()
-                {
-                    core::hint::spin_loop();
-                }
-            }
-            _ => {
-                use crate::peripherals::PCR;
-
-                PCR::regs()
-                    .bus_clk_update()
-                    .write(|w| w.bus_clock_update().set_bit());
-                while PCR::regs()
-                    .bus_clk_update()
-                    .read()
-                    .bus_clock_update()
-                    .bit_is_set()
-                {
-                    core::hint::spin_loop();
-                }
+            HP_SYS_CLKRST::regs()
+                .root_clk_ctrl0()
+                .modify(|_, w| w.soc_clk_div_update().set_bit());
+            while HP_SYS_CLKRST::regs()
+                .root_clk_ctrl0()
+                .read()
+                .soc_clk_div_update()
+                .bit_is_set()
+            {
+                core::hint::spin_loop();
             }
         }
+        _ => {
+            use crate::peripherals::PCR;
 
-        // `ets_delay_us` counts CPU cycles, so the ROM must know the CPU frequency.
-        esp_rom_sys::rom::ets_update_cpu_frequency_rom(
-            super::clocks::cpu_clk_frequency() / 1_000_000,
-        );
+            PCR::regs()
+                .bus_clk_update()
+                .write(|w| w.bus_clock_update().set_bit());
+            while PCR::regs()
+                .bus_clk_update()
+                .read()
+                .bus_clock_update()
+                .bit_is_set()
+            {
+                core::hint::spin_loop();
+            }
+        }
     }
 
-    /// Runs `f`, then applies all clock changes of `f` with one bus clock update.
-    ///
-    /// Separate updates can apply an intermediate combination that overclocks a bus.
-    pub(crate) fn with_single_bus_clock_update(f: impl FnOnce()) {
-        DEFERRED.store(true, Ordering::Relaxed);
-        f();
-        DEFERRED.store(false, Ordering::Relaxed);
-        update_bus_clocks();
-    }
+    // `ets_delay_us` counts CPU cycles, so the ROM must know the CPU frequency.
+    esp_rom_sys::rom::ets_update_cpu_frequency_rom(clocks::cpu_clk_frequency() / 1_000_000);
 }
-
-#[cfg(soc_has_bus_clock_update)]
-pub(crate) use bus_clock_update::{update_bus_clocks, with_single_bus_clock_update};
 
 /// Lets the hardware lower APB_CLK while the APB bus is idle.
 #[cfg(soc_has_apb_frequency_reduction)]
@@ -123,6 +104,72 @@ cfg_select! {
 /// core's operation runs can discard either one.
 #[cfg(all(multi_core, not(esp32)))]
 pub(crate) static CACHE_SYNC_LOCK: esp_sync::RawMutex = esp_sync::RawMutex::new();
+
+#[cfg(soc_cache_writeback_needs_sync_twice)]
+#[inline(always)]
+fn cache_writeback_range_unprotected(map: u32, addr: u32, size: u32, line_size: u32) {
+    // Use wrapping/bitwise arithmetic so this function stays panic-free when inlined into
+    // `.init` during `code-in-psram` startup.
+    let mask = line_size.wrapping_sub(1);
+    let offset = addr & mask;
+    // Align up to `line_size`; fall back to a full-cache write-back (`addr = 0, size = 0`) on
+    // overflow.
+    let (addr, size) = match size.checked_add(offset).and_then(|s| s.checked_add(mask)) {
+        Some(aligned) => (addr & !mask, aligned & !mask),
+        None => (0, 0),
+    };
+
+    cache_writeback(map, addr, size);
+}
+
+// Conflicting writes can cause a single write-back pass to miss dirty lines.
+// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_rom/patches/esp_rom_cache_writeback_esp32p4_esp32s31.c#L39-L77>
+// and <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_rom/patches/esp_rom_cache_writeback_esp32c5_esp32c61_esp32h4.c#L35-L45>.
+#[cfg(soc_cache_writeback_needs_sync_twice)]
+#[inline(always)]
+fn cache_writeback(map: u32, addr: u32, size: u32) {
+    let cache = crate::peripherals::CACHE::regs();
+    cfg_select! {
+        // The ESP32-C61 PAC prefixes these CACHE sync registers and fields with `cache_`.
+        esp32c61 => {
+            cache.cache_sync_map().write(|w| unsafe { w.bits(map) });
+            cache.cache_sync_addr().write(|w| unsafe { w.bits(addr) });
+            cache.cache_sync_size().write(|w| unsafe { w.bits(size) });
+
+            for _ in 0..2 {
+                // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty
+                // lines.
+                unsafe {
+                    cache
+                        .cache_sync_ctrl()
+                        .write_with_zero(|w| w.cache_writeback_ena().set_bit())
+                };
+                while cache
+                    .cache_sync_ctrl()
+                    .read()
+                    .cache_sync_done()
+                    .bit_is_clear()
+                {}
+            }
+        }
+        _ => {
+            cache.sync_map().write(|w| unsafe { w.bits(map) });
+            cache.sync_addr().write(|w| unsafe { w.bits(addr) });
+            cache.sync_size().write(|w| unsafe { w.bits(size) });
+
+            for _ in 0..2 {
+                // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty
+                // lines.
+                unsafe {
+                    cache
+                        .sync_ctrl()
+                        .write_with_zero(|w| w.writeback_ena().set_bit())
+                };
+                while cache.sync_ctrl().read().sync_done().bit_is_clear() {}
+            }
+        }
+    }
+}
 
 #[allow(unused)]
 pub(crate) fn is_valid_ram_address(address: usize) -> bool {
@@ -195,16 +242,36 @@ pub(crate) fn addr_in_range(addr: usize, range: Range<usize>) -> bool {
     range.contains(&addr)
 }
 
+// With code in PSRAM, `.init.rust` stays in flash, outside the link check on `.init`: `hal_main`
+// calls `.text` after the copy.
 #[cfg(feature = "rt")]
 #[cfg(riscv)]
 #[unsafe(export_name = "hal_main")]
+#[unsafe(link_section = ".init.rust")]
 fn hal_main(a0: usize, a1: usize, a2: usize) -> ! {
+    unsafe { setup_stack_guard() };
+    #[cfg(code_in_psram)]
+    crate::psram::code_in_psram::start();
+    start_main(a0, a1, a2)
+}
+
+/// The rest of `hal_main`. With code in PSRAM, it is the first function that runs from PSRAM.
+#[cfg(feature = "rt")]
+#[cfg(riscv)]
+#[cfg_attr(code_in_psram, inline(never))]
+#[cfg_attr(not(code_in_psram), inline(always))]
+fn start_main(a0: usize, a1: usize, a2: usize) -> ! {
     unsafe extern "Rust" {
         // This symbol will be provided by the user via `#[entry]`
         fn main(a0: usize, a1: usize, a2: usize) -> !;
     }
 
-    setup_stack_guard();
+    #[cfg(code_in_psram)]
+    {
+        crate::psram::code_in_psram::unmap_flash();
+        // The interrupt handlers are in `.text`, so the trap vector is `_pre_init_trap` until here.
+        crate::interrupt::setup_interrupts();
+    }
 
     unsafe {
         __esp_bootloader_init();
@@ -253,8 +320,14 @@ mod xtensa {
         static mut __stack_chk_guard: u32;
     }
 
+    // `.literal` goes to the literal pool of the *current* section. With full LTO the
+    // module assembly of all crates is one stream, so which section is current here
+    // depends on the crate order. Select `.text` explicitly so the table always lands in
+    // the bare `.literal` pool in flash, where the linker script puts it next to
+    // `__post_init`.
     global_asm!(
         "
+        .pushsection .text,\"ax\",@progbits
         .literal sym_init_persistent, {__init_persistent}
         .literal sym_xtensa_lx_rt_zero_fill, {_xtensa_lx_rt_zero_fill}
 
@@ -272,6 +345,7 @@ mod xtensa {
         .literal sym_rtc_slow_persistent_start, {_rtc_slow_persistent_start}
 
         .literal sym_esp_bootloader_init, {__esp_bootloader_init}
+        .popsection
         ",
         __init_persistent = sym __init_persistent,
         _xtensa_lx_rt_zero_fill = sym _xtensa_lx_rt_zero_fill,
@@ -388,26 +462,49 @@ mod xtensa {
 }
 
 #[cfg(feature = "rt")]
+#[ram(unstable(checked))]
 #[unsafe(export_name = "__stack_chk_fail")]
-unsafe extern "C" fn stack_chk_fail() {
+unsafe extern "C" fn stack_chk_fail() -> ! {
+    // Instrumented code in `.rwtext.checked` calls this function, so it lives there too, and the
+    // link fails if it calls the panic machinery in flash directly. The link check cannot see a
+    // call through a pointer, and the volatile read keeps the compiler from turning it back into a
+    // direct call. While the caches are suspended, the call cannot fetch its code and the core
+    // locks up.
+    #[ram]
+    static PANIC: fn() -> ! = stack_chk_panic;
+    let panic = unsafe { (&raw const PANIC).read_volatile() };
+    panic()
+}
+
+#[cfg(feature = "rt")]
+fn stack_chk_panic() -> ! {
     panic!("Stack corruption detected");
 }
 
 #[cfg(all(feature = "rt", riscv))]
-fn setup_stack_guard() {
-    unsafe extern "C" {
-        static mut __stack_chk_guard: u32;
-    }
+unsafe extern "C" {
+    static mut __stack_chk_guard: u32;
+}
 
-    unsafe {
-        let stack_chk_guard = core::ptr::addr_of_mut!(__stack_chk_guard);
-        // we _should_ use a random value but we don't have a good source for random
-        // numbers here
-        stack_chk_guard.write_volatile(esp_config::esp_config_int!(
-            u32,
-            "ESP_HAL_CONFIG_STACK_GUARD_VALUE"
-        ));
-    }
+#[cfg(all(feature = "rt", riscv))]
+#[unsafe(naked)]
+#[cfg_attr(code_in_psram, unsafe(link_section = ".init"))]
+unsafe extern "C" fn setup_stack_guard() {
+    // `-Z stack-protector=all` instruments every normal function. This store is what plants the
+    // canary, so a prologue would snapshot the old word and the epilogue would report corruption.
+    // Until rustc 1.102 the helper was inlined into `hal_main` (`-> !`), and LLVM deleted that
+    // unreachable check. 1.102 leaves the helper as its own function, so the check runs. Naked
+    // code has no prologue. Xtensa does the same store in `__pre_init`.
+    core::arch::naked_asm!(
+        "
+        la   t0, {guard}
+        li   t1, {value}
+        sw   t1, 0(t0)
+        ret
+        ",
+        guard = sym __stack_chk_guard,
+        value = const esp_config::esp_config_int!(u32, "ESP_HAL_CONFIG_STACK_GUARD_VALUE"),
+    );
 }
 
 #[cfg(all(init_stack_ptr_range_check, feature = "rt"))]

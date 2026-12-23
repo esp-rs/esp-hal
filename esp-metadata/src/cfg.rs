@@ -3,12 +3,14 @@ pub(crate) mod canfd;
 pub(crate) mod dac;
 pub(crate) mod dma;
 pub(crate) mod ecc;
+pub(crate) mod etm;
 pub(crate) mod gpio;
 pub(crate) mod i2c_master;
 pub(crate) mod i2s;
 pub(crate) mod interrupt;
 pub(crate) mod lp_io;
 pub(crate) mod pcnt;
+pub(crate) mod psram;
 pub(crate) mod rmt;
 pub(crate) mod rsa;
 pub(crate) mod sdm;
@@ -27,12 +29,14 @@ pub(crate) use canfd::*;
 pub(crate) use dac::*;
 pub(crate) use dma::*;
 pub(crate) use ecc::*;
+pub(crate) use etm::*;
 pub(crate) use gpio::*;
 pub(crate) use i2c_master::*;
 pub(crate) use i2s::*;
 pub(crate) use interrupt::*;
 pub(crate) use lp_io::*;
 pub(crate) use pcnt::*;
+pub(crate) use psram::*;
 pub(crate) use rmt::*;
 pub(crate) use sdm::*;
 pub(crate) use sdmmc::*;
@@ -182,6 +186,10 @@ pub(crate) struct SupportItem {
 
 fn default_cpu_pmp_granularity() -> Option<u32> {
     Some(4)
+}
+
+fn default_temp_sensor_minus40_to_20c_offset() -> u32 {
+    200
 }
 
 /// Define driver configuration structs, and a PeriConfig struct
@@ -675,6 +683,7 @@ driver_configs![
             name: "USB OTG FS",
             properties: {
                 fifo_depth_words: u32,
+                tx_fifo_count: u32,
             }
         },
         UsbOtgHsProperties {
@@ -682,12 +691,17 @@ driver_configs![
             name: "USB OTG HS",
             properties: {
                 fifo_depth_words: u32,
+                tx_fifo_count: u32,
             }
         },
         UsbSerialJtagProperties {
             driver: usb_serial_jtag,
             name: "USB Serial/JTAG",
-            properties: {}
+            properties: {
+                /// The analog pad groups that the USB Serial/JTAG controller can use, for example
+                /// `USJ` for the `USJ_DM`/`USJ_DP` pins.
+                phy_pads: Vec<String>,
+            }
         },
     ]
 
@@ -701,6 +715,9 @@ driver_configs![
                 /// controller uses the PHY.
                 #[serde(default)]
                 requires_fast_cpu: bool,
+                /// Whether the controller supports Bluetooth Classic (BR/EDR) next to BLE.
+                #[serde(default)]
+                bredr: bool,
             }
         },
         WifiProperties {
@@ -730,8 +747,8 @@ driver_configs![
             driver: ieee802154,
             name: "IEEE 802.15.4",
             properties: {
-                /// Whether the CPU clock must stay at its configured frequency while the radio
-                /// driver exists.
+                /// Whether the CPU clock must stay at its configured frequency while the radio is
+                /// awake.
                 #[serde(default)]
                 requires_fast_cpu: bool,
             }
@@ -776,6 +793,10 @@ driver_configs![
                 combo_module: bool,
                 #[serde(default)]
                 backed_up_digital_register_count: Option<u32>,
+                /// The PHY hops frequency in hardware, and its clock must stay on until a hop is
+                /// done.
+                #[serde(default)]
+                hw_freq_hop: bool,
             }
         },
     ]
@@ -801,6 +822,12 @@ driver_configs![
             name: "RGB display", // LCD_CAM, ESP32 I2S, S2 I2S
             properties: {
                 output_lines: u32,
+                /// `LCD_RGB_VERTICAL`, `LCD_RGB_HORIZONTAL`, `LCD_RGB_BLANK` and `LCD_RGB_CTRL`
+                /// hold the timing, and `LCD_RGB_MODE_EN` is in `LCD_MISC`. The other layout
+                /// stores the timing in `LCD_CTRL`, `LCD_CTRL1` and `LCD_CTRL2`, and
+                /// `LCD_RGB_MODE_EN` in `LCD_CTRL`.
+                #[serde(default)]
+                has_rgb_timing_registers: bool,
             }
         },
         SpiLcdProperties {
@@ -887,6 +914,11 @@ driver_configs![
             name: "Analog Voltage Comparator",
             properties: {}
         },
+        BodProperties {
+            driver: bod,
+            name: "Brownout detector",
+            properties: {}
+        },
         DacProperties {
             driver: dac,
             name: "DAC",
@@ -909,12 +941,26 @@ driver_configs![
             properties: {
                 #[serde(default)]
                 register_block: TempSensorRegisterBlock,
+                /// Shortest settle time after power-up or a range change, in microseconds.
+                /// The sensor needs this time at every clock frequency.
+                #[serde(default)]
+                min_stabilization_time_us: u32,
+                /// DAC offset of the -40 °C to 20 °C range, in hundredths of a DAC step.
+                #[serde(default = "default_temp_sensor_minus40_to_20c_offset")]
+                minus40_to_20c_offset: u32,
             }
         },
         TouchProperties {
             driver: touch,
             name: "Touch",
-            properties: {}
+            properties: {
+                /// Generation of the touch sensor hardware.
+                ///
+                /// `1` counts charge cycles in a fixed time; `2` times a fixed number of charge
+                /// cycles.
+                #[serde(default)]
+                version: u32,
+            }
         },
     ]
 
@@ -927,6 +973,14 @@ driver_configs![
                 /// Register-layout generation derived from the chip SVD.
                 version: u32,
                 channel_count: u32,
+            }
+        },
+        Dma2dProperties {
+            driver: dma2d,
+            name: "2D DMA",
+            properties: {
+                tx_channel_count: u32,
+                rx_channel_count: u32,
             }
         },
         McpwmProperties {
@@ -1136,6 +1190,10 @@ driver_configs![
                 separate_in_out_interrupts: bool,
                 #[serde(default)]
                 gdma_version: Option<u32>,
+                /// Not `Option<PsramMaxBurst>`: an optional property also emits
+                /// `dma_psram_max_burst_is_set` when the value is absent.
+                #[serde(default)]
+                psram_max_burst: PsramMaxBurst,
                 #[serde(default)]
                 engines: DmaEngines,
             }
@@ -1143,7 +1201,13 @@ driver_configs![
         EtmProperties {
             driver: etm,
             name: "ETM",
-            properties: {}
+            properties: {
+                /// Number of ETM channels.
+                channel_count: EtmChannels,
+
+                #[serde(flatten)]
+                signals: EtmSignals,
+            }
         },
         InterruptProperties {
             driver: interrupts,
@@ -1176,10 +1240,17 @@ driver_configs![
             driver: psram,
             name: "PSRAM",
             properties: {
+                driver: PsramDriver,
                 #[serde(default)]
                 octal_spi: bool,
                 #[serde(default)]
                 hex_spi: bool,
+                /// The chip supports the `code-in-psram` esp-config option.
+                #[serde(default)]
+                supports_code_in_psram: bool,
+                /// PSRAM has its own MMU and address window, apart from flash.
+                #[serde(default)]
+                separate_window: bool,
                 /// The MSPI can tune the flash and PSRAM input timing.
                 #[serde(default)]
                 has_timing_tuning: bool,
@@ -1205,6 +1276,16 @@ driver_configs![
                 has_md5_mbedtls: bool,
                 #[serde(default)]
                 no_libgcc: bool,
+                /// Flash offset of the 2nd-stage bootloader that the ROM loads.
+                /// ESP-IDF: `ESP_ROM_BOOTLOADER_OFFSET_FLASH`.
+                bootloader_offset: u32,
+                /// The ROM loads the recovery bootloader at the offset in eFuse when the primary
+                /// bootloader fails to load. ESP-IDF: `SOC_RECOVERY_BOOTLOADER_SUPPORTED`.
+                #[serde(default)]
+                has_recovery_bootloader: bool,
+                /// The ROM leaves PMA entries enabled, which a 2nd-stage bootloader must replace.
+                #[serde(default)]
+                configures_pma: bool,
             }
         },
         SocProperties {
@@ -1233,6 +1314,10 @@ driver_configs![
                 /// cache lines.
                 #[serde(default)]
                 cpu_powers_down_cache: bool,
+                /// Whether a single cache write-back pass can miss dirty lines on concurrent
+                /// writes and therefore requires two consecutive sync passes.
+                #[serde(default)]
+                cache_writeback_needs_sync_twice: bool,
                 #[serde(default)]
                 has_swd_watchdog: bool,
                 /// New CPU and bus clock dividers take effect only after a shared update signal.

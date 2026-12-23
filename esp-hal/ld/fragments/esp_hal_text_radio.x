@@ -20,3 +20,16 @@
 *libprintf.a:(.literal .text .literal.* .text.*)
 *libbtdm_app.a:(.literal .text .literal.* .text.*)
 *libbtbb.a:(.literal .text .literal.* .text.*)
+
+#IF ESP_HAL_CONFIG_PLACE_WIFI_FAST_PATH_IN_FLASH
+/* The Wi-Fi code that `esp_hal_rwtext_radio.x` would otherwise place in RAM. Each group keeps
+   every function next to its literal pool. */
+*( .wifi0iram  .wifi0iram.*)
+*( .wifirxiram  .wifirxiram.*)
+*( .wifislprxiram  .wifislprxiram.*)
+*( .wifislpiram  .wifislpiram.*)
+*( .wifiextrairam.* )
+*( .coexiram.* )
+*( .coexsleepiram* )
+*( .wifiorslpiram* )
+#ENDIF

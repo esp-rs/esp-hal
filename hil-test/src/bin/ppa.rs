@@ -1,4 +1,4 @@
-//! PPA SRM tests. No external wiring is required.
+//! PPA tests. No external wiring is required.
 
 //% CHIP_FILTER: pixel_accelerator_driver_supported
 //% FEATURES: unstable psram esp-rtos
@@ -11,8 +11,28 @@ use esp_alloc::ExternalMemory;
 use esp_hal::{
     Blocking,
     dma::aligned::DmaAlignedMut,
-    peripherals::{DMA2D, PPA, TIMG0},
-    ppa::srm::{Config, Error, Input, Offset, Output, PixelFormat, Rotation, Size, Srm},
+    peripherals::{DMA2D, DMA2D_RX_CH0, DMA2D_RX_CH2, DMA2D_TX_CH0, DMA2D_TX_CH1, PPA, TIMG0},
+    ppa::{
+        AlphaUpdate,
+        ColorRange,
+        ColorStandard,
+        Error,
+        Offset,
+        Rgb2Gray,
+        Size,
+        blend::{
+            Background,
+            BackgroundFormat,
+            Blend,
+            Config as BlendConfig,
+            Foreground,
+            ForegroundFormat,
+            Output as BlendOutput,
+            OutputFormat as BlendOutputFormat,
+        },
+        fill::{Color as FillColor, Fill, Output as FillOutput},
+        srm::{Config, Input, Output, PixelFormat, Rotation, Srm},
+    },
     timer::timg::TimerGroup,
 };
 use esp_rtos::thread::{Stack, ThreadSpawner};
@@ -34,12 +54,26 @@ const ROTATIONS: [Rotation; 4] = [
     Rotation::Degrees270,
 ];
 
-#[repr(C, align(64))]
+const SRAM_ALIGNMENT: usize = if cfg!(soc_internal_memory_cached) {
+    64
+} else {
+    1
+};
+const PSRAM_ALIGNMENT: usize = if cfg!(soc_internal_memory_cached) {
+    128
+} else {
+    64
+};
+
+#[repr(C, align(128))]
 struct Buffer<const N: usize>([u8; N]);
 
 struct Context {
     ppa: PPA<'static>,
-    dma: DMA2D<'static>,
+    tx0: DMA2D_TX_CH0<'static>,
+    rx0: DMA2D_RX_CH0<'static>,
+    tx1: DMA2D_TX_CH1<'static>,
+    rx2: DMA2D_RX_CH2<'static>,
     timg0: TIMG0<'static>,
     source: &'static mut [u8; SOURCE_BYTES],
     destination: &'static mut [u8; DESTINATION_BYTES],
@@ -155,6 +189,7 @@ mod tests {
     #[init]
     fn init() -> Context {
         let peripherals = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(peripherals);
         esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
         static SOURCE: ConstStaticCell<Buffer<SOURCE_BYTES>> =
             ConstStaticCell::new(Buffer([0; SOURCE_BYTES]));
@@ -162,7 +197,10 @@ mod tests {
             ConstStaticCell::new(Buffer([0; DESTINATION_BYTES]));
         Context {
             ppa: peripherals.PPA,
-            dma: peripherals.DMA2D,
+            tx0: peripherals.DMA2D_TX_CH0,
+            rx0: peripherals.DMA2D_RX_CH0,
+            tx1: peripherals.DMA2D_TX_CH1,
+            rx2: peripherals.DMA2D_RX_CH2,
             timg0: peripherals.TIMG0,
             source: &mut SOURCE.take().0,
             destination: &mut DESTINATION.take().0,
@@ -172,7 +210,7 @@ mod tests {
     #[test]
     fn test_rgb565_rotation(mut ctx: Context) {
         fill_source(ctx.source, SOURCE_SIZE, PixelFormat::Rgb565);
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for rotation in ROTATIONS {
             check_unscaled(
                 &mut srm,
@@ -191,7 +229,7 @@ mod tests {
     #[test]
     fn test_uyvy422_conversion(mut ctx: Context) {
         fill_source(ctx.source, SOURCE_SIZE, PixelFormat::Uyvy422);
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for rotation in ROTATIONS {
             check_unscaled(
                 &mut srm,
@@ -210,7 +248,7 @@ mod tests {
     #[test]
     fn test_mirroring(mut ctx: Context) {
         fill_source(ctx.source, SOURCE_SIZE, PixelFormat::Rgb565);
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for rotation in ROTATIONS {
             for (mirror_x, mirror_y) in [(true, false), (false, true), (true, true)] {
                 check_unscaled(
@@ -246,7 +284,7 @@ mod tests {
             }
         }
         let destination = &mut ctx.destination[..SIDE * SIDE];
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for (config, (scale_x, scale_y), output_size) in [
             (
                 Config::default()
@@ -374,7 +412,7 @@ mod tests {
             width: SIDE,
             height: SIDE,
         };
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for (input_format, output_format) in [
             (PixelFormat::Argb8888, PixelFormat::Argb8888),
             (PixelFormat::Argb8888, PixelFormat::Rgb888),
@@ -382,11 +420,10 @@ mod tests {
             (PixelFormat::Rgb888, PixelFormat::Argb8888),
             (PixelFormat::Rgb888, PixelFormat::Uyvy422),
         ] {
-            let source = &mut ctx.source[..PIXELS * input_format.bytes_per_pixel()];
-            for (i, pixel) in source
-                .chunks_exact_mut(input_format.bytes_per_pixel())
-                .enumerate()
-            {
+            let in_bpp = input_format.bits_per_pixel() / 8;
+            let out_bpp = output_format.bits_per_pixel() / 8;
+            let source = &mut ctx.source[..PIXELS * in_bpp];
+            for (i, pixel) in source.chunks_exact_mut(in_bpp).enumerate() {
                 match input_format {
                     PixelFormat::Argb8888 => pixel.copy_from_slice(&[
                         i as u8,
@@ -400,7 +437,7 @@ mod tests {
                     _ => unreachable!(),
                 }
             }
-            let destination = &mut ctx.destination[..PIXELS * output_format.bytes_per_pixel()];
+            let destination = &mut ctx.destination[..PIXELS * out_bpp];
             destination.fill(0xa5);
             srm.run(
                 Input {
@@ -418,8 +455,8 @@ mod tests {
             )
             .unwrap();
             for (i, (input, output)) in source
-                .chunks_exact(input_format.bytes_per_pixel())
-                .zip(destination.chunks_exact(output_format.bytes_per_pixel()))
+                .chunks_exact(in_bpp)
+                .zip(destination.chunks_exact(out_bpp))
                 .enumerate()
             {
                 match output_format {
@@ -472,7 +509,7 @@ mod tests {
         };
         let source = &mut ctx.source[..size.width * size.height * 2];
         fill_source(source, size, PixelFormat::Rgb565);
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         check_unscaled(
             &mut srm,
             Input {
@@ -493,7 +530,7 @@ mod tests {
             height: 3,
         };
         let bytes = size.width * size.height * 2;
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for (source_start, destination_start, padding) in
             [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (1, 1, 17)]
         {
@@ -501,22 +538,27 @@ mod tests {
             ctx.destination.fill(0xa5);
             let source = &mut ctx.source[source_start..source_start + bytes + padding];
             fill_source(source, size, PixelFormat::Rgb565);
-            srm.run(
+            let result = srm.run(
                 Input {
                     data: source,
                     size,
                     format: PixelFormat::Rgb565,
                 },
                 Output {
-                    data: &mut ctx.destination
-                        [destination_start..destination_start + bytes + padding],
+                    data: &mut ctx.destination[destination_start
+                        ..destination_start + (bytes + padding).next_multiple_of(SRAM_ALIGNMENT)],
                     size,
                     format: PixelFormat::Rgb565,
                     offset: Offset::default(),
                 },
                 Config::default(),
-            )
-            .unwrap();
+            );
+            if !destination_start.is_multiple_of(SRAM_ALIGNMENT) {
+                assert_eq!(result, Err(Error::UnalignedBuffer));
+                assert!(ctx.destination.iter().all(|&byte| byte == 0xa5));
+                continue;
+            }
+            result.unwrap();
             assert_eq!(
                 &ctx.destination[destination_start..destination_start + bytes],
                 &source[..bytes],
@@ -547,7 +589,7 @@ mod tests {
 
         const DMA_MAX: usize = 0x3fff;
         const SRM_MAX: usize = 0x1fff;
-        const CAPACITY: usize = (DMA_MAX * 3).next_multiple_of(64);
+        const CAPACITY: usize = (DMA_MAX * 3).next_multiple_of(PSRAM_ALIGNMENT);
         let dimensions = |long, vertical| {
             if vertical {
                 Size {
@@ -567,12 +609,16 @@ mod tests {
             *byte = ((17 * i) ^ (i >> 8)) as u8;
         }
         let mut storage = Vec::new_in(ExternalMemory);
-        storage.resize(CAPACITY + 3 * 64 - 1, 0xa5);
-        let start = storage.as_ptr().align_offset(64) + 64;
-        for range in [start - 64..start, start + CAPACITY..start + CAPACITY + 64] {
+        storage.resize(CAPACITY + 3 * PSRAM_ALIGNMENT - 1, 0xa5);
+        let start = storage.as_ptr().align_offset(PSRAM_ALIGNMENT) + PSRAM_ALIGNMENT;
+        let guards = [
+            start - PSRAM_ALIGNMENT..start,
+            start + CAPACITY..start + CAPACITY + PSRAM_ALIGNMENT,
+        ];
+        for range in guards.clone() {
             DmaAlignedMut::new(&mut storage[range]).unwrap().writeback();
         }
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for (dimension, step) in [(SRM_MAX, 1), (DMA_MAX, 2)] {
             for vertical in [false, true] {
                 let size = dimensions(dimension, vertical);
@@ -648,7 +694,7 @@ mod tests {
                             .iter()
                             .all(|&b| b == 0xa5)
                     );
-                    for range in [start - 64..start, start + CAPACITY..start + CAPACITY + 64] {
+                    for range in guards.clone() {
                         let guard = DmaAlignedMut::new(&mut storage[range]).unwrap();
                         guard.invalidate();
                         assert!(guard.iter().all(|&byte| byte == 0xa5));
@@ -695,7 +741,7 @@ mod tests {
             height: 3,
         };
         let bytes = size.width * size.height * 2;
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for (source_len, destination_len, offset) in [
             (bytes - 1, bytes, Offset::default()),
             (bytes, bytes - 1, Offset::default()),
@@ -742,7 +788,7 @@ mod tests {
 
     #[test]
     fn test_invalid_dimensions(mut ctx: Context) {
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for dimension in [0, 0x4000, usize::MAX] {
             for invalid in [
                 Size {
@@ -782,7 +828,7 @@ mod tests {
 
     #[test]
     fn test_invalid_scaling(mut ctx: Context) {
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for (scale, expected) in [
             (-1.0, Error::InvalidScale),
             (0.0, Error::InvalidScale),
@@ -826,7 +872,7 @@ mod tests {
 
     #[test]
     fn test_invalid_uyvy422_sizes(mut ctx: Context) {
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for (input_format, output_format, input_width, output_width, offset_x) in [
             (PixelFormat::Uyvy422, PixelFormat::Rgb565, 17, 20, 0),
             (PixelFormat::Rgb565, PixelFormat::Uyvy422, 16, 19, 0),
@@ -865,10 +911,13 @@ mod tests {
     #[test]
     fn test_psram(mut ctx: Context) {
         let mut source = Box::new_in(Buffer([0x5a; SOURCE_BYTES + 128]), ExternalMemory);
-        let mut destination = Box::new_in(Buffer([0xa5; DESTINATION_BYTES + 128]), ExternalMemory);
+        let mut destination = Box::new_in(
+            Buffer([0xa5; DESTINATION_BYTES + 2 * PSRAM_ALIGNMENT]),
+            ExternalMemory,
+        );
         // Seed guard bytes in RAM before dirtying the source image.
         DmaAlignedMut::new(&mut source.0).unwrap().writeback();
-        DmaAlignedMut::new(&mut destination.0[..64])
+        DmaAlignedMut::new(&mut destination.0[..PSRAM_ALIGNMENT])
             .unwrap()
             .writeback();
         fill_source(
@@ -881,7 +930,7 @@ mod tests {
             size: SOURCE_SIZE,
             format: PixelFormat::Rgb565,
         };
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         for (start, len) in [(1, DESTINATION_BYTES), (0, DESTINATION_BYTES + 1)] {
             assert_eq!(
                 srm.run(
@@ -914,16 +963,20 @@ mod tests {
                 check_unscaled(
                     &mut srm,
                     Input { data, ..input },
-                    &mut destination.0[64..],
+                    &mut destination.0[PSRAM_ALIGNMENT..],
                     OFFSET,
                     Config::default().with_rotation(rotation),
                 );
-                DmaAlignedMut::new(&mut destination.0[..64])
+                DmaAlignedMut::new(&mut destination.0[..PSRAM_ALIGNMENT])
                     .unwrap()
                     .invalidate();
-                assert!(destination.0[..64].iter().all(|&byte| byte == 0xa5));
                 assert!(
-                    destination.0[64 + DESTINATION_BYTES..]
+                    destination.0[..PSRAM_ALIGNMENT]
+                        .iter()
+                        .all(|&byte| byte == 0xa5)
+                );
+                assert!(
+                    destination.0[PSRAM_ALIGNMENT + DESTINATION_BYTES..]
                         .iter()
                         .all(|&byte| byte == 0xa5)
                 );
@@ -948,11 +1001,11 @@ mod tests {
 
         ThreadSpawner::from_static(Box::leak(stack))
             .spawn(move || {
-                let mut guard = core::hint::black_box(Buffer([0x5a; 64]));
+                let mut guard = core::hint::black_box(Buffer([0x5a; PSRAM_ALIGNMENT]));
                 assert!(stack_range.contains(&(guard.0.as_ptr() as usize)));
                 let mut guard = DmaAlignedMut::new(&mut guard.0).unwrap();
                 guard.writeback();
-                let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+                let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
                 for (size, offset) in [
                     (SOURCE_SIZE, OFFSET),
                     (
@@ -1033,13 +1086,17 @@ mod tests {
         let bytes = size.width * size.height * 2;
         let mut storage = Vec::new_in(ExternalMemory);
         // Own complete cache lines for both guards.
-        storage.resize(bytes + 3 * 64 - 1, 0xa5);
-        let start = storage.as_ptr().align_offset(64) + 64;
-        for range in [start - 64..start, start + bytes..start + bytes + 64] {
+        storage.resize(bytes + 3 * PSRAM_ALIGNMENT - 1, 0xa5);
+        let start = storage.as_ptr().align_offset(PSRAM_ALIGNMENT) + PSRAM_ALIGNMENT;
+        let guards = [
+            start - PSRAM_ALIGNMENT..start,
+            start + bytes..start + bytes + PSRAM_ALIGNMENT,
+        ];
+        for range in guards.clone() {
             DmaAlignedMut::new(&mut storage[range]).unwrap().writeback();
         }
         fill_source(ctx.source, SOURCE_SIZE, PixelFormat::Rgb565);
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         interrupt::bind_handler(Interrupt::DMA2D_OUT_CH0, inject_error);
         for rotation in [Rotation::Degrees0, Rotation::Degrees90] {
             INJECTED.store(false, Ordering::Relaxed);
@@ -1065,7 +1122,7 @@ mod tests {
             );
             assert!(INJECTED.load(Ordering::Relaxed));
             assert_eq!(result, Err(Error::Hardware));
-            for range in [start - 64..start, start + bytes..start + bytes + 64] {
+            for range in guards.clone() {
                 let guard = DmaAlignedMut::new(&mut storage[range]).unwrap();
                 guard.invalidate();
                 assert!(guard.iter().all(|&byte| byte == 0xa5));
@@ -1086,10 +1143,10 @@ mod tests {
     }
 
     #[test]
-    fn test_reinitialization(mut ctx: Context) {
+    fn test_dma2d_channel_reinitialization(mut ctx: Context) {
         fill_source(ctx.source, SOURCE_SIZE, PixelFormat::Rgb565);
         for _ in 0..2 {
-            let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+            let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx1.reborrow(), ctx.rx2.reborrow());
             check_unscaled(
                 &mut srm,
                 Input {
@@ -1109,7 +1166,7 @@ mod tests {
         #[unsafe(link_section = ".rodata")]
         static SOURCE: Buffer<SOURCE_BYTES> = Buffer([0; SOURCE_BYTES]);
 
-        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.dma.reborrow());
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
         ctx.destination.fill(0xa5);
         assert_eq!(
             srm.run(
@@ -1145,5 +1202,1273 @@ mod tests {
             OFFSET,
             Config::default(),
         );
+    }
+
+    #[test]
+    fn test_srm_input_crop(mut ctx: Context) {
+        fill_source(ctx.source, SOURCE_SIZE, PixelFormat::Rgb565);
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
+        let crop_offset = Offset { x: 7, y: 5 };
+        let crop_size = Size {
+            width: 23,
+            height: 19,
+        };
+        let config = Config::default()
+            .with_crop_offset(crop_offset)
+            .with_crop_size(crop_size)
+            .with_rotation(Rotation::Degrees90);
+        let out_size = config.output_size(SOURCE_SIZE).unwrap();
+        assert_eq!(
+            out_size,
+            Size {
+                width: crop_size.height,
+                height: crop_size.width,
+            }
+        );
+        ctx.destination.fill(0xa5);
+        srm.run(
+            Input {
+                data: ctx.source,
+                size: SOURCE_SIZE,
+                format: PixelFormat::Rgb565,
+            },
+            Output {
+                data: ctx.destination,
+                size: Size {
+                    width: DESTINATION_SIZE,
+                    height: DESTINATION_SIZE,
+                },
+                format: PixelFormat::Rgb565,
+                offset: OFFSET,
+            },
+            config,
+        )
+        .unwrap();
+        for y in 0..DESTINATION_SIZE {
+            for x in 0..DESTINATION_SIZE {
+                let expected = if (OFFSET.x..OFFSET.x + out_size.width).contains(&x)
+                    && (OFFSET.y..OFFSET.y + out_size.height).contains(&y)
+                {
+                    let (dx, dy) = (x - OFFSET.x, y - OFFSET.y);
+                    // 90° CCW within the cropped block.
+                    let sx = crop_offset.x + (crop_size.width - 1 - dy);
+                    let sy = crop_offset.y + dx;
+                    rgb565(sx, sy)
+                } else {
+                    0xa5a5
+                };
+                let idx = (y * DESTINATION_SIZE + x) * 2;
+                let actual = u16::from_le_bytes([ctx.destination[idx], ctx.destination[idx + 1]]);
+                assert_eq!(actual, expected, "crop pixel ({x}, {y})");
+            }
+        }
+        assert_eq!(
+            Config::default()
+                .with_crop_offset(Offset { x: 60, y: 0 })
+                .with_crop_size(Size {
+                    width: 8,
+                    height: 8,
+                })
+                .output_size(SOURCE_SIZE),
+            Err(Error::InvalidSize),
+        );
+    }
+
+    #[test]
+    fn test_srm_swaps_alpha_and_rgb2gray(mut ctx: Context) {
+        const SIDE: usize = 8;
+        const PIXELS: usize = SIDE * SIDE;
+        let size = Size {
+            width: SIDE,
+            height: SIDE,
+        };
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
+
+        let src_rgb = &mut ctx.source[..PIXELS * 3];
+        for (i, px) in src_rgb.chunks_exact_mut(3).enumerate() {
+            px.copy_from_slice(&[(i * 3) as u8, (i * 5) as u8, (i * 7) as u8]);
+        }
+        let dst_rgb = &mut ctx.destination[..PIXELS * 3];
+        srm.run(
+            Input {
+                data: src_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+            },
+            Output {
+                data: dst_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+                offset: Offset::default(),
+            },
+            Config::default().with_rgb_swap(true),
+        )
+        .unwrap();
+        for (src, dst) in src_rgb.chunks_exact(3).zip(dst_rgb.chunks_exact(3)) {
+            assert_eq!(dst, &[src[2], src[1], src[0]]);
+        }
+
+        let src_565 = &mut ctx.source[..PIXELS * 2];
+        for (i, px) in src_565.chunks_exact_mut(2).enumerate() {
+            let v = (0x1200u16).wrapping_add((i as u16) * 0x0103);
+            px.copy_from_slice(&v.to_le_bytes());
+        }
+        let dst_565 = &mut ctx.destination[..PIXELS * 2];
+        srm.run(
+            Input {
+                data: src_565,
+                size,
+                format: PixelFormat::Rgb565,
+            },
+            Output {
+                data: dst_565,
+                size,
+                format: PixelFormat::Rgb565,
+                offset: Offset::default(),
+            },
+            Config::default().with_byte_swap(true),
+        )
+        .unwrap();
+        for (src, dst) in src_565.chunks_exact(2).zip(dst_565.chunks_exact(2)) {
+            assert_eq!(dst, &[src[1], src[0]]);
+        }
+
+        let src_argb = &mut ctx.source[..PIXELS * 4];
+        for (i, px) in src_argb.chunks_exact_mut(4).enumerate() {
+            px.copy_from_slice(&[10, 20, 30, (i * 4) as u8]);
+        }
+        let dst_argb = &mut ctx.destination[..PIXELS * 4];
+        for (mode, expected_fn) in [
+            (AlphaUpdate::Replace(0x7f), (|_: u8| 0x7f) as fn(u8) -> u8),
+            (
+                AlphaUpdate::Scale(128),
+                (|a: u8| ((a as u16 * 128) >> 8) as u8),
+            ),
+            (AlphaUpdate::Invert, (|a: u8| 255 - a)),
+        ] {
+            srm.run(
+                Input {
+                    data: src_argb,
+                    size,
+                    format: PixelFormat::Argb8888,
+                },
+                Output {
+                    data: dst_argb,
+                    size,
+                    format: PixelFormat::Argb8888,
+                    offset: Offset::default(),
+                },
+                Config::default().with_alpha_update(mode),
+            )
+            .unwrap();
+            for (src, dst) in src_argb.chunks_exact(4).zip(dst_argb.chunks_exact(4)) {
+                assert_eq!(dst, &[src[0], src[1], src[2], expected_fn(src[3])]);
+            }
+        }
+
+        let src_rgb = &mut ctx.source[..PIXELS * 3];
+        for px in src_rgb.chunks_exact_mut(3) {
+            px.copy_from_slice(&[10, 200, 120]);
+        }
+        let dst_gray = &mut ctx.destination[..PIXELS];
+        srm.run(
+            Input {
+                data: src_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+            },
+            Output {
+                data: dst_gray,
+                size,
+                format: PixelFormat::Gray8,
+                offset: Offset::default(),
+            },
+            Config::default().with_rgb2gray(Rgb2Gray { r: 255, g: 1, b: 0 }),
+        )
+        .unwrap();
+        let expected_gray = ((255 * 120u32 + 200) >> 8) as u8;
+        assert!(dst_gray.iter().all(|&v| v == expected_gray));
+
+        for invalid in [
+            Config::default().with_rgb2gray(Rgb2Gray {
+                r: 100,
+                g: 100,
+                b: 100,
+            }),
+            Config::default().with_byte_swap(true),
+        ] {
+            assert_eq!(
+                srm.run(
+                    Input {
+                        data: src_rgb,
+                        size,
+                        format: PixelFormat::Rgb888,
+                    },
+                    Output {
+                        data: dst_gray,
+                        size,
+                        format: PixelFormat::Gray8,
+                        offset: Offset::default(),
+                    },
+                    invalid,
+                ),
+                Err(Error::InvalidConfig),
+            );
+        }
+    }
+
+    #[test]
+    fn test_srm_yuv_formats_and_standards(mut ctx: Context) {
+        const SIDE: usize = 16;
+        const PIXELS: usize = SIDE * SIDE;
+        let size = Size {
+            width: SIDE,
+            height: SIDE,
+        };
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
+
+        // Solid red in limited-range BT.601 (Y=82, U=90, V=240 -> RGB565 0xf800).
+        for (format, pair) in [
+            (PixelFormat::Uyvy422, [90, 82, 240, 82]),
+            (PixelFormat::Vyuy422, [240, 82, 90, 82]),
+            (PixelFormat::Yuyv422, [82, 90, 82, 240]),
+            (PixelFormat::Yvyu422, [82, 240, 82, 90]),
+        ] {
+            let src = &mut ctx.source[..PIXELS * 2];
+            for chunk in src.chunks_exact_mut(4) {
+                chunk.copy_from_slice(&pair);
+            }
+            let dst = &mut ctx.destination[..PIXELS * 2];
+            srm.run(
+                Input {
+                    data: src,
+                    size,
+                    format,
+                },
+                Output {
+                    data: dst,
+                    size,
+                    format: PixelFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            )
+            .unwrap();
+            for px in dst.chunks_exact(2) {
+                let actual = u16::from_le_bytes([px[0], px[1]]);
+                assert_eq!(actual, 0xf800, "YUV422 {format:?}");
+            }
+        }
+
+        for format in [
+            PixelFormat::Vyuy422,
+            PixelFormat::Yuyv422,
+            PixelFormat::Yvyu422,
+        ] {
+            assert_eq!(
+                srm.run(
+                    Input {
+                        data: ctx.source,
+                        size,
+                        format: PixelFormat::Rgb888,
+                    },
+                    Output {
+                        data: ctx.destination,
+                        size,
+                        format,
+                        offset: Offset::default(),
+                    },
+                    Config::default(),
+                ),
+                Err(Error::InvalidConfig),
+            );
+        }
+
+        // Pure red (BGR [0, 0, 255]) separates Full BT.709 (54, 99, 255) from Limited BT.709
+        // (63, 102, 240), Full BT.601 (76, 85, 255), and Limited BT.601 (82, 90, 240).
+        const OUTER: [u8; 3] = [0, 0, 255];
+        const INNER: [u8; 3] = [40, 180, 90];
+        let src_rgb = &mut ctx.source[..PIXELS * 3];
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let color = if (4..12).contains(&x) && (4..12).contains(&y) {
+                    INNER
+                } else {
+                    OUTER
+                };
+                let idx = (y * SIDE + x) * 3;
+                src_rgb[idx..idx + 3].copy_from_slice(&color);
+            }
+        }
+        assert_eq!(
+            PixelFormat::Yuv420.buffer_len(Size {
+                width: 3,
+                height: 2,
+            }),
+            None,
+        );
+        let yuv420_len = PixelFormat::Yuv420.buffer_len(size).unwrap();
+        let dst_420 = &mut ctx.destination[..yuv420_len.next_multiple_of(SRAM_ALIGNMENT)];
+        srm.run(
+            Input {
+                data: src_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+            },
+            Output {
+                data: dst_420,
+                size,
+                format: PixelFormat::Yuv420,
+                offset: Offset::default(),
+            },
+            Config::default()
+                .with_output_yuv_range(ColorRange::Full)
+                .with_output_yuv_standard(ColorStandard::Bt709),
+        )
+        .unwrap();
+        // Verify raw Full-range BT.709 YUV420 bytes in the top-left 2x2 red block
+        // (row 0: [Cb, Y00, Y01], row 1: [Cr, Y10, Y11]).
+        let yuv420_row = SIDE * 3 / 2;
+        let [cb, y00, y01] = [dst_420[0], dst_420[1], dst_420[2]];
+        let [cr, y10, y11] = [
+            dst_420[yuv420_row],
+            dst_420[yuv420_row + 1],
+            dst_420[yuv420_row + 2],
+        ];
+        for y in [y00, y01, y10, y11] {
+            assert!(
+                y.abs_diff(54) <= 3,
+                "YUV420 Full BT.709 Y={y}, Cb={cb}, Cr={cr}",
+            );
+        }
+        assert!(
+            cb.abs_diff(99) <= 3 && cr >= 252,
+            "YUV420 Full BT.709 chroma Cb={cb}, Cr={cr}",
+        );
+        let src_420 = &mut ctx.source[..yuv420_len];
+        src_420.copy_from_slice(&dst_420[..yuv420_len]);
+        let dst_back = &mut ctx.destination[..PIXELS * 3];
+        srm.run(
+            Input {
+                data: src_420,
+                size,
+                format: PixelFormat::Yuv420,
+            },
+            Output {
+                data: dst_back,
+                size,
+                format: PixelFormat::Rgb888,
+                offset: Offset::default(),
+            },
+            Config::default()
+                .with_input_yuv_range(ColorRange::Full)
+                .with_input_yuv_standard(ColorStandard::Bt709),
+        )
+        .unwrap();
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let expected = if (4..12).contains(&x) && (4..12).contains(&y) {
+                    INNER
+                } else {
+                    OUTER
+                };
+                let idx = (y * SIDE + x) * 3;
+                let px = &dst_back[idx..idx + 3];
+                assert!(
+                    px[0].abs_diff(expected[0]) <= 6
+                        && px[1].abs_diff(expected[1]) <= 6
+                        && px[2].abs_diff(expected[2]) <= 6,
+                    "YUV420 round-trip ({x}, {y}): {px:?} != {expected:?}",
+                );
+            }
+        }
+        // Cropped YUV420 input selects the distinct inner 8x8 block; odd crop offset fails.
+        let crop_size = Size {
+            width: 8,
+            height: 8,
+        };
+        let crop_len = PixelFormat::Rgb888.buffer_len(crop_size).unwrap();
+        let dst_crop = &mut dst_back[..crop_len.next_multiple_of(SRAM_ALIGNMENT)];
+        srm.run(
+            Input {
+                data: src_420,
+                size,
+                format: PixelFormat::Yuv420,
+            },
+            Output {
+                data: dst_crop,
+                size: crop_size,
+                format: PixelFormat::Rgb888,
+                offset: Offset::default(),
+            },
+            Config::default()
+                .with_crop_offset(Offset { x: 4, y: 4 })
+                .with_crop_size(crop_size)
+                .with_input_yuv_range(ColorRange::Full)
+                .with_input_yuv_standard(ColorStandard::Bt709),
+        )
+        .unwrap();
+        for px in dst_crop[..crop_len].chunks_exact(3) {
+            assert!(
+                px[0].abs_diff(INNER[0]) <= 6
+                    && px[1].abs_diff(INNER[1]) <= 6
+                    && px[2].abs_diff(INNER[2]) <= 6,
+                "YUV420 crop: {px:?}",
+            );
+        }
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: src_420,
+                    size,
+                    format: PixelFormat::Yuv420,
+                },
+                Output {
+                    data: dst_crop,
+                    size: crop_size,
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default()
+                    .with_crop_offset(Offset { x: 3, y: 4 })
+                    .with_crop_size(crop_size),
+            ),
+            Err(Error::InvalidSize),
+        );
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: src_420,
+                    size: Size {
+                        width: SIDE,
+                        height: SIDE - 1,
+                    },
+                    format: PixelFormat::Yuv420,
+                },
+                Output {
+                    data: dst_back,
+                    size: Size {
+                        width: SIDE,
+                        height: SIDE - 1,
+                    },
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            ),
+            Err(Error::InvalidSize),
+        );
+
+        // Exercise ESP32-P4 DIG-734 small trailing macroblock sizes (48-bit and 1536-bit tails).
+        for tail_size in [
+            Size {
+                width: 66,
+                height: 34,
+            },
+            Size {
+                width: 64,
+                height: 34,
+            },
+        ] {
+            let src_len = PixelFormat::Rgb565.buffer_len(tail_size).unwrap();
+            let dst_len = PixelFormat::Yuv420.buffer_len(tail_size).unwrap();
+            let src = &mut ctx.source[..src_len];
+            for px in src.chunks_exact_mut(2) {
+                px.copy_from_slice(&0xf800u16.to_le_bytes());
+            }
+            let dst = &mut ctx.destination[..dst_len.next_multiple_of(SRAM_ALIGNMENT)];
+            dst.fill(0);
+            srm.run(
+                Input {
+                    data: src,
+                    size: tail_size,
+                    format: PixelFormat::Rgb565,
+                },
+                Output {
+                    data: dst,
+                    size: tail_size,
+                    format: PixelFormat::Yuv420,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            )
+            .unwrap();
+            // Trailing 2x2 block bottom row [Cr, Y10, Y11] for RGB565 red (R=248, Limited BT.601).
+            let [cr, y10, y11] = [dst[dst_len - 3], dst[dst_len - 2], dst[dst_len - 1]];
+            assert!(
+                cr.abs_diff(237) <= 4 && y10.abs_diff(80) <= 4 && y11.abs_diff(80) <= 4,
+                "DIG-734 tail {tail_size:?}: Cr={cr}, Y=({y10}, {y11})",
+            );
+        }
+    }
+
+    #[test]
+    fn test_srm_yuv444(mut ctx: Context) {
+        const SIDE: usize = 16;
+        const PIXELS: usize = SIDE * SIDE;
+        let size = Size {
+            width: SIDE,
+            height: SIDE,
+        };
+        let mut srm = Srm::new(ctx.ppa.reborrow(), ctx.tx0.reborrow(), ctx.rx0.reborrow());
+
+        // Solid red in limited-range BT.601 and BT.709 (V, U, Y byte order).
+        for (standard, vuy) in [
+            (ColorStandard::Bt601, [240, 90, 82]),
+            (ColorStandard::Bt709, [240, 102, 63]),
+        ] {
+            let src_444 = &mut ctx.source[..PIXELS * 3];
+            for px in src_444.chunks_exact_mut(3) {
+                px.copy_from_slice(&vuy);
+            }
+            let dst_rgb = &mut ctx.destination[..PIXELS * 3];
+            srm.run(
+                Input {
+                    data: src_444,
+                    size,
+                    format: PixelFormat::Yuv444,
+                },
+                Output {
+                    data: dst_rgb,
+                    size,
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default().with_input_yuv_standard(standard),
+            )
+            .unwrap();
+            for px in dst_rgb.chunks_exact(3) {
+                assert!(
+                    px[0] <= 4 && px[1] <= 4 && px[2] >= 250,
+                    "YUV444 {standard:?} -> RGB888: {px:?}",
+                );
+            }
+        }
+
+        // Verify DMA2D TX CSC is cleared before a subsequent RGB888 transfer on the same channel.
+        let src_rgb = &mut ctx.source[..PIXELS * 3];
+        for px in src_rgb.chunks_exact_mut(3) {
+            px.copy_from_slice(&[10, 120, 230]);
+        }
+        let dst_rgb = &mut ctx.destination[..PIXELS * 3];
+        dst_rgb.fill(0);
+        srm.run(
+            Input {
+                data: src_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+            },
+            Output {
+                data: dst_rgb,
+                size,
+                format: PixelFormat::Rgb888,
+                offset: Offset::default(),
+            },
+            Config::default(),
+        )
+        .unwrap();
+        assert_eq!(dst_rgb, src_rgb);
+
+        // Yuv444 is input-only and limited-range only.
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: src_rgb,
+                    size,
+                    format: PixelFormat::Rgb888,
+                },
+                Output {
+                    data: dst_rgb,
+                    size,
+                    format: PixelFormat::Yuv444,
+                    offset: Offset::default(),
+                },
+                Config::default(),
+            ),
+            Err(Error::InvalidConfig),
+        );
+        assert_eq!(
+            srm.run(
+                Input {
+                    data: src_rgb,
+                    size,
+                    format: PixelFormat::Yuv444,
+                },
+                Output {
+                    data: dst_rgb,
+                    size,
+                    format: PixelFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Config::default().with_input_yuv_range(ColorRange::Full),
+            ),
+            Err(Error::InvalidConfig),
+        );
+    }
+
+    #[test]
+    fn test_fill(mut ctx: Context) {
+        let mut fill = Fill::new(ctx.ppa.reborrow(), ctx.rx0.reborrow());
+        let canvas = Size {
+            width: 32,
+            height: 24,
+        };
+        let offset = Offset { x: 6, y: 5 };
+        let fill_size = Size {
+            width: 14,
+            height: 11,
+        };
+        let check_fill = |fill: &mut Fill<'_, Blocking>,
+                          dst: &mut [u8],
+                          color: FillColor,
+                          expected: &[u8],
+                          step_x: usize| {
+            let bytes_per_pixel = expected.len() / step_x;
+            dst.fill(0xa5);
+            fill.run(
+                FillOutput {
+                    data: dst,
+                    size: canvas,
+                    offset,
+                    fill_size,
+                },
+                color,
+            )
+            .unwrap();
+            for y in 0..canvas.height {
+                for x in (0..canvas.width).step_by(step_x) {
+                    let idx = (y * canvas.width + x) * bytes_per_pixel;
+                    let inside = (offset.x..offset.x + fill_size.width).contains(&x)
+                        && (offset.y..offset.y + fill_size.height).contains(&y);
+                    if inside {
+                        assert_eq!(
+                            &dst[idx..idx + expected.len()],
+                            expected,
+                            "{color:?} ({x}, {y})",
+                        );
+                    } else {
+                        assert!(
+                            dst[idx..idx + expected.len()].iter().all(|&b| b == 0xa5),
+                            "{color:?} ({x}, {y})",
+                        );
+                    }
+                }
+            }
+        };
+
+        let uyvy = FillColor::Uyvy422 {
+            y: 82,
+            u: 90,
+            v: 240,
+        };
+        for (color, expected, step_x) in [
+            (
+                FillColor::Argb8888 {
+                    a: 0x80,
+                    r: 0x12,
+                    g: 0x34,
+                    b: 0x56,
+                },
+                &[0x56, 0x34, 0x12, 0x80][..],
+                1,
+            ),
+            (
+                FillColor::Rgb888 {
+                    r: 0xab,
+                    g: 0xcd,
+                    b: 0xef,
+                },
+                &[0xef, 0xcd, 0xab][..],
+                1,
+            ),
+            (FillColor::Rgb565(0x1234), &[0x34, 0x12][..], 1),
+            (uyvy, &[90, 82, 240, 82][..], 2),
+            (FillColor::Gray8(0x5c), &[0x5c][..], 1),
+        ] {
+            let len = color.buffer_len(canvas).unwrap();
+            assert_eq!(
+                len,
+                canvas.width * canvas.height * (expected.len() / step_x)
+            );
+            let dst = &mut ctx.destination[..len.next_multiple_of(SRAM_ALIGNMENT)];
+            check_fill(&mut fill, dst, color, expected, step_x);
+        }
+
+        // Verify 32-bit buffer_len overflow avoidance and alignment rejection.
+        assert_eq!(
+            FillColor::Argb8888 {
+                a: 0,
+                r: 0,
+                g: 0,
+                b: 0,
+            }
+            .buffer_len(Size {
+                width: 0x3fff,
+                height: 0x3fff,
+            }),
+            Some(0x3fff * 0x3fff * 4),
+        );
+        assert_eq!(
+            uyvy.buffer_len(Size {
+                width: 3,
+                height: 2,
+            }),
+            None,
+        );
+
+        // Reinitialize Fill on a different RX channel and target PSRAM to verify trigger handoff,
+        // non-zero RX channel indexing, and PSRAM cache sync.
+        drop(fill);
+        let mut fill = Fill::new(ctx.ppa.reborrow(), ctx.rx2.reborrow());
+        const PSRAM_FILL_BYTES: usize = 32 * 24 * 2;
+        let mut psram = Box::new_in(Buffer([0xa5u8; PSRAM_FILL_BYTES]), ExternalMemory);
+        check_fill(
+            &mut fill,
+            &mut psram.0,
+            FillColor::Rgb565(0xf800),
+            &[0x00, 0xf8],
+            1,
+        );
+
+        // Representative validation errors (shared validators are exhaustively tested above).
+        assert_eq!(
+            fill.run(
+                FillOutput {
+                    data: &mut psram.0[1..],
+                    size: Size {
+                        width: 16,
+                        height: 16,
+                    },
+                    offset: Offset::default(),
+                    fill_size: Size {
+                        width: 16,
+                        height: 16,
+                    },
+                },
+                FillColor::Rgb565(0xf800),
+            ),
+            Err(Error::UnalignedBuffer),
+        );
+        let dst_len = uyvy
+            .buffer_len(canvas)
+            .unwrap()
+            .next_multiple_of(SRAM_ALIGNMENT);
+        let dst = &mut ctx.destination[..dst_len];
+        for (offset, fill_size, color) in [
+            (
+                Offset { x: 1, y: 0 },
+                Size {
+                    width: 4,
+                    height: 4,
+                },
+                uyvy,
+            ),
+            (
+                Offset { x: 30, y: 0 },
+                Size {
+                    width: 4,
+                    height: 4,
+                },
+                FillColor::Gray8(1),
+            ),
+        ] {
+            assert_eq!(
+                fill.run(
+                    FillOutput {
+                        data: dst,
+                        size: canvas,
+                        offset,
+                        fill_size,
+                    },
+                    color,
+                ),
+                Err(Error::InvalidSize),
+            );
+        }
+    }
+
+    #[test]
+    fn test_blend_rgb_and_options(mut ctx: Context) {
+        let mut blend = Blend::new(
+            ctx.ppa.reborrow(),
+            ctx.tx0.reborrow(),
+            ctx.tx1.reborrow(),
+            ctx.rx0.reborrow(),
+        );
+        let region = Size {
+            width: 12,
+            height: 10,
+        };
+        let layer_size = Size {
+            width: 16,
+            height: 12,
+        };
+        let canvas = Size {
+            width: 24,
+            height: 20,
+        };
+        let bg_offset = Offset { x: 2, y: 1 };
+        let fg_offset = Offset { x: 3, y: 2 };
+        let out_offset = Offset { x: 5, y: 4 };
+
+        let layer_bytes = layer_size.width * layer_size.height * 4;
+        let (bg_buf, rest) = ctx.source.split_at_mut(layer_bytes);
+        let fg_buf = &mut rest[..layer_bytes];
+        // Fill full layers with sentinel and populate only the selected BG/FG sub-rectangles.
+        bg_buf.fill(0x33);
+        fg_buf.fill(0x77);
+        for y in 0..region.height {
+            for x in 0..region.width {
+                let bg_idx = ((bg_offset.y + y) * layer_size.width + bg_offset.x + x) * 4;
+                let fg_idx = ((fg_offset.y + y) * layer_size.width + fg_offset.x + x) * 4;
+                // BG = blue with A=0 (requires BG alpha update to become opaque);
+                // FG = red with A=192 (non-symmetric so Invert differs from Preserve).
+                bg_buf[bg_idx..bg_idx + 4].copy_from_slice(&[200, 0, 0, 0]);
+                fg_buf[fg_idx..fg_idx + 4].copy_from_slice(&[0, 0, 200, 192]);
+            }
+        }
+
+        let out_bytes = (canvas.width * canvas.height * 4).next_multiple_of(SRAM_ALIGNMENT);
+        let dst = &mut ctx.destination[..out_bytes];
+
+        // 1. Sub-rectangle offsets on BG, FG, and Output with all AlphaUpdate modes.
+        for (bg_alpha, fg_alpha, expected_b, expected_r) in [
+            (
+                AlphaUpdate::Replace(255),
+                AlphaUpdate::Preserve,
+                50u8,
+                150u8,
+            ),
+            (
+                AlphaUpdate::Replace(255),
+                AlphaUpdate::Replace(64),
+                150u8,
+                50u8,
+            ),
+            (
+                AlphaUpdate::Replace(255),
+                AlphaUpdate::Scale(128),
+                125u8,
+                75u8,
+            ),
+            (AlphaUpdate::Invert, AlphaUpdate::Invert, 150u8, 50u8),
+        ] {
+            dst.fill(0xa5);
+            blend
+                .run(
+                    Background {
+                        data: bg_buf,
+                        size: layer_size,
+                        format: BackgroundFormat::Argb8888,
+                        offset: bg_offset,
+                    },
+                    Foreground {
+                        data: fg_buf,
+                        size: layer_size,
+                        format: ForegroundFormat::Argb8888,
+                        offset: fg_offset,
+                    },
+                    BlendOutput {
+                        data: dst,
+                        size: canvas,
+                        format: BlendOutputFormat::Argb8888,
+                        offset: out_offset,
+                    },
+                    region,
+                    BlendConfig::default()
+                        .with_background_alpha_update(bg_alpha)
+                        .with_foreground_alpha_update(fg_alpha),
+                )
+                .unwrap();
+
+            for y in 0..canvas.height {
+                for x in 0..canvas.width {
+                    let idx = (y * canvas.width + x) * 4;
+                    let inside = (out_offset.x..out_offset.x + region.width).contains(&x)
+                        && (out_offset.y..out_offset.y + region.height).contains(&y);
+                    let px = &dst[idx..idx + 4];
+                    if inside {
+                        assert!(
+                            px[0].abs_diff(expected_b) <= 2
+                                && px[1] == 0
+                                && px[2].abs_diff(expected_r) <= 2
+                                && px[3] == 255,
+                            "({bg_alpha:?}, {fg_alpha:?}) ({x}, {y}): {px:?}",
+                        );
+                    } else {
+                        assert_eq!(px, &[0xa5; 4], "guard ({x}, {y})");
+                    }
+                }
+            }
+        }
+
+        // 2. BG RGB565 byte_swap + FG RGB888 rgb_swap -> RGB888 output.
+        let small = Size {
+            width: 8,
+            height: 8,
+        };
+        let pixels = small.width * small.height;
+        let (bg_565, rest) = ctx.source.split_at_mut(pixels * 2);
+        let fg_888 = &mut rest[..pixels * 3];
+        // Big-endian RGB565 blue (0x001f -> [0x00, 0x1f]).
+        bg_565.as_chunks_mut::<2>().0.fill(0x001fu16.to_be_bytes());
+        // RGB888 with B=200, G=0, R=0; rgb_swap turns it into B=0, G=0, R=200.
+        fg_888.as_chunks_mut::<3>().0.fill([200, 0, 0]);
+        let rgb_dst = &mut ctx.destination[..(pixels * 3).next_multiple_of(SRAM_ALIGNMENT)];
+        rgb_dst.fill(0xa5);
+        blend
+            .run(
+                Background {
+                    data: bg_565,
+                    size: small,
+                    format: BackgroundFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                Foreground {
+                    data: fg_888,
+                    size: small,
+                    format: ForegroundFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: rgb_dst,
+                    size: small,
+                    format: BlendOutputFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                small,
+                BlendConfig::default()
+                    .with_background_byte_swap(true)
+                    .with_foreground_rgb_swap(true)
+                    .with_foreground_alpha_update(AlphaUpdate::Replace(128)),
+            )
+            .unwrap();
+        for (i, px) in rgb_dst[..pixels * 3].as_chunks::<3>().0.iter().enumerate() {
+            // RGB565 blue 0x001f expands to B=248; 50% blend with R=200 => B≈124, G=0, R≈100.
+            assert!(
+                px[0].abs_diff(124) <= 3 && px[1] == 0 && px[2].abs_diff(100) <= 2,
+                "swap blend pixel {i}: {px:?}",
+            );
+        }
+
+        // 3. Reinitialize Blend with swapped TX channels and RX CH2 targeting PSRAM: BG RGB888
+        //    rgb_swap + FG RGB565 byte_swap (50% alpha) -> PSRAM RGB565.
+        drop(blend);
+        let mut blend = Blend::new(
+            ctx.ppa.reborrow(),
+            ctx.tx1.reborrow(),
+            ctx.tx0.reborrow(),
+            ctx.rx2.reborrow(),
+        );
+        const PSRAM_SIZE: Size = Size {
+            width: 16,
+            height: 16,
+        };
+        const PSRAM_PIXELS: usize = PSRAM_SIZE.width * PSRAM_SIZE.height;
+        const PSRAM_OUT_BYTES: usize = PSRAM_PIXELS * 2;
+        let (bg_888, rest) = ctx.source.split_at_mut(PSRAM_PIXELS * 3);
+        let fg_565 = &mut rest[..PSRAM_PIXELS * 2];
+        // RGB888 red [0, 0, 248]; background_rgb_swap turns it into blue [248, 0, 0].
+        bg_888.as_chunks_mut::<3>().0.fill([0, 0, 248]);
+        // Big-endian RGB565 red (0xf800 -> [0xf8, 0x00]); foreground_byte_swap restores red.
+        fg_565.as_chunks_mut::<2>().0.fill(0xf800u16.to_be_bytes());
+        let mut psram = Box::new_in(Buffer([0xa5u8; PSRAM_OUT_BYTES]), ExternalMemory);
+        let psram_off = Offset { x: 4, y: 4 };
+        let psram_reg = Size {
+            width: 8,
+            height: 8,
+        };
+        blend
+            .run(
+                Background {
+                    data: bg_888,
+                    size: PSRAM_SIZE,
+                    format: BackgroundFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Foreground {
+                    data: fg_565,
+                    size: PSRAM_SIZE,
+                    format: ForegroundFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: &mut psram.0,
+                    size: PSRAM_SIZE,
+                    format: BlendOutputFormat::Rgb565,
+                    offset: psram_off,
+                },
+                psram_reg,
+                BlendConfig::default()
+                    .with_background_rgb_swap(true)
+                    .with_foreground_byte_swap(true)
+                    .with_foreground_alpha_update(AlphaUpdate::Replace(128)),
+            )
+            .unwrap();
+        for y in 0..PSRAM_SIZE.height {
+            for x in 0..PSRAM_SIZE.width {
+                let idx = (y * PSRAM_SIZE.width + x) * 2;
+                let inside = (psram_off.x..psram_off.x + psram_reg.width).contains(&x)
+                    && (psram_off.y..psram_off.y + psram_reg.height).contains(&y);
+                let bytes = [psram.0[idx], psram.0[idx + 1]];
+                if inside {
+                    let px = u16::from_le_bytes(bytes);
+                    let r5 = (px >> 11) & 0x1f;
+                    let g6 = (px >> 5) & 0x3f;
+                    let b5 = px & 0x1f;
+                    assert!(
+                        r5.abs_diff(15) <= 1 && g6 == 0 && b5.abs_diff(15) <= 1,
+                        "psram ({x}, {y}): {px:#06x}",
+                    );
+                } else {
+                    assert_eq!(bytes, [0xa5, 0xa5], "psram guard ({x}, {y})");
+                }
+            }
+        }
+        assert_eq!(
+            blend.run(
+                Background {
+                    data: bg_888,
+                    size: PSRAM_SIZE,
+                    format: BackgroundFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                Foreground {
+                    data: fg_565,
+                    size: PSRAM_SIZE,
+                    format: ForegroundFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: &mut psram.0[1..],
+                    size: small,
+                    format: BlendOutputFormat::Rgb565,
+                    offset: Offset::default(),
+                },
+                small,
+                BlendConfig::default(),
+            ),
+            Err(Error::UnalignedBuffer),
+        );
+    }
+
+    #[test]
+    fn test_blend_yuv_gray_and_errors(mut ctx: Context) {
+        let mut blend = Blend::new(
+            ctx.ppa.reborrow(),
+            ctx.tx0.reborrow(),
+            ctx.tx1.reborrow(),
+            ctx.rx0.reborrow(),
+        );
+        let size = Size {
+            width: 16,
+            height: 8,
+        };
+        let pixels = size.width * size.height;
+        let run_full = |blend: &mut Blend<'_, Blocking>,
+                        bg: (&[u8], BackgroundFormat),
+                        fg: (&[u8], ForegroundFormat),
+                        out: (&mut [u8], BlendOutputFormat),
+                        config: BlendConfig| {
+            blend.run(
+                Background {
+                    data: bg.0,
+                    size,
+                    format: bg.1,
+                    offset: Offset::default(),
+                },
+                Foreground {
+                    data: fg.0,
+                    size,
+                    format: fg.1,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: out.0,
+                    size,
+                    format: out.1,
+                    offset: Offset::default(),
+                },
+                size,
+                config,
+            )
+        };
+
+        // 1. All four BG YUV422 pack orders (BT.601 limited red: Y=82, U=90, V=240) with
+        //    transparent FG -> RGB888 output.
+        let (bg_yuv, rest) = ctx.source.split_at_mut(pixels * 2);
+        let fg_rgb = &mut rest[..pixels * 3];
+        fg_rgb.fill(0);
+        let dst_rgb = &mut ctx.destination[..(pixels * 3).next_multiple_of(SRAM_ALIGNMENT)];
+        for (format, pair) in [
+            (BackgroundFormat::Uyvy422, [90u8, 82, 240, 82]),
+            (BackgroundFormat::Vyuy422, [240, 82, 90, 82]),
+            (BackgroundFormat::Yuyv422, [82, 90, 82, 240]),
+            (BackgroundFormat::Yvyu422, [82, 240, 82, 90]),
+        ] {
+            bg_yuv.as_chunks_mut::<4>().0.fill(pair);
+            dst_rgb.fill(0xa5);
+            run_full(
+                &mut blend,
+                (bg_yuv, format),
+                (fg_rgb, ForegroundFormat::Rgb888),
+                (dst_rgb, BlendOutputFormat::Rgb888),
+                BlendConfig::default().with_foreground_alpha_update(AlphaUpdate::Replace(0)),
+            )
+            .unwrap();
+            for (i, px) in dst_rgb[..pixels * 3].as_chunks::<3>().0.iter().enumerate() {
+                assert!(
+                    px[0] <= 4 && px[1] <= 4 && px[2] >= 250,
+                    "{format:?} pixel {i}: {px:?}",
+                );
+            }
+        }
+
+        // 2. BG YUV420 (BT.709 full red) with 0-alpha FG -> YUV420 and UYVY422 outputs.
+        let yuv420_bytes = BackgroundFormat::Yuv420.buffer_len(size).unwrap();
+        assert_eq!(yuv420_bytes, pixels * 3 / 2);
+        assert_eq!(
+            BlendOutputFormat::Yuv420.buffer_len(Size {
+                width: 2,
+                height: 3,
+            }),
+            None,
+        );
+        let (bg_420, rest) = ctx.source.split_at_mut(yuv420_bytes);
+        let fg_420 = &mut rest[..pixels * 3];
+        fg_420.fill(0);
+        // Full-range BT.709 pure red: Y≈54, U≈99, V≈255 (2x2 block: row0=[U,Y,Y], row1=[V,Y,Y]).
+        for row_pair in 0..size.height / 2 {
+            let r0 = (row_pair * 2) * (size.width * 3 / 2);
+            let r1 = (row_pair * 2 + 1) * (size.width * 3 / 2);
+            for col_pair in 0..size.width / 2 {
+                let c = col_pair * 3;
+                bg_420[r0 + c..r0 + c + 3].copy_from_slice(&[99, 54, 54]);
+                bg_420[r1 + c..r1 + c + 3].copy_from_slice(&[255, 54, 54]);
+            }
+        }
+        let bt709_full = BlendConfig::default()
+            .with_background_yuv_range(ColorRange::Full)
+            .with_background_yuv_standard(ColorStandard::Bt709)
+            .with_output_yuv_range(ColorRange::Full)
+            .with_output_yuv_standard(ColorStandard::Bt709)
+            .with_foreground_alpha_update(AlphaUpdate::Replace(0));
+        let dst_420 = &mut ctx.destination[..yuv420_bytes.next_multiple_of(SRAM_ALIGNMENT)];
+        dst_420.fill(0xa5);
+        run_full(
+            &mut blend,
+            (bg_420, BackgroundFormat::Yuv420),
+            (fg_420, ForegroundFormat::Rgb888),
+            (dst_420, BlendOutputFormat::Yuv420),
+            bt709_full,
+        )
+        .unwrap();
+        for (i, (&actual, &expected)) in dst_420[..yuv420_bytes]
+            .iter()
+            .zip(bg_420.iter())
+            .enumerate()
+        {
+            assert!(
+                actual.abs_diff(expected) <= 4,
+                "yuv420 round-trip byte {i}: actual={actual}, expected={expected}",
+            );
+        }
+
+        // Odd YUV420 offset rejected.
+        assert_eq!(
+            blend.run(
+                Background {
+                    data: bg_420,
+                    size,
+                    format: BackgroundFormat::Yuv420,
+                    offset: Offset { x: 1, y: 0 },
+                },
+                Foreground {
+                    data: fg_420,
+                    size,
+                    format: ForegroundFormat::Rgb888,
+                    offset: Offset::default(),
+                },
+                BlendOutput {
+                    data: dst_420,
+                    size,
+                    format: BlendOutputFormat::Yuv420,
+                    offset: Offset::default(),
+                },
+                Size {
+                    width: 4,
+                    height: 4,
+                },
+                bt709_full,
+            ),
+            Err(Error::InvalidSize),
+        );
+
+        let dst_422 = &mut ctx.destination[..(pixels * 2).next_multiple_of(SRAM_ALIGNMENT)];
+        dst_422.fill(0xa5);
+        run_full(
+            &mut blend,
+            (bg_420, BackgroundFormat::Yuv420),
+            (fg_420, ForegroundFormat::Rgb888),
+            (dst_422, BlendOutputFormat::Uyvy422),
+            bt709_full,
+        )
+        .unwrap();
+        for (i, chunk) in dst_422[..pixels * 2].as_chunks::<4>().0.iter().enumerate() {
+            for (byte, (&actual, expected)) in chunk.iter().zip([99u8, 54, 255, 54]).enumerate() {
+                assert!(
+                    actual.abs_diff(expected) <= 4,
+                    "uyvy422 pair {i} byte {byte}: actual={actual}, expected={expected}",
+                );
+            }
+        }
+
+        // 3. BG Gray8 + FG RGB888 -> Gray8 with custom Rgb2Gray weights (red-only).
+        let (bg_gray, rest) = ctx.source.split_at_mut(pixels);
+        let fg_gray_rgb = &mut rest[..pixels * 3];
+        bg_gray.fill(40);
+        fg_gray_rgb.as_chunks_mut::<3>().0.fill([10, 20, 200]); // B=10, G=20, R=200
+        let dst_gray = &mut ctx.destination[..pixels.next_multiple_of(SRAM_ALIGNMENT)];
+        dst_gray.fill(0xa5);
+        run_full(
+            &mut blend,
+            (bg_gray, BackgroundFormat::Gray8),
+            (fg_gray_rgb, ForegroundFormat::Rgb888),
+            (dst_gray, BlendOutputFormat::Gray8),
+            BlendConfig::default()
+                .with_foreground_alpha_update(AlphaUpdate::Replace(128))
+                .with_rgb2gray(Rgb2Gray { r: 255, g: 1, b: 0 }),
+        )
+        .unwrap();
+        // 50% blend of BG gray=40 and FG R=200 => R≈120, G≈30 => (255*120 + 1*30) >> 8 ≈ 119.
+        for (i, &actual) in dst_gray[..pixels].iter().enumerate() {
+            assert!(
+                actual.abs_diff(119) <= 3,
+                "gray8 pixel {i}: actual={actual}"
+            );
+        }
+
+        // 4. Blend-specific config validation errors (shared validators are tested above).
+        for bad_config in [
+            BlendConfig::default().with_rgb2gray(Rgb2Gray {
+                r: 100,
+                g: 100,
+                b: 100,
+            }),
+            BlendConfig::default().with_background_byte_swap(true),
+            BlendConfig::default().with_background_rgb_swap(true),
+            BlendConfig::default().with_foreground_byte_swap(true),
+        ] {
+            assert_eq!(
+                run_full(
+                    &mut blend,
+                    (bg_gray, BackgroundFormat::Gray8),
+                    (fg_gray_rgb, ForegroundFormat::Rgb888),
+                    (dst_gray, BlendOutputFormat::Gray8),
+                    bad_config,
+                ),
+                Err(Error::InvalidConfig),
+            );
+        }
     }
 }

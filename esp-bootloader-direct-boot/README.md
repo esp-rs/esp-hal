@@ -2,7 +2,7 @@
 
 [![Crates.io](https://img.shields.io/crates/v/esp-bootloader-direct-boot?labelColor=1C2C2E&color=C96329&logo=Rust&style=flat-square)](https://crates.io/crates/esp-bootloader-direct-boot)
 [![docs.rs](https://img.shields.io/docsrs/esp-bootloader-direct-boot?labelColor=1C2C2E&color=C96329&logo=rust&style=flat-square)](https://docs.espressif.com/projects/rust/esp-bootloader-direct-boot/latest/)
-![MSRV](https://img.shields.io/badge/MSRV-1.95.0-blue?labelColor=1C2C2E&style=flat-square)
+![MSRV](https://img.shields.io/badge/MSRV-1.100.0-blue?labelColor=1C2C2E&style=flat-square)
 ![Crates.io](https://img.shields.io/crates/l/esp-bootloader-direct-boot?labelColor=1C2C2E&style=flat-square)
 [![Matrix](https://img.shields.io/matrix/esp-rs:matrix.org?label=join%20matrix&labelColor=1C2C2E&color=BEC5C9&logo=matrix&style=flat-square)](https://matrix.to/#/#esp-rs:matrix.org)
 
@@ -22,6 +22,7 @@ links with `-Tlinkall.x` and invokes `esp_bootloader_direct_boot::direct_boot!()
 | ESP32-C6  | `0x0`        |
 | ESP32-C61 | `0x0`        |
 | ESP32-H2  | `0x0`        |
+| ESP32-H21 | `0x0`        |
 | ESP32-H4  | `0x0`        |
 | ESP32-P4  | `0x0`        |
 | ESP32-S3  | `0x400`      |
@@ -57,7 +58,7 @@ instead of `0x0`.
   partition table can't get in the way.
 - The image must fit into the flash the linker scripts map: 4 MB on the ESP32-C2 and ESP32-S3 (the
   ESP32-S3 ROM maps no more for direct boot), 8 MB on the ESP32-C3, 16 MB on the ESP32-C5, -C6,
-  -C61, -H2 and -H4, and 64 MB on the ESP32-P4 and ESP32-S31.
+  -C61, -H2, -H21 and -H4, and 64 MB on the ESP32-P4 and ESP32-S31.
 - On the ESP32-P4, `ESP_HAL_CONFIG_L2_CACHE_SIZE` must not be `0KB`.
 
 ## Minimum Supported Rust Version (MSRV)

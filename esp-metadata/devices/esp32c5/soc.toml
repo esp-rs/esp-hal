@@ -1,9 +1,6 @@
 # ESP32-C5 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32c5"
@@ -24,6 +21,10 @@ support_status = { status = "partial", issue = 6757 }
 has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
+configures_pma = true
+
+bootloader_offset       = 0x2000
+has_recovery_bootloader = true
 
 [device.soc]
 cpu_has_branch_predictor = true
@@ -32,6 +33,7 @@ cpu_csr_prv_mode = 0x810
 cpu_mcause_mask = 0x1f
 cpu_pmp_granularity = 128
 cpu_powers_down_cache = true
+cache_writeback_needs_sync_twice = true
 
 has_swd_watchdog = true
 has_bus_clock_update = true
@@ -39,8 +41,6 @@ has_apb_frequency_reduction = true
 
 memory_map = { ranges = [
     { name = "dram", start = 0x4080_0000, end = 0x4086_0000 },
-    # start address from correct bootloader commit: https://github.com/espressif/esp-idf/blob/d66ebb8/components/bootloader/subproject/main/ld/esp32c5/bootloader.ld#L32
-    { name = "dram2_uninit", start = 0x4084_E5A0, end = 0x4085_E5A0 },
     { name = "irom", start = 0x4200_0000, end = 0x4400_0000 },
     { name = "drom", start = 0x4200_0000, end = 0x4400_0000 },
 ] }
@@ -114,7 +114,7 @@ peripherals = [
     { name = "SHA", interrupts = { peri = "SHA" } },
     { name = "SLC" },
     # { name = "SLCHOST" }, TODO: add PAC manually later
-    { name = "SPI0" },
+    { name = "SPI0", clock_group = "MSPI" },
     { name = "SPI1" },
     { name = "SPI2", interrupts = { peri = "SPI2" }, stable = true, clock_group = "SPI" },
     { name = "SYSTEM", pac = "PCR" },
@@ -136,6 +136,7 @@ peripherals = [
     { name = "FLASH", virtual = true },
     { name = "GPIO_DEDICATED", virtual = true },
     { name = "LP_CORE", virtual = true },
+    { name = "TSENS", virtual = true, clock_group = "TSENS" },
     { name = "WIFI", virtual = true, interrupts = { bb = "WIFI_BB", mac = "WIFI_MAC", pwr = "WIFI_PWR" }, stable = true },
     { name = "PSRAM", virtual = true },
     { name = "FROM_CPU_INTR0", virtual = true },
@@ -176,13 +177,14 @@ key_length = { options = [
 support_status = { status = "partial", issue = 6754 }
 gdma_version = 2
 separate_in_out_interrupts = true
+psram_max_burst = 32
 # TODO: DMA can access flash
 # TODO: weight-based arbitration
 engines = [
     {
         name = "AHB_GDMA",
         max_priority = 5,
-        burst_sizes = [4, 16, 32],
+        burst_sizes = [4, 16, 32, 64],
         drivers = ["aes", "sha", "spi_master", "spi_slave", "uhci", "i2s", "parl_io"],
         peripheral_instances = [
             { name = "SPI2", dma_id = 1 },
@@ -372,8 +374,8 @@ support_status = "partial"
 channel_count = 4
 
 [device.lp_uart]
-support_status = { status = "not_supported", issue = 5155 }
-ram_size = 32
+support_status = { status = "partial", issue = 6745 }
+ram_size = 16
 
 [device.lp_i2c_master]
 support_status = { status = "partial", issue = 6766 }
@@ -409,6 +411,7 @@ requires_fast_cpu = true
 [device.phy]
 support_status = "partial"
 combo_module = false
+hw_freq_hop = true
 
 # ## Miscellaneous
 [device.systimer]
@@ -429,6 +432,7 @@ instances = {
 }
 [device.usb_serial_jtag]
 support_status = { status = "partial", issue = 6787 }
+phy_pads = ["USJ"]
 
 [device.parl_io]
 support_status = { status = "partial", issue = 6770 }
@@ -467,14 +471,18 @@ wakeup_sources = {
 [device.sleep.retention]
 cpu_retention = "software"
 modem_retention = "regdma"
+regdma_list_count = 5
+regdma_link_configurable = true
+modem_state_reject_bit = 16
 cpu_retention_frame = "clic"
 supports_top_power_down = true
 
 [device.etm]
 support_status = { status = "not_supported", issue = 5167 }
+channel_count = 50
 
 [device.hmac]
-support_status = { status = "not_supported", issue = 5166 }
+support_status = { status = "partial", issue = 6759 }
 
 [device.ecdsa]
 support_status = { status = "not_supported", issue = 5444 }
@@ -507,6 +515,7 @@ support_status = { status = "partial", issue = 6758 }
 
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "quad"
 extmem_origin = 0x42000000
 has_timing_tuning = true
 
@@ -519,4 +528,7 @@ support_status = { status = "not_supported", issue = 5160 }
 [device.lp_timer]
 
 [device.temp_sensor]
-support_status = { status = "not_supported", issue = 5153 }
+support_status = { status = "partial", issue = 6778 }
+register_block = "apb_saradc"
+# A range change takes up to 0.6 ms to settle.
+min_stabilization_time_us = 1000

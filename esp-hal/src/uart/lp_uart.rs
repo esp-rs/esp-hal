@@ -1,15 +1,18 @@
 //! Low-power UART
 
+#[cfg(not(lp_io_has_gpio_matrix))]
+use crate::gpio::lp_io::LpFunction;
 use crate::{
-    gpio::{
-        InputPin,
-        LpPin,
-        OutputPin,
-        lp_io::{LpFunction, low_level},
-    },
-    peripherals::{LP_CLKRST, LP_UART, LPWR},
-    uart::{DataBits, Parity, StopBits},
+    gpio::{InputPin, LpPin, OutputPin, lp_io::low_level},
+    peripherals::LP_UART,
+    uart::{DataBits, Parity, RxError, StopBits, TxError},
 };
+
+#[cfg_attr(esp32p4, path = "lp_uart/ll_esp32p4.rs")]
+#[cfg_attr(esp32s31, path = "lp_uart/ll_esp32s31.rs")]
+mod ll;
+
+const FIFO_SIZE: u16 = property!("lp_uart.ram_size");
 
 /// Trait representing the LP_UART TX pin.
 pub trait Tx: LpPin + OutputPin {
@@ -108,7 +111,10 @@ pub enum ClockSource {
     /// RC_FAST_CLK clock source
     RcFast,
 
-    /// XTAL_D2 clock source
+    #[doc = cfg_select! {
+        esp32s31 => "XTAL clock source",
+        _ => "XTAL_D2 clock source",
+    }]
     #[default]
     Xtal,
 }
@@ -127,8 +133,13 @@ impl LpUart {
         tx: impl Tx + 'static,
         rx: impl Rx + 'static,
     ) -> Self {
+        // An unconnected RX pad must read as an idle line, not as a stream of frame errors.
+        low_level::pullup_enable(rx.lp_number(), true);
+        low_level::pulldown_enable(rx.lp_number(), false);
         rx.connect_rx();
         tx.connect_tx();
+
+        ll::enable_and_reset();
 
         let mut me = Self { uart };
         let uart = me.uart.register_block();
@@ -150,14 +161,6 @@ impl LpUart {
         // Disable hw-flow control
         uart.hwfc_conf().modify(|_, w| w.rx_flow_en().clear_bit());
 
-        // Get source clock frequency
-        // default == SOC_MOD_CLK_RTC_FAST == 2
-
-        // LPWR.lpperi.lp_uart_clk_sel = 0;
-        LPWR::regs()
-            .lpperi()
-            .modify(|_, w| w.lp_uart_clk_sel().clear_bit());
-
         // Override protocol parameters from the configuration
         // uart_hal_set_baudrate(&hal, cfg->uart_proto_cfg.baud_rate, sclk_freq);
         me.change_baud_internal(&config);
@@ -173,8 +176,151 @@ impl LpUart {
         // Reset Tx/Rx FIFOs
         me.rxfifo_reset();
         me.txfifo_reset();
+        me.clear_rx_errors();
 
         me
+    }
+
+    /// Returns whether the TX FIFO can accept more data.
+    ///
+    /// If this function returns `true`, [`Self::write`] will not block.
+    pub fn write_ready(&self) -> bool {
+        self.tx_fifo_count() < FIFO_SIZE
+    }
+
+    /// Writes bytes.
+    ///
+    /// Writes data to the TX FIFO, and blocks until the FIFO has room for at least one byte.
+    ///
+    /// Returns the number of bytes written to the FIFO. This may be less than the length of the
+    /// provided data. Returns 0 only if the provided data is empty.
+    pub fn write(&mut self, data: &[u8]) -> Result<usize, TxError> {
+        if data.is_empty() {
+            return Ok(0);
+        }
+
+        while !self.write_ready() {}
+
+        let space = usize::from(FIFO_SIZE - self.tx_fifo_count());
+        let to_write = space.min(data.len());
+        let fifo = self.uart.register_block().fifo();
+        for &byte in &data[..to_write] {
+            fifo.write(|w| unsafe { w.rxfifo_rd_byte().bits(byte) });
+        }
+
+        Ok(to_write)
+    }
+
+    /// Flushes the transmit buffer.
+    ///
+    /// Blocks until all data in the TX FIFO has been transmitted.
+    pub fn flush(&mut self) -> Result<(), TxError> {
+        while self.tx_fifo_count() > 0 {}
+        // The transmitter is idle for a short while after the last byte leaves the FIFO.
+        crate::rom::ets_delay_us(10);
+        while !self.is_tx_idle() {}
+        Ok(())
+    }
+
+    /// Returns whether the RX FIFO has data.
+    ///
+    /// If this function returns `true`, [`Self::read`] will not block.
+    pub fn read_ready(&self) -> bool {
+        self.rx_fifo_count() > 0
+    }
+
+    /// Reads bytes.
+    ///
+    /// Reads the bytes from the RX FIFO into the provided buffer. If the FIFO is empty, blocks
+    /// until data is available.
+    ///
+    /// Returns the number of bytes read into the buffer. This may be less than the length of the
+    /// buffer. Returns 0 only if the provided buffer is empty.
+    ///
+    /// # Errors
+    ///
+    /// [`RxError`] when the hardware has detected an error since the last call. In that case no
+    /// data is read. After [`RxError::FifoOverflowed`], the RX FIFO is empty.
+    pub fn read(&mut self, buf: &mut [u8]) -> Result<usize, RxError> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+
+        loop {
+            // Get the count first, so that a byte received after the error check is not read.
+            let count = usize::from(self.rx_fifo_count());
+            self.check_for_errors()?;
+            if count > 0 {
+                let to_read = count.min(buf.len());
+                let fifo = self.uart.register_block().fifo();
+                for byte in &mut buf[..to_read] {
+                    *byte = fifo.read().rxfifo_rd_byte().bits();
+                }
+                return Ok(to_read);
+            }
+        }
+    }
+
+    fn check_for_errors(&mut self) -> Result<(), RxError> {
+        let events = self.uart.register_block().int_raw().read();
+        let error = if events.rxfifo_ovf().bit_is_set() {
+            RxError::FifoOverflowed
+        } else if events.glitch_det().bit_is_set() {
+            RxError::GlitchOccurred
+        } else if events.frm_err().bit_is_set() {
+            RxError::FrameFormatViolated
+        } else if events.parity_err().bit_is_set() {
+            RxError::ParityMismatch
+        } else {
+            return Ok(());
+        };
+
+        self.clear_rx_errors();
+        if error == RxError::FifoOverflowed {
+            self.rxfifo_reset();
+        }
+        Err(error)
+    }
+
+    fn clear_rx_errors(&mut self) {
+        self.uart.register_block().int_clr().write(|w| {
+            w.rxfifo_ovf().clear_bit_by_one();
+            w.glitch_det().clear_bit_by_one();
+            w.frm_err().clear_bit_by_one();
+            w.parity_err().clear_bit_by_one()
+        });
+    }
+
+    fn tx_fifo_count(&self) -> u16 {
+        u16::from(
+            self.uart
+                .register_block()
+                .status()
+                .read()
+                .txfifo_cnt()
+                .bits(),
+        )
+    }
+
+    fn rx_fifo_count(&self) -> u16 {
+        u16::from(
+            self.uart
+                .register_block()
+                .status()
+                .read()
+                .rxfifo_cnt()
+                .bits(),
+        )
+    }
+
+    fn is_tx_idle(&self) -> bool {
+        self.uart
+            .register_block()
+            .fsm_status()
+            .read()
+            .st_utx_out()
+            .bits()
+            == 0
     }
 
     fn rxfifo_reset(&mut self) {
@@ -216,17 +362,7 @@ impl LpUart {
     }
 
     fn change_baud_internal(&mut self, config: &Config) {
-        let clk = match config.clock_source {
-            ClockSource::RcFast => crate::soc::clocks::rc_fast_clk_frequency(),
-            ClockSource::Xtal => crate::soc::clocks::xtal_d2_clk_frequency(),
-        };
-
-        LP_CLKRST::regs().lpperi().modify(|_, w| {
-            w.lp_uart_clk_sel().bit(match config.clock_source {
-                ClockSource::RcFast => false,
-                ClockSource::Xtal => true,
-            })
-        });
+        let clk = ll::configure_clock(config.clock_source, config.baudrate);
         self.uart.register_block().clk_conf().modify(|_, w| {
             w.rx_sclk_en().set_bit();
             w.tx_sclk_en().set_bit()

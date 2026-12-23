@@ -139,6 +139,7 @@ pub use ll::{
 use ll::{
     CLASSIC_MAX_DATA_LEN,
     Driver,
+    FilterSlot,
     FrameBuffer,
     FrameHeader,
     FrameKinds,
@@ -390,20 +391,21 @@ pub struct Config {
 
     /// Function clock source.
     ///
-    /// The TRM recommends [`ClockSource::Xtal`] up to 5 Mbit/s and
-    /// [`ClockSource::PllF80m`] above that.
+    /// The TRM recommends [`ClockSource::Xtal`] up to 5 Mbit/s and the PLL
+    /// clock above that.
     ///
-    /// Default value: [`ClockSource::PllF80m`].
+    /// Default value: the PLL clock, 80 MHz on the ESP32-C5 and ESP32-S31, and
+    /// 96 MHz on the ESP32-H4.
     clock_source: ClockSource,
 
     /// Bit timing of the arbitration phase.
     ///
-    /// Default value: 500 kbit/s from an 80 MHz function clock.
+    /// Default value: 500 kbit/s from the default function clock.
     nominal_timing: Timing,
 
     /// Bit timing of the data phase, used by bit-rate-switched frames.
     ///
-    /// Default value: 2 Mbit/s from an 80 MHz function clock.
+    /// Default value: 2 Mbit/s from the default function clock.
     fd_timing: Timing,
 
     /// Number of retransmission attempts, or `None` to retry forever.
@@ -440,20 +442,24 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        // 500 kbit/s nominal and 2 Mbit/s data from 80 MHz, sampling at 81.2%
-        // and 75%.
+        // 500 kbit/s nominal and 2 Mbit/s data, 16 and 4 time quanta per bit,
+        // sampling at 81.2% and 75%.
+        let (clock_source, baud_rate_prescaler) = cfg_select! {
+            any(esp32c5, esp32s31) => (ClockSource::PllF80m, 10),
+            esp32h4 => (ClockSource::PllF96m, 12),
+        };
         Self {
             mode: Mode::Normal,
-            clock_source: ClockSource::PllF80m,
+            clock_source,
             nominal_timing: Timing {
-                baud_rate_prescaler: 10,
+                baud_rate_prescaler,
                 propagation_segment: 7,
                 phase_segment_1: 5,
                 phase_segment_2: 3,
                 sync_jump_width: 3,
             },
             fd_timing: Timing {
-                baud_rate_prescaler: 10,
+                baud_rate_prescaler,
                 propagation_segment: 1,
                 phase_segment_1: 1,
                 phase_segment_2: 1,
@@ -972,9 +978,6 @@ pub struct CanFd<'d, Dm: DriverMode = Blocking> {
     bus: BusGuard,
     config: Config,
     _mode: PhantomData<Dm>,
-    /// Accepted frame kinds for filters A, B, C and the range filter. They
-    /// share one register.
-    filter_kinds: [FrameKinds; 4],
     /// Whether a pin has been assigned, which commits `no_transceiver`.
     pins_bound: bool,
     twai: AnyCanFd<'d>,
@@ -1103,6 +1106,66 @@ impl<Dm: DriverMode> CanFdRx<'_, Dm> {
     /// Clears the RX buffer overrun flag.
     pub fn clear_rx_overrun(&mut self) {
         self.driver.clear_overrun();
+    }
+
+    /// Configures one mask filter and enables it.
+    ///
+    /// A frame reaches the RX buffer if it passes at least one enabled filter
+    /// (TRM 38.3.9.8). Out of reset, filter A accepts every frame; see
+    /// [`CanFdRx::accept_all`].
+    ///
+    /// Filters only decide what reaches the RX buffer, so they belong to the
+    /// receiving half and can change while the controller is on the bus. Only
+    /// enabling acceptance filtering itself needs the controller off the bus
+    /// (TRM 38.3.9.8).
+    ///
+    /// The new identifier, mask and frame formats take effect together,
+    /// between two frames: a frame is checked against either the old filter or
+    /// the new one, never against parts of both. If a frame is on the bus when
+    /// this is called, the call blocks until that frame has ended.
+    pub fn set_mask_filter(&mut self, filter: MaskFilter, config: &MaskFilterConfig) {
+        self.driver.set_mask_filter(
+            filter,
+            config.extended,
+            config.id,
+            config.mask,
+            config.kinds(),
+        );
+    }
+
+    /// Disables one mask filter.
+    ///
+    /// Like every filter change, this takes effect between two frames; see
+    /// [`CanFdRx::set_mask_filter`].
+    pub fn disable_mask_filter(&mut self, filter: MaskFilter) {
+        self.driver.disable_filter(FilterSlot::Mask(filter));
+    }
+
+    /// Configures the range filter and enables it.
+    ///
+    /// Like a mask filter, the range filter can change while the controller is
+    /// on the bus, and the change takes effect between two frames; see
+    /// [`CanFdRx::set_mask_filter`].
+    pub fn set_range_filter(&mut self, config: &RangeFilterConfig) {
+        self.driver
+            .set_range_filter(config.extended, config.low, config.high, config.kinds());
+    }
+
+    /// Disables the range filter.
+    ///
+    /// Like every filter change, this takes effect between two frames; see
+    /// [`CanFdRx::set_mask_filter`].
+    pub fn disable_range_filter(&mut self) {
+        self.driver.disable_filter(FilterSlot::Range);
+    }
+
+    /// Accepts every frame, by giving filter A a zero mask and disabling the rest.
+    ///
+    /// This is the one filter setting that matches standard and extended
+    /// identifiers at once. Like every filter change, it takes effect between
+    /// two frames; see [`CanFdRx::set_mask_filter`].
+    pub fn accept_all(&mut self) {
+        self.driver.accept_all();
     }
 
     /// Returns the current fault confinement state; see [`CanFd::error_state`].
@@ -1468,7 +1531,6 @@ impl<'d> CanFd<'d, Blocking> {
                 wake_lock: None,
             },
             config,
-            filter_kinds: RESET_FILTER_KINDS,
             pins_bound: false,
             _mode: PhantomData,
             twai,
@@ -1485,7 +1547,6 @@ impl<'d> CanFd<'d, Blocking> {
         let mut this = CanFd {
             bus: self.bus,
             config: self.config,
-            filter_kinds: self.filter_kinds,
             pins_bound: self.pins_bound,
             _mode: PhantomData,
             twai: self.twai,
@@ -1538,7 +1599,6 @@ impl<'d> CanFd<'d, Async> {
         CanFd {
             bus: self.bus,
             config: self.config,
-            filter_kinds: self.filter_kinds,
             pins_bound: self.pins_bound,
             _mode: PhantomData,
             twai: self.twai,
@@ -1792,8 +1852,10 @@ impl<'d, Dm: DriverMode> CanFd<'d, Dm> {
     ///
     /// The halves borrow the driver, which keeps the configuration and the
     /// teardown: everything that reconfigures the controller or takes it off
-    /// the bus stays on [`CanFd`] and is unavailable while a half is alive. For
-    /// two independent tasks, split a driver that lives in a `static`.
+    /// the bus stays on [`CanFd`] and is unavailable while a half is alive.
+    /// The acceptance filters are the exception: they only concern reception,
+    /// so the receiving half can change them too. For two independent tasks,
+    /// split a driver that lives in a `static`.
     pub fn split(&mut self) -> (CanFdRx<'_, Dm>, CanFdTx<'_, Dm>) {
         let (info, state) = self.twai.parts();
         (
@@ -1988,63 +2050,31 @@ impl<'d, Dm: DriverMode> CanFd<'d, Dm> {
         self.bus.driver.tx_traffic_counter()
     }
 
-    /// Configures one mask filter and enables it.
-    ///
-    /// A frame reaches the RX buffer if it passes at least one enabled filter
-    /// (TRM 38.3.9.8). Out of reset, filter A accepts every frame; see
-    /// [`CanFd::accept_all`].
+    /// Configures one mask filter and enables it; see
+    /// [`CanFdRx::set_mask_filter`].
     pub fn set_mask_filter(&mut self, filter: MaskFilter, config: &MaskFilterConfig) {
-        self.bus
-            .driver
-            .set_mask_filter(filter, config.extended, config.id, config.mask);
-        self.filter_kinds[Self::mask_filter_index(filter)] = config.kinds();
-        self.apply_filter_kinds();
+        self.rx_half().set_mask_filter(filter, config);
     }
 
     /// Disables one mask filter.
     pub fn disable_mask_filter(&mut self, filter: MaskFilter) {
-        self.filter_kinds[Self::mask_filter_index(filter)] = FrameKinds::NONE;
-        self.apply_filter_kinds();
+        self.rx_half().disable_mask_filter(filter);
     }
 
-    /// Configures the range filter and enables it.
+    /// Configures the range filter and enables it; see
+    /// [`CanFdRx::set_range_filter`].
     pub fn set_range_filter(&mut self, config: &RangeFilterConfig) {
-        self.bus
-            .driver
-            .set_range_filter(config.extended, config.low, config.high);
-        self.filter_kinds[RANGE_FILTER_INDEX] = config.kinds();
-        self.apply_filter_kinds();
+        self.rx_half().set_range_filter(config);
     }
 
     /// Disables the range filter.
     pub fn disable_range_filter(&mut self) {
-        self.filter_kinds[RANGE_FILTER_INDEX] = FrameKinds::NONE;
-        self.apply_filter_kinds();
+        self.rx_half().disable_range_filter();
     }
 
-    /// Accepts every frame, by giving filter A a zero mask and disabling the rest.
-    ///
-    /// This is the one filter setting that matches standard and extended
-    /// identifiers at once.
+    /// Accepts every frame; see [`CanFdRx::accept_all`].
     pub fn accept_all(&mut self) {
-        // A zero mask passes any identifier word, so the format only decides
-        // how the zeros are shifted.
-        self.bus.driver.set_mask_filter(MaskFilter::A, false, 0, 0);
-        self.filter_kinds = RESET_FILTER_KINDS;
-        self.apply_filter_kinds();
-    }
-
-    fn mask_filter_index(filter: MaskFilter) -> usize {
-        match filter {
-            MaskFilter::A => 0,
-            MaskFilter::B => 1,
-            MaskFilter::C => 2,
-        }
-    }
-
-    fn apply_filter_kinds(&mut self) {
-        let [a, b, c, range] = self.filter_kinds;
-        self.bus.driver.set_filter_kinds(a, b, c, range);
+        self.rx_half().accept_all();
     }
 
     /// Returns details of the last bus error the core captured.
@@ -2154,6 +2184,7 @@ crate::any_peripheral! {
     /// Any CAN FD peripheral.
     pub peripheral AnyCanFd<'d> {
         Twai0(crate::peripherals::TWAI0<'d>),
+        #[cfg(soc_has_twai1)]
         Twai1(crate::peripherals::TWAI1<'d>),
     }
 }
@@ -2206,7 +2237,7 @@ for_each_canfd! {
                 static STATE: asynch::State = asynch::State::new();
 
                 static INFO: Info = Info {
-                    register_block: crate::peripherals::$instance::ptr(),
+                    register_block: crate::peripherals::$instance::regs(),
                     peripheral: Peripheral::$sys,
                     clock_instance: TwaiInstance::$sys,
                     interrupt: Interrupt::$instance,
@@ -2227,18 +2258,6 @@ impl Instance for AnyCanFd<'_> {
         any::delegate!(self, twai => { twai.parts() })
     }
 }
-
-/// Index of the range filter in `CanFd::filter_kinds`.
-const RANGE_FILTER_INDEX: usize = 3;
-
-/// The reset value of `CanFd::filter_kinds`: filter A accepts everything, the
-/// rest are off.
-const RESET_FILTER_KINDS: [FrameKinds; 4] = [
-    FrameKinds::ALL,
-    FrameKinds::NONE,
-    FrameKinds::NONE,
-    FrameKinds::NONE,
-];
 
 /// Function clock periods the timestamp prescaler takes to wrap, measured on
 /// an ESP32-C5.

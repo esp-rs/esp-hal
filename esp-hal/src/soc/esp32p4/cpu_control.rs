@@ -26,8 +26,7 @@ pub(crate) unsafe fn internal_park_core(core: Cpu, park: bool) {
     }
 }
 
-#[instability::unstable]
-pub fn is_running(core: Cpu) -> bool {
+pub(crate) fn is_running(core: Cpu) -> bool {
     let stall_reg = PMU::regs().cpu_sw_stall().read();
     let code = match core {
         Cpu::ProCpu => stall_reg.hpcore0_sw_stall_code().bits(),
@@ -70,6 +69,9 @@ pub(crate) fn pre_system_reset() {
 /// run that survived a software reset (HP_SYS_CLKRST registers are not
 /// cleared by software-triggered resets, only by a power-on or EN-pin reset).
 /// Mirrors IDF's single-core-mode disable sequence for ESP32-P4.
+///
+/// A caller runs before `.text` is in PSRAM, so the function is inlined.
+#[inline(always)]
 pub(crate) fn disable_core1() {
     HP_SYS_CLKRST::regs()
         .soc_clk_ctrl0()

@@ -146,10 +146,10 @@ macro_rules! property {
         true
     };
     ("lp_uart.ram_size") => {
-        32
+        16
     };
     ("lp_uart.ram_size", str) => {
-        stringify!(32)
+        stringify!(16)
     };
     ("uhci.combined_uart_selector_field") => {
         false
@@ -346,6 +346,9 @@ macro_rules! property {
     ("bt.requires_fast_cpu") => {
         true
     };
+    ("bt.bredr") => {
+        false
+    };
     ("wifi.has_wifi6") => {
         true
     };
@@ -374,6 +377,9 @@ macro_rules! property {
         true
     };
     ("phy.combo_module") => {
+        true
+    };
+    ("phy.hw_freq_hop") => {
         true
     };
     ("adc.controller") => {
@@ -408,6 +414,18 @@ macro_rules! property {
     };
     ("adc.sar_power_override") => {
         true
+    };
+    ("temp_sensor.min_stabilization_time_us") => {
+        0
+    };
+    ("temp_sensor.min_stabilization_time_us", str) => {
+        stringify!(0)
+    };
+    ("temp_sensor.minus40_to_20c_offset") => {
+        200
+    };
+    ("temp_sensor.minus40_to_20c_offset", str) => {
+        stringify!(200)
     };
     ("ledc.version") => {
         3
@@ -520,6 +538,12 @@ macro_rules! property {
     ("sleep.deep_sleep_needs_gpio_isolation") => {
         false
     };
+    ("sleep.regdma_list_count") => {
+        4
+    };
+    ("sleep.modem_state_reject_bit") => {
+        16
+    };
     ("sleep.idle_frequency_scaling") => {
         true
     };
@@ -543,6 +567,12 @@ macro_rules! property {
     };
     ("dma.gdma_version", str) => {
         stringify!(1)
+    };
+    ("etm.channel_count") => {
+        50
+    };
+    ("etm.channel_count", str) => {
+        stringify!(50)
     };
     ("interrupts.status_registers") => {
         3
@@ -580,6 +610,18 @@ macro_rules! property {
     ("rom.no_libgcc") => {
         false
     };
+    ("rom.bootloader_offset") => {
+        0
+    };
+    ("rom.bootloader_offset", str) => {
+        stringify!(0)
+    };
+    ("rom.has_recovery_bootloader") => {
+        false
+    };
+    ("rom.configures_pma") => {
+        false
+    };
     ("soc.cpu_has_branch_predictor") => {
         false
     };
@@ -605,6 +647,9 @@ macro_rules! property {
         false
     };
     ("soc.cpu_powers_down_cache") => {
+        false
+    };
+    ("soc.cache_writeback_needs_sync_twice") => {
         false
     };
     ("soc.has_swd_watchdog") => {
@@ -828,22 +873,29 @@ macro_rules! define_lp_io_signals {
 /// For an explanation on the general syntax, as well as usage of individual/repeated
 /// matchers, refer to [the crate-level documentation][crate#for_each-macros].
 ///
-/// This macro has three options for its "Individual matcher" case:
+/// This macro has five options for its "Individual matcher" case:
 ///
 /// - `all`: `($num:literal)`
 /// - `tx`: `($num:literal, $idx:literal)`
 /// - `rx`: `($num:literal, $idx:literal)`
+/// - `tx_tuples`: `($blocks:literal, ($($peri:ident),+))`
+/// - `rx_tuples`: `($blocks:literal, ($($peri:ident),+))`
 ///
 /// Macro fragments:
 ///
 /// - `$num`: number of the channel, e.g. `0`
 /// - `$idx`: index of the channel among channels of the same capability, e.g. `0`
+/// - `$blocks`: number of RAM blocks of a channel that uses the RAM of the channels that follow it,
+///   e.g. `2`
+/// - `$peri`: the singletons of these channels, the TX or RX channel first, e.g. `RMT_CH1`
 ///
 /// Example data:
 ///
 /// - `all`: `(0)`
 /// - `tx`: `(1, 1)`
 /// - `rx`: `(2, 0)`
+/// - `tx_tuples`: `(2, (RMT_CH1, RMT_CH2))`
+/// - `rx_tuples`: `(2, (RMT_CH2, RMT_CH3))`
 #[macro_export]
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! for_each_rmt_channel {
@@ -853,9 +905,19 @@ macro_rules! for_each_rmt_channel {
         _for_each_inner_rmt_channel!((2)); _for_each_inner_rmt_channel!((3));
         _for_each_inner_rmt_channel!((0, 0)); _for_each_inner_rmt_channel!((1, 1));
         _for_each_inner_rmt_channel!((2, 0)); _for_each_inner_rmt_channel!((3, 1));
+        _for_each_inner_rmt_channel!((2, (RMT_CH0, RMT_CH1)));
+        _for_each_inner_rmt_channel!((3, (RMT_CH0, RMT_CH1, RMT_CH2)));
+        _for_each_inner_rmt_channel!((4, (RMT_CH0, RMT_CH1, RMT_CH2, RMT_CH3)));
+        _for_each_inner_rmt_channel!((2, (RMT_CH1, RMT_CH2)));
+        _for_each_inner_rmt_channel!((3, (RMT_CH1, RMT_CH2, RMT_CH3)));
+        _for_each_inner_rmt_channel!((2, (RMT_CH2, RMT_CH3)));
         _for_each_inner_rmt_channel!((all(0), (1), (2), (3)));
         _for_each_inner_rmt_channel!((tx(0, 0), (1, 1)));
         _for_each_inner_rmt_channel!((rx(2, 0), (3, 1)));
+        _for_each_inner_rmt_channel!((tx_tuples(2, (RMT_CH0, RMT_CH1)), (3, (RMT_CH0,
+        RMT_CH1, RMT_CH2)), (4, (RMT_CH0, RMT_CH1, RMT_CH2, RMT_CH3)), (2, (RMT_CH1,
+        RMT_CH2)), (3, (RMT_CH1, RMT_CH2, RMT_CH3))));
+        _for_each_inner_rmt_channel!((rx_tuples(2, (RMT_CH2, RMT_CH3))));
     };
 }
 #[macro_export]
@@ -1126,7 +1188,13 @@ macro_rules! for_each_dma_engine {
     ($($pattern:tt => $code:tt;)*) => {
         macro_rules! _for_each_inner_dma_engine { $(($pattern) => $code;)* ($other : tt)
         => {} } _for_each_inner_dma_engine!(("AHB_GDMA"));
+        _for_each_inner_dma_engine!(("AHB_GDMA", 0, 1, 2, 3, 4, 5));
+        _for_each_inner_dma_engine!(("AHB_GDMA", internal = [Disabled, Enabled], external
+        = [], external_default = Size32));
         _for_each_inner_dma_engine!((all("AHB_GDMA")));
+        _for_each_inner_dma_engine!((priority("AHB_GDMA", 0, 1, 2, 3, 4, 5)));
+        _for_each_inner_dma_engine!((burst("AHB_GDMA", internal = [Disabled, Enabled],
+        external = [], external_default = Size32)));
     };
 }
 #[macro_export]
@@ -1145,8 +1213,11 @@ macro_rules! for_each_dma_channel {
         UHCI0, I2S0, AES, SHA, APB_SARADC, PARL_IO]));
         _for_each_inner_dma_channel!(("AHB_GDMA", DMA_CH2, 2, interrupt_in = DMA_IN_CH2,
         interrupt_out = DMA_OUT_CH2, compatible = [SPI2, UHCI0, I2S0, AES, SHA,
-        APB_SARADC, PARL_IO])); _for_each_inner_dma_channel!((names("AHB_GDMA", DMA_CH0),
-        ("AHB_GDMA", DMA_CH1), ("AHB_GDMA", DMA_CH2)));
+        APB_SARADC, PARL_IO])); _for_each_inner_dma_channel!(("AHB_GDMA", DMA_CH0,
+        can_access_psram = false)); _for_each_inner_dma_channel!(("AHB_GDMA", DMA_CH1,
+        can_access_psram = false)); _for_each_inner_dma_channel!(("AHB_GDMA", DMA_CH2,
+        can_access_psram = false)); _for_each_inner_dma_channel!((names("AHB_GDMA",
+        DMA_CH0), ("AHB_GDMA", DMA_CH1), ("AHB_GDMA", DMA_CH2)));
         _for_each_inner_dma_channel!((separate_any_type("AHB_GDMA", any_channel =
         AhbGdmaChannel))); _for_each_inner_dma_channel!((shared));
         _for_each_inner_dma_channel!((split("AHB_GDMA", DMA_CH0, 0, interrupt_in =
@@ -1156,6 +1227,9 @@ macro_rules! for_each_dma_channel {
         APB_SARADC, PARL_IO]), ("AHB_GDMA", DMA_CH2, 2, interrupt_in = DMA_IN_CH2,
         interrupt_out = DMA_OUT_CH2, compatible = [SPI2, UHCI0, I2S0, AES, SHA,
         APB_SARADC, PARL_IO]))); _for_each_inner_dma_channel!((no_own_interrupt));
+        _for_each_inner_dma_channel!((psram("AHB_GDMA", DMA_CH0, can_access_psram =
+        false), ("AHB_GDMA", DMA_CH1, can_access_psram = false), ("AHB_GDMA", DMA_CH2,
+        can_access_psram = false)));
     };
 }
 #[macro_export]
@@ -1283,6 +1357,458 @@ macro_rules! with_uhci_dma_engine {
     ($($pattern:tt => $code:tt;)*) => {
         macro_rules! _with_inner_uhci_dma_engine { $(($pattern) => $code;)* ($other : tt)
         => {} } _with_inner_uhci_dma_engine!(("AHB_GDMA", AhbGdmaChannel));
+    };
+}
+#[macro_export]
+#[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
+macro_rules! for_each_etm_channel {
+    ($($pattern:tt => $code:tt;)*) => {
+        macro_rules! _for_each_inner_etm_channel { $(($pattern) => $code;)* ($other : tt)
+        => {} } _for_each_inner_etm_channel!((0, ETM_CH0, EtmCh0));
+        _for_each_inner_etm_channel!((1, ETM_CH1, EtmCh1));
+        _for_each_inner_etm_channel!((2, ETM_CH2, EtmCh2));
+        _for_each_inner_etm_channel!((3, ETM_CH3, EtmCh3));
+        _for_each_inner_etm_channel!((4, ETM_CH4, EtmCh4));
+        _for_each_inner_etm_channel!((5, ETM_CH5, EtmCh5));
+        _for_each_inner_etm_channel!((6, ETM_CH6, EtmCh6));
+        _for_each_inner_etm_channel!((7, ETM_CH7, EtmCh7));
+        _for_each_inner_etm_channel!((8, ETM_CH8, EtmCh8));
+        _for_each_inner_etm_channel!((9, ETM_CH9, EtmCh9));
+        _for_each_inner_etm_channel!((10, ETM_CH10, EtmCh10));
+        _for_each_inner_etm_channel!((11, ETM_CH11, EtmCh11));
+        _for_each_inner_etm_channel!((12, ETM_CH12, EtmCh12));
+        _for_each_inner_etm_channel!((13, ETM_CH13, EtmCh13));
+        _for_each_inner_etm_channel!((14, ETM_CH14, EtmCh14));
+        _for_each_inner_etm_channel!((15, ETM_CH15, EtmCh15));
+        _for_each_inner_etm_channel!((16, ETM_CH16, EtmCh16));
+        _for_each_inner_etm_channel!((17, ETM_CH17, EtmCh17));
+        _for_each_inner_etm_channel!((18, ETM_CH18, EtmCh18));
+        _for_each_inner_etm_channel!((19, ETM_CH19, EtmCh19));
+        _for_each_inner_etm_channel!((20, ETM_CH20, EtmCh20));
+        _for_each_inner_etm_channel!((21, ETM_CH21, EtmCh21));
+        _for_each_inner_etm_channel!((22, ETM_CH22, EtmCh22));
+        _for_each_inner_etm_channel!((23, ETM_CH23, EtmCh23));
+        _for_each_inner_etm_channel!((24, ETM_CH24, EtmCh24));
+        _for_each_inner_etm_channel!((25, ETM_CH25, EtmCh25));
+        _for_each_inner_etm_channel!((26, ETM_CH26, EtmCh26));
+        _for_each_inner_etm_channel!((27, ETM_CH27, EtmCh27));
+        _for_each_inner_etm_channel!((28, ETM_CH28, EtmCh28));
+        _for_each_inner_etm_channel!((29, ETM_CH29, EtmCh29));
+        _for_each_inner_etm_channel!((30, ETM_CH30, EtmCh30));
+        _for_each_inner_etm_channel!((31, ETM_CH31, EtmCh31));
+        _for_each_inner_etm_channel!((32, ETM_CH32, EtmCh32));
+        _for_each_inner_etm_channel!((33, ETM_CH33, EtmCh33));
+        _for_each_inner_etm_channel!((34, ETM_CH34, EtmCh34));
+        _for_each_inner_etm_channel!((35, ETM_CH35, EtmCh35));
+        _for_each_inner_etm_channel!((36, ETM_CH36, EtmCh36));
+        _for_each_inner_etm_channel!((37, ETM_CH37, EtmCh37));
+        _for_each_inner_etm_channel!((38, ETM_CH38, EtmCh38));
+        _for_each_inner_etm_channel!((39, ETM_CH39, EtmCh39));
+        _for_each_inner_etm_channel!((40, ETM_CH40, EtmCh40));
+        _for_each_inner_etm_channel!((41, ETM_CH41, EtmCh41));
+        _for_each_inner_etm_channel!((42, ETM_CH42, EtmCh42));
+        _for_each_inner_etm_channel!((43, ETM_CH43, EtmCh43));
+        _for_each_inner_etm_channel!((44, ETM_CH44, EtmCh44));
+        _for_each_inner_etm_channel!((45, ETM_CH45, EtmCh45));
+        _for_each_inner_etm_channel!((46, ETM_CH46, EtmCh46));
+        _for_each_inner_etm_channel!((47, ETM_CH47, EtmCh47));
+        _for_each_inner_etm_channel!((48, ETM_CH48, EtmCh48));
+        _for_each_inner_etm_channel!((49, ETM_CH49, EtmCh49));
+        _for_each_inner_etm_channel!((channels(0, ETM_CH0, EtmCh0), (1, ETM_CH1, EtmCh1),
+        (2, ETM_CH2, EtmCh2), (3, ETM_CH3, EtmCh3), (4, ETM_CH4, EtmCh4), (5, ETM_CH5,
+        EtmCh5), (6, ETM_CH6, EtmCh6), (7, ETM_CH7, EtmCh7), (8, ETM_CH8, EtmCh8), (9,
+        ETM_CH9, EtmCh9), (10, ETM_CH10, EtmCh10), (11, ETM_CH11, EtmCh11), (12,
+        ETM_CH12, EtmCh12), (13, ETM_CH13, EtmCh13), (14, ETM_CH14, EtmCh14), (15,
+        ETM_CH15, EtmCh15), (16, ETM_CH16, EtmCh16), (17, ETM_CH17, EtmCh17), (18,
+        ETM_CH18, EtmCh18), (19, ETM_CH19, EtmCh19), (20, ETM_CH20, EtmCh20), (21,
+        ETM_CH21, EtmCh21), (22, ETM_CH22, EtmCh22), (23, ETM_CH23, EtmCh23), (24,
+        ETM_CH24, EtmCh24), (25, ETM_CH25, EtmCh25), (26, ETM_CH26, EtmCh26), (27,
+        ETM_CH27, EtmCh27), (28, ETM_CH28, EtmCh28), (29, ETM_CH29, EtmCh29), (30,
+        ETM_CH30, EtmCh30), (31, ETM_CH31, EtmCh31), (32, ETM_CH32, EtmCh32), (33,
+        ETM_CH33, EtmCh33), (34, ETM_CH34, EtmCh34), (35, ETM_CH35, EtmCh35), (36,
+        ETM_CH36, EtmCh36), (37, ETM_CH37, EtmCh37), (38, ETM_CH38, EtmCh38), (39,
+        ETM_CH39, EtmCh39), (40, ETM_CH40, EtmCh40), (41, ETM_CH41, EtmCh41), (42,
+        ETM_CH42, EtmCh42), (43, ETM_CH43, EtmCh43), (44, ETM_CH44, EtmCh44), (45,
+        ETM_CH45, EtmCh45), (46, ETM_CH46, EtmCh46), (47, ETM_CH47, EtmCh47), (48,
+        ETM_CH48, EtmCh48), (49, ETM_CH49, EtmCh49)));
+    };
+}
+#[macro_export]
+#[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
+macro_rules! for_each_etm_event {
+    ($($pattern:tt => $code:tt;)*) => {
+        macro_rules! _for_each_inner_etm_event { $(($pattern) => $code;)* ($other : tt)
+        => {} } _for_each_inner_etm_event!((GPIO_EVT_CH0_RISE_EDGE, 1));
+        _for_each_inner_etm_event!((GPIO_EVT_CH1_RISE_EDGE, 2));
+        _for_each_inner_etm_event!((GPIO_EVT_CH2_RISE_EDGE, 3));
+        _for_each_inner_etm_event!((GPIO_EVT_CH3_RISE_EDGE, 4));
+        _for_each_inner_etm_event!((GPIO_EVT_CH4_RISE_EDGE, 5));
+        _for_each_inner_etm_event!((GPIO_EVT_CH5_RISE_EDGE, 6));
+        _for_each_inner_etm_event!((GPIO_EVT_CH6_RISE_EDGE, 7));
+        _for_each_inner_etm_event!((GPIO_EVT_CH7_RISE_EDGE, 8));
+        _for_each_inner_etm_event!((GPIO_EVT_CH0_FALL_EDGE, 9));
+        _for_each_inner_etm_event!((GPIO_EVT_CH1_FALL_EDGE, 10));
+        _for_each_inner_etm_event!((GPIO_EVT_CH2_FALL_EDGE, 11));
+        _for_each_inner_etm_event!((GPIO_EVT_CH3_FALL_EDGE, 12));
+        _for_each_inner_etm_event!((GPIO_EVT_CH4_FALL_EDGE, 13));
+        _for_each_inner_etm_event!((GPIO_EVT_CH5_FALL_EDGE, 14));
+        _for_each_inner_etm_event!((GPIO_EVT_CH6_FALL_EDGE, 15));
+        _for_each_inner_etm_event!((GPIO_EVT_CH7_FALL_EDGE, 16));
+        _for_each_inner_etm_event!((GPIO_EVT_CH0_ANY_EDGE, 17));
+        _for_each_inner_etm_event!((GPIO_EVT_CH1_ANY_EDGE, 18));
+        _for_each_inner_etm_event!((GPIO_EVT_CH2_ANY_EDGE, 19));
+        _for_each_inner_etm_event!((GPIO_EVT_CH3_ANY_EDGE, 20));
+        _for_each_inner_etm_event!((GPIO_EVT_CH4_ANY_EDGE, 21));
+        _for_each_inner_etm_event!((GPIO_EVT_CH5_ANY_EDGE, 22));
+        _for_each_inner_etm_event!((GPIO_EVT_CH6_ANY_EDGE, 23));
+        _for_each_inner_etm_event!((GPIO_EVT_CH7_ANY_EDGE, 24));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH0, 25));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH1, 26));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH2, 27));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH3, 28));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH4, 29));
+        _for_each_inner_etm_event!((LEDC_EVT_DUTY_CHNG_END_CH5, 30));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH0, 31));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH1, 32));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH2, 33));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH3, 34));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH4, 35));
+        _for_each_inner_etm_event!((LEDC_EVT_OVF_CNT_PLS_CH5, 36));
+        _for_each_inner_etm_event!((LEDC_EVT_TIME_OVF_TIMER0, 37));
+        _for_each_inner_etm_event!((LEDC_EVT_TIME_OVF_TIMER1, 38));
+        _for_each_inner_etm_event!((LEDC_EVT_TIME_OVF_TIMER2, 39));
+        _for_each_inner_etm_event!((LEDC_EVT_TIME_OVF_TIMER3, 40));
+        _for_each_inner_etm_event!((LEDC_EVT_TIMER0_CMP, 41));
+        _for_each_inner_etm_event!((LEDC_EVT_TIMER1_CMP, 42));
+        _for_each_inner_etm_event!((LEDC_EVT_TIMER2_CMP, 43));
+        _for_each_inner_etm_event!((LEDC_EVT_TIMER3_CMP, 44));
+        _for_each_inner_etm_event!((TIMER0_EVT_CNT_CMP_TIMER0, 48));
+        _for_each_inner_etm_event!((TIMER1_EVT_CNT_CMP_TIMER0, 49));
+        _for_each_inner_etm_event!((SYSTIMER_EVT_CNT_CMP0, 50));
+        _for_each_inner_etm_event!((SYSTIMER_EVT_CNT_CMP1, 51));
+        _for_each_inner_etm_event!((SYSTIMER_EVT_CNT_CMP2, 52));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER0_STOP, 58));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER1_STOP, 59));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER2_STOP, 60));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER0_TEZ, 61));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER1_TEZ, 62));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER2_TEZ, 63));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER0_TEP, 64));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER1_TEP, 65));
+        _for_each_inner_etm_event!((MCPWM_EVT_TIMER2_TEP, 66));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP0_TEA, 67));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP1_TEA, 68));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP2_TEA, 69));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP0_TEB, 70));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP1_TEB, 71));
+        _for_each_inner_etm_event!((MCPWM_EVT_OP2_TEB, 72));
+        _for_each_inner_etm_event!((MCPWM_EVT_F0, 73));
+        _for_each_inner_etm_event!((MCPWM_EVT_F1, 74));
+        _for_each_inner_etm_event!((MCPWM_EVT_F2, 75));
+        _for_each_inner_etm_event!((MCPWM_EVT_F0_CLR, 76));
+        _for_each_inner_etm_event!((MCPWM_EVT_F1_CLR, 77));
+        _for_each_inner_etm_event!((MCPWM_EVT_F2_CLR, 78));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ0_CBC, 79));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ1_CBC, 80));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ2_CBC, 81));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ0_OST, 82));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ1_OST, 83));
+        _for_each_inner_etm_event!((MCPWM_EVT_TZ2_OST, 84));
+        _for_each_inner_etm_event!((MCPWM_EVT_CAP0, 85));
+        _for_each_inner_etm_event!((MCPWM_EVT_CAP1, 86));
+        _for_each_inner_etm_event!((MCPWM_EVT_CAP2, 87));
+        _for_each_inner_etm_event!((ADC_EVT_CONV_CMPLT0, 88));
+        _for_each_inner_etm_event!((ADC_EVT_EQ_ABOVE_THRESH0, 89));
+        _for_each_inner_etm_event!((ADC_EVT_EQ_ABOVE_THRESH1, 90));
+        _for_each_inner_etm_event!((ADC_EVT_EQ_BELOW_THRESH0, 91));
+        _for_each_inner_etm_event!((ADC_EVT_EQ_BELOW_THRESH1, 92));
+        _for_each_inner_etm_event!((ADC_EVT_STOPPED0, 94));
+        _for_each_inner_etm_event!((ADC_EVT_STARTED0, 95));
+        _for_each_inner_etm_event!((TMPSNSR_EVT_OVER_LIMIT, 110));
+        _for_each_inner_etm_event!((I2S_EVT_RX_DONE, 126));
+        _for_each_inner_etm_event!((I2S_EVT_TX_DONE, 127));
+        _for_each_inner_etm_event!((I2S_EVT_X_WORDS_RECEIVED, 128));
+        _for_each_inner_etm_event!((I2S_EVT_X_WORDS_SENT, 129));
+        _for_each_inner_etm_event!((ULP_EVT_ERR_INTR, 133));
+        _for_each_inner_etm_event!((ULP_EVT_START_INTR, 134));
+        _for_each_inner_etm_event!((RTC_EVT_TICK, 135));
+        _for_each_inner_etm_event!((RTC_EVT_OVF, 136));
+        _for_each_inner_etm_event!((RTC_EVT_CMP, 137));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_DONE_CH0, 138));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_DONE_CH1, 139));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_DONE_CH2, 140));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_SUC_EOF_CH0, 141));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_SUC_EOF_CH1, 142));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_SUC_EOF_CH2, 143));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_EMPTY_CH0, 144));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_EMPTY_CH1, 145));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_EMPTY_CH2, 146));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_FULL_CH0, 147));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_FULL_CH1, 148));
+        _for_each_inner_etm_event!((GDMA_EVT_IN_FIFO_FULL_CH2, 149));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_DONE_CH0, 150));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_DONE_CH1, 151));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_DONE_CH2, 152));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_EOF_CH0, 153));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_EOF_CH1, 154));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_EOF_CH2, 155));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_TOTAL_EOF_CH0, 156));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_TOTAL_EOF_CH1, 157));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_TOTAL_EOF_CH2, 158));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_EMPTY_CH0, 159));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_EMPTY_CH1, 160));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_EMPTY_CH2, 161));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_FULL_CH0, 162));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_FULL_CH1, 163));
+        _for_each_inner_etm_event!((GDMA_EVT_OUT_FIFO_FULL_CH2, 164));
+        _for_each_inner_etm_event!((PMU_EVT_SLEEP_WEEKUP, 165));
+        _for_each_inner_etm_event!((all(GPIO_EVT_CH0_RISE_EDGE, 1),
+        (GPIO_EVT_CH1_RISE_EDGE, 2), (GPIO_EVT_CH2_RISE_EDGE, 3),
+        (GPIO_EVT_CH3_RISE_EDGE, 4), (GPIO_EVT_CH4_RISE_EDGE, 5),
+        (GPIO_EVT_CH5_RISE_EDGE, 6), (GPIO_EVT_CH6_RISE_EDGE, 7),
+        (GPIO_EVT_CH7_RISE_EDGE, 8), (GPIO_EVT_CH0_FALL_EDGE, 9),
+        (GPIO_EVT_CH1_FALL_EDGE, 10), (GPIO_EVT_CH2_FALL_EDGE, 11),
+        (GPIO_EVT_CH3_FALL_EDGE, 12), (GPIO_EVT_CH4_FALL_EDGE, 13),
+        (GPIO_EVT_CH5_FALL_EDGE, 14), (GPIO_EVT_CH6_FALL_EDGE, 15),
+        (GPIO_EVT_CH7_FALL_EDGE, 16), (GPIO_EVT_CH0_ANY_EDGE, 17),
+        (GPIO_EVT_CH1_ANY_EDGE, 18), (GPIO_EVT_CH2_ANY_EDGE, 19), (GPIO_EVT_CH3_ANY_EDGE,
+        20), (GPIO_EVT_CH4_ANY_EDGE, 21), (GPIO_EVT_CH5_ANY_EDGE, 22),
+        (GPIO_EVT_CH6_ANY_EDGE, 23), (GPIO_EVT_CH7_ANY_EDGE, 24),
+        (LEDC_EVT_DUTY_CHNG_END_CH0, 25), (LEDC_EVT_DUTY_CHNG_END_CH1, 26),
+        (LEDC_EVT_DUTY_CHNG_END_CH2, 27), (LEDC_EVT_DUTY_CHNG_END_CH3, 28),
+        (LEDC_EVT_DUTY_CHNG_END_CH4, 29), (LEDC_EVT_DUTY_CHNG_END_CH5, 30),
+        (LEDC_EVT_OVF_CNT_PLS_CH0, 31), (LEDC_EVT_OVF_CNT_PLS_CH1, 32),
+        (LEDC_EVT_OVF_CNT_PLS_CH2, 33), (LEDC_EVT_OVF_CNT_PLS_CH3, 34),
+        (LEDC_EVT_OVF_CNT_PLS_CH4, 35), (LEDC_EVT_OVF_CNT_PLS_CH5, 36),
+        (LEDC_EVT_TIME_OVF_TIMER0, 37), (LEDC_EVT_TIME_OVF_TIMER1, 38),
+        (LEDC_EVT_TIME_OVF_TIMER2, 39), (LEDC_EVT_TIME_OVF_TIMER3, 40),
+        (LEDC_EVT_TIMER0_CMP, 41), (LEDC_EVT_TIMER1_CMP, 42), (LEDC_EVT_TIMER2_CMP, 43),
+        (LEDC_EVT_TIMER3_CMP, 44), (TIMER0_EVT_CNT_CMP_TIMER0, 48),
+        (TIMER1_EVT_CNT_CMP_TIMER0, 49), (SYSTIMER_EVT_CNT_CMP0, 50),
+        (SYSTIMER_EVT_CNT_CMP1, 51), (SYSTIMER_EVT_CNT_CMP2, 52), (MCPWM_EVT_TIMER0_STOP,
+        58), (MCPWM_EVT_TIMER1_STOP, 59), (MCPWM_EVT_TIMER2_STOP, 60),
+        (MCPWM_EVT_TIMER0_TEZ, 61), (MCPWM_EVT_TIMER1_TEZ, 62), (MCPWM_EVT_TIMER2_TEZ,
+        63), (MCPWM_EVT_TIMER0_TEP, 64), (MCPWM_EVT_TIMER1_TEP, 65),
+        (MCPWM_EVT_TIMER2_TEP, 66), (MCPWM_EVT_OP0_TEA, 67), (MCPWM_EVT_OP1_TEA, 68),
+        (MCPWM_EVT_OP2_TEA, 69), (MCPWM_EVT_OP0_TEB, 70), (MCPWM_EVT_OP1_TEB, 71),
+        (MCPWM_EVT_OP2_TEB, 72), (MCPWM_EVT_F0, 73), (MCPWM_EVT_F1, 74), (MCPWM_EVT_F2,
+        75), (MCPWM_EVT_F0_CLR, 76), (MCPWM_EVT_F1_CLR, 77), (MCPWM_EVT_F2_CLR, 78),
+        (MCPWM_EVT_TZ0_CBC, 79), (MCPWM_EVT_TZ1_CBC, 80), (MCPWM_EVT_TZ2_CBC, 81),
+        (MCPWM_EVT_TZ0_OST, 82), (MCPWM_EVT_TZ1_OST, 83), (MCPWM_EVT_TZ2_OST, 84),
+        (MCPWM_EVT_CAP0, 85), (MCPWM_EVT_CAP1, 86), (MCPWM_EVT_CAP2, 87),
+        (ADC_EVT_CONV_CMPLT0, 88), (ADC_EVT_EQ_ABOVE_THRESH0, 89),
+        (ADC_EVT_EQ_ABOVE_THRESH1, 90), (ADC_EVT_EQ_BELOW_THRESH0, 91),
+        (ADC_EVT_EQ_BELOW_THRESH1, 92), (ADC_EVT_STOPPED0, 94), (ADC_EVT_STARTED0, 95),
+        (TMPSNSR_EVT_OVER_LIMIT, 110), (I2S_EVT_RX_DONE, 126), (I2S_EVT_TX_DONE, 127),
+        (I2S_EVT_X_WORDS_RECEIVED, 128), (I2S_EVT_X_WORDS_SENT, 129), (ULP_EVT_ERR_INTR,
+        133), (ULP_EVT_START_INTR, 134), (RTC_EVT_TICK, 135), (RTC_EVT_OVF, 136),
+        (RTC_EVT_CMP, 137), (GDMA_EVT_IN_DONE_CH0, 138), (GDMA_EVT_IN_DONE_CH1, 139),
+        (GDMA_EVT_IN_DONE_CH2, 140), (GDMA_EVT_IN_SUC_EOF_CH0, 141),
+        (GDMA_EVT_IN_SUC_EOF_CH1, 142), (GDMA_EVT_IN_SUC_EOF_CH2, 143),
+        (GDMA_EVT_IN_FIFO_EMPTY_CH0, 144), (GDMA_EVT_IN_FIFO_EMPTY_CH1, 145),
+        (GDMA_EVT_IN_FIFO_EMPTY_CH2, 146), (GDMA_EVT_IN_FIFO_FULL_CH0, 147),
+        (GDMA_EVT_IN_FIFO_FULL_CH1, 148), (GDMA_EVT_IN_FIFO_FULL_CH2, 149),
+        (GDMA_EVT_OUT_DONE_CH0, 150), (GDMA_EVT_OUT_DONE_CH1, 151),
+        (GDMA_EVT_OUT_DONE_CH2, 152), (GDMA_EVT_OUT_EOF_CH0, 153), (GDMA_EVT_OUT_EOF_CH1,
+        154), (GDMA_EVT_OUT_EOF_CH2, 155), (GDMA_EVT_OUT_TOTAL_EOF_CH0, 156),
+        (GDMA_EVT_OUT_TOTAL_EOF_CH1, 157), (GDMA_EVT_OUT_TOTAL_EOF_CH2, 158),
+        (GDMA_EVT_OUT_FIFO_EMPTY_CH0, 159), (GDMA_EVT_OUT_FIFO_EMPTY_CH1, 160),
+        (GDMA_EVT_OUT_FIFO_EMPTY_CH2, 161), (GDMA_EVT_OUT_FIFO_FULL_CH0, 162),
+        (GDMA_EVT_OUT_FIFO_FULL_CH1, 163), (GDMA_EVT_OUT_FIFO_FULL_CH2, 164),
+        (PMU_EVT_SLEEP_WEEKUP, 165)));
+    };
+}
+#[macro_export]
+#[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
+macro_rules! for_each_etm_task {
+    ($($pattern:tt => $code:tt;)*) => {
+        macro_rules! _for_each_inner_etm_task { $(($pattern) => $code;)* ($other : tt) =>
+        {} } _for_each_inner_etm_task!((GPIO_TASK_CH0_SET, 1));
+        _for_each_inner_etm_task!((GPIO_TASK_CH1_SET, 2));
+        _for_each_inner_etm_task!((GPIO_TASK_CH2_SET, 3));
+        _for_each_inner_etm_task!((GPIO_TASK_CH3_SET, 4));
+        _for_each_inner_etm_task!((GPIO_TASK_CH4_SET, 5));
+        _for_each_inner_etm_task!((GPIO_TASK_CH5_SET, 6));
+        _for_each_inner_etm_task!((GPIO_TASK_CH6_SET, 7));
+        _for_each_inner_etm_task!((GPIO_TASK_CH7_SET, 8));
+        _for_each_inner_etm_task!((GPIO_TASK_CH0_CLEAR, 9));
+        _for_each_inner_etm_task!((GPIO_TASK_CH1_CLEAR, 10));
+        _for_each_inner_etm_task!((GPIO_TASK_CH2_CLEAR, 11));
+        _for_each_inner_etm_task!((GPIO_TASK_CH3_CLEAR, 12));
+        _for_each_inner_etm_task!((GPIO_TASK_CH4_CLEAR, 13));
+        _for_each_inner_etm_task!((GPIO_TASK_CH5_CLEAR, 14));
+        _for_each_inner_etm_task!((GPIO_TASK_CH6_CLEAR, 15));
+        _for_each_inner_etm_task!((GPIO_TASK_CH7_CLEAR, 16));
+        _for_each_inner_etm_task!((GPIO_TASK_CH0_TOGGLE, 17));
+        _for_each_inner_etm_task!((GPIO_TASK_CH1_TOGGLE, 18));
+        _for_each_inner_etm_task!((GPIO_TASK_CH2_TOGGLE, 19));
+        _for_each_inner_etm_task!((GPIO_TASK_CH3_TOGGLE, 20));
+        _for_each_inner_etm_task!((GPIO_TASK_CH4_TOGGLE, 21));
+        _for_each_inner_etm_task!((GPIO_TASK_CH5_TOGGLE, 22));
+        _for_each_inner_etm_task!((GPIO_TASK_CH6_TOGGLE, 23));
+        _for_each_inner_etm_task!((GPIO_TASK_CH7_TOGGLE, 24));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_RES_UPDATE, 25));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_RES_UPDATE, 26));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_RES_UPDATE, 27));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_RES_UPDATE, 28));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH0, 31));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH1, 32));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH2, 33));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH3, 34));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH4, 35));
+        _for_each_inner_etm_task!((LEDC_TASK_DUTY_SCALE_UPDATE_CH5, 36));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_CAP, 37));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_CAP, 38));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_CAP, 39));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_CAP, 40));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH0, 41));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH1, 42));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH2, 43));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH3, 44));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH4, 45));
+        _for_each_inner_etm_task!((LEDC_TASK_SIG_OUT_DIS_CH5, 46));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH0, 47));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH1, 48));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH2, 49));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH3, 50));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH4, 51));
+        _for_each_inner_etm_task!((LEDC_TASK_OVF_CNT_RST_CH5, 52));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_RST, 53));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_RST, 54));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_RST, 55));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_RST, 56));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_RESUME, 57));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_RESUME, 58));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_RESUME, 59));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_RESUME, 60));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER0_PAUSE, 61));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER1_PAUSE, 62));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER2_PAUSE, 63));
+        _for_each_inner_etm_task!((LEDC_TASK_TIMER3_PAUSE, 64));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH0, 65));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH1, 66));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH2, 67));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH3, 68));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH4, 69));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESTART_CH5, 70));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH0, 71));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH1, 72));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH2, 73));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH3, 74));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH4, 75));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_PAUSE_CH5, 76));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH0, 77));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH1, 78));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH2, 79));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH3, 80));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH4, 81));
+        _for_each_inner_etm_task!((LEDC_TASK_GAMMA_RESUME_CH5, 82));
+        _for_each_inner_etm_task!((TIMER0_TASK_CNT_START_TIMER0, 88));
+        _for_each_inner_etm_task!((TIMER0_TASK_ALARM_START_TIMER0, 90));
+        _for_each_inner_etm_task!((TIMER0_TASK_CNT_STOP_TIMER0, 92));
+        _for_each_inner_etm_task!((TIMER0_TASK_CNT_RELOAD_TIMER0, 94));
+        _for_each_inner_etm_task!((TIMER0_TASK_CNT_CAP_TIMER0, 96));
+        _for_each_inner_etm_task!((TIMER1_TASK_CNT_START_TIMER0, 89));
+        _for_each_inner_etm_task!((TIMER1_TASK_ALARM_START_TIMER0, 91));
+        _for_each_inner_etm_task!((TIMER1_TASK_CNT_STOP_TIMER0, 93));
+        _for_each_inner_etm_task!((TIMER1_TASK_CNT_RELOAD_TIMER0, 95));
+        _for_each_inner_etm_task!((TIMER1_TASK_CNT_CAP_TIMER0, 97));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR0_A_UP, 102));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR1_A_UP, 103));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR2_A_UP, 104));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR0_B_UP, 105));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR1_B_UP, 106));
+        _for_each_inner_etm_task!((MCPWM_TASK_CMPR2_B_UP, 107));
+        _for_each_inner_etm_task!((MCPWM_TASK_GEN_STOP, 108));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER0_SYN, 109));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER1_SYN, 110));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER2_SYN, 111));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER0_PERIOD_UP, 112));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER1_PERIOD_UP, 113));
+        _for_each_inner_etm_task!((MCPWM_TASK_TIMER2_PERIOD_UP, 114));
+        _for_each_inner_etm_task!((MCPWM_TASK_TZ0_OST, 115));
+        _for_each_inner_etm_task!((MCPWM_TASK_TZ1_OST, 116));
+        _for_each_inner_etm_task!((MCPWM_TASK_TZ2_OST, 117));
+        _for_each_inner_etm_task!((MCPWM_TASK_CLR0_OST, 118));
+        _for_each_inner_etm_task!((MCPWM_TASK_CLR1_OST, 119));
+        _for_each_inner_etm_task!((MCPWM_TASK_CLR2_OST, 120));
+        _for_each_inner_etm_task!((MCPWM_TASK_CAP0, 121));
+        _for_each_inner_etm_task!((MCPWM_TASK_CAP1, 122));
+        _for_each_inner_etm_task!((MCPWM_TASK_CAP2, 123));
+        _for_each_inner_etm_task!((ADC_TASK_SAMPLE0, 124));
+        _for_each_inner_etm_task!((ADC_TASK_START0, 126));
+        _for_each_inner_etm_task!((ADC_TASK_STOP0, 127));
+        _for_each_inner_etm_task!((TMPSNSR_TASK_START_SAMPLE, 135));
+        _for_each_inner_etm_task!((TMPSNSR_TASK_STOP_SAMPLE, 136));
+        _for_each_inner_etm_task!((I2S_TASK_START_RX, 148));
+        _for_each_inner_etm_task!((I2S_TASK_START_TX, 149));
+        _for_each_inner_etm_task!((I2S_TASK_STOP_RX, 150));
+        _for_each_inner_etm_task!((I2S_TASK_STOP_TX, 151));
+        _for_each_inner_etm_task!((ULP_TASK_WAKEUP_CPU, 154));
+        _for_each_inner_etm_task!((GDMA_TASK_IN_START_CH0, 159));
+        _for_each_inner_etm_task!((GDMA_TASK_IN_START_CH1, 160));
+        _for_each_inner_etm_task!((GDMA_TASK_IN_START_CH2, 161));
+        _for_each_inner_etm_task!((GDMA_TASK_OUT_START_CH0, 162));
+        _for_each_inner_etm_task!((GDMA_TASK_OUT_START_CH1, 163));
+        _for_each_inner_etm_task!((GDMA_TASK_OUT_START_CH2, 164));
+        _for_each_inner_etm_task!((PMU_TASK_SLEEP_REQ, 165));
+        _for_each_inner_etm_task!((all(GPIO_TASK_CH0_SET, 1), (GPIO_TASK_CH1_SET, 2),
+        (GPIO_TASK_CH2_SET, 3), (GPIO_TASK_CH3_SET, 4), (GPIO_TASK_CH4_SET, 5),
+        (GPIO_TASK_CH5_SET, 6), (GPIO_TASK_CH6_SET, 7), (GPIO_TASK_CH7_SET, 8),
+        (GPIO_TASK_CH0_CLEAR, 9), (GPIO_TASK_CH1_CLEAR, 10), (GPIO_TASK_CH2_CLEAR, 11),
+        (GPIO_TASK_CH3_CLEAR, 12), (GPIO_TASK_CH4_CLEAR, 13), (GPIO_TASK_CH5_CLEAR, 14),
+        (GPIO_TASK_CH6_CLEAR, 15), (GPIO_TASK_CH7_CLEAR, 16), (GPIO_TASK_CH0_TOGGLE, 17),
+        (GPIO_TASK_CH1_TOGGLE, 18), (GPIO_TASK_CH2_TOGGLE, 19), (GPIO_TASK_CH3_TOGGLE,
+        20), (GPIO_TASK_CH4_TOGGLE, 21), (GPIO_TASK_CH5_TOGGLE, 22),
+        (GPIO_TASK_CH6_TOGGLE, 23), (GPIO_TASK_CH7_TOGGLE, 24),
+        (LEDC_TASK_TIMER0_RES_UPDATE, 25), (LEDC_TASK_TIMER1_RES_UPDATE, 26),
+        (LEDC_TASK_TIMER2_RES_UPDATE, 27), (LEDC_TASK_TIMER3_RES_UPDATE, 28),
+        (LEDC_TASK_DUTY_SCALE_UPDATE_CH0, 31), (LEDC_TASK_DUTY_SCALE_UPDATE_CH1, 32),
+        (LEDC_TASK_DUTY_SCALE_UPDATE_CH2, 33), (LEDC_TASK_DUTY_SCALE_UPDATE_CH3, 34),
+        (LEDC_TASK_DUTY_SCALE_UPDATE_CH4, 35), (LEDC_TASK_DUTY_SCALE_UPDATE_CH5, 36),
+        (LEDC_TASK_TIMER0_CAP, 37), (LEDC_TASK_TIMER1_CAP, 38), (LEDC_TASK_TIMER2_CAP,
+        39), (LEDC_TASK_TIMER3_CAP, 40), (LEDC_TASK_SIG_OUT_DIS_CH0, 41),
+        (LEDC_TASK_SIG_OUT_DIS_CH1, 42), (LEDC_TASK_SIG_OUT_DIS_CH2, 43),
+        (LEDC_TASK_SIG_OUT_DIS_CH3, 44), (LEDC_TASK_SIG_OUT_DIS_CH4, 45),
+        (LEDC_TASK_SIG_OUT_DIS_CH5, 46), (LEDC_TASK_OVF_CNT_RST_CH0, 47),
+        (LEDC_TASK_OVF_CNT_RST_CH1, 48), (LEDC_TASK_OVF_CNT_RST_CH2, 49),
+        (LEDC_TASK_OVF_CNT_RST_CH3, 50), (LEDC_TASK_OVF_CNT_RST_CH4, 51),
+        (LEDC_TASK_OVF_CNT_RST_CH5, 52), (LEDC_TASK_TIMER0_RST, 53),
+        (LEDC_TASK_TIMER1_RST, 54), (LEDC_TASK_TIMER2_RST, 55), (LEDC_TASK_TIMER3_RST,
+        56), (LEDC_TASK_TIMER0_RESUME, 57), (LEDC_TASK_TIMER1_RESUME, 58),
+        (LEDC_TASK_TIMER2_RESUME, 59), (LEDC_TASK_TIMER3_RESUME, 60),
+        (LEDC_TASK_TIMER0_PAUSE, 61), (LEDC_TASK_TIMER1_PAUSE, 62),
+        (LEDC_TASK_TIMER2_PAUSE, 63), (LEDC_TASK_TIMER3_PAUSE, 64),
+        (LEDC_TASK_GAMMA_RESTART_CH0, 65), (LEDC_TASK_GAMMA_RESTART_CH1, 66),
+        (LEDC_TASK_GAMMA_RESTART_CH2, 67), (LEDC_TASK_GAMMA_RESTART_CH3, 68),
+        (LEDC_TASK_GAMMA_RESTART_CH4, 69), (LEDC_TASK_GAMMA_RESTART_CH5, 70),
+        (LEDC_TASK_GAMMA_PAUSE_CH0, 71), (LEDC_TASK_GAMMA_PAUSE_CH1, 72),
+        (LEDC_TASK_GAMMA_PAUSE_CH2, 73), (LEDC_TASK_GAMMA_PAUSE_CH3, 74),
+        (LEDC_TASK_GAMMA_PAUSE_CH4, 75), (LEDC_TASK_GAMMA_PAUSE_CH5, 76),
+        (LEDC_TASK_GAMMA_RESUME_CH0, 77), (LEDC_TASK_GAMMA_RESUME_CH1, 78),
+        (LEDC_TASK_GAMMA_RESUME_CH2, 79), (LEDC_TASK_GAMMA_RESUME_CH3, 80),
+        (LEDC_TASK_GAMMA_RESUME_CH4, 81), (LEDC_TASK_GAMMA_RESUME_CH5, 82),
+        (TIMER0_TASK_CNT_START_TIMER0, 88), (TIMER0_TASK_ALARM_START_TIMER0, 90),
+        (TIMER0_TASK_CNT_STOP_TIMER0, 92), (TIMER0_TASK_CNT_RELOAD_TIMER0, 94),
+        (TIMER0_TASK_CNT_CAP_TIMER0, 96), (TIMER1_TASK_CNT_START_TIMER0, 89),
+        (TIMER1_TASK_ALARM_START_TIMER0, 91), (TIMER1_TASK_CNT_STOP_TIMER0, 93),
+        (TIMER1_TASK_CNT_RELOAD_TIMER0, 95), (TIMER1_TASK_CNT_CAP_TIMER0, 97),
+        (MCPWM_TASK_CMPR0_A_UP, 102), (MCPWM_TASK_CMPR1_A_UP, 103),
+        (MCPWM_TASK_CMPR2_A_UP, 104), (MCPWM_TASK_CMPR0_B_UP, 105),
+        (MCPWM_TASK_CMPR1_B_UP, 106), (MCPWM_TASK_CMPR2_B_UP, 107), (MCPWM_TASK_GEN_STOP,
+        108), (MCPWM_TASK_TIMER0_SYN, 109), (MCPWM_TASK_TIMER1_SYN, 110),
+        (MCPWM_TASK_TIMER2_SYN, 111), (MCPWM_TASK_TIMER0_PERIOD_UP, 112),
+        (MCPWM_TASK_TIMER1_PERIOD_UP, 113), (MCPWM_TASK_TIMER2_PERIOD_UP, 114),
+        (MCPWM_TASK_TZ0_OST, 115), (MCPWM_TASK_TZ1_OST, 116), (MCPWM_TASK_TZ2_OST, 117),
+        (MCPWM_TASK_CLR0_OST, 118), (MCPWM_TASK_CLR1_OST, 119), (MCPWM_TASK_CLR2_OST,
+        120), (MCPWM_TASK_CAP0, 121), (MCPWM_TASK_CAP1, 122), (MCPWM_TASK_CAP2, 123),
+        (ADC_TASK_SAMPLE0, 124), (ADC_TASK_START0, 126), (ADC_TASK_STOP0, 127),
+        (TMPSNSR_TASK_START_SAMPLE, 135), (TMPSNSR_TASK_STOP_SAMPLE, 136),
+        (I2S_TASK_START_RX, 148), (I2S_TASK_START_TX, 149), (I2S_TASK_STOP_RX, 150),
+        (I2S_TASK_STOP_TX, 151), (ULP_TASK_WAKEUP_CPU, 154), (GDMA_TASK_IN_START_CH0,
+        159), (GDMA_TASK_IN_START_CH1, 160), (GDMA_TASK_IN_START_CH2, 161),
+        (GDMA_TASK_OUT_START_CH0, 162), (GDMA_TASK_OUT_START_CH1, 163),
+        (GDMA_TASK_OUT_START_CH2, 164), (PMU_TASK_SLEEP_REQ, 165)));
     };
 }
 #[macro_export]
@@ -2068,6 +2594,7 @@ macro_rules! define_clock_tree_types {
             _40,
         }
         impl XtalClkConfig {
+            #[inline(always)]
             pub fn value(&self) -> u32 {
                 match self {
                     XtalClkConfig::_40 => 40000000,
@@ -3364,6 +3891,7 @@ macro_rules! define_clock_tree_types {
         pub fn xtal_clk_config_frequency(config: XtalClkConfig) -> u32 {
             config.value()
         }
+        #[inline(always)]
         pub fn xtal_clk_frequency() -> u32 {
             XTAL_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3383,6 +3911,7 @@ macro_rules! define_clock_tree_types {
                 release_xtal_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_clk_frequency() -> u32 {
             480000000
         }
@@ -3408,6 +3937,7 @@ macro_rules! define_clock_tree_types {
         pub const fn rc_fast_clk_nominal_frequency() -> u32 {
             17500000
         }
+        #[inline(always)]
         pub fn rc_fast_clk_frequency() -> u32 {
             RC_FAST_CLK_FREQUENCY.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3444,6 +3974,7 @@ macro_rules! define_clock_tree_types {
             }
         }
         #[cfg(use_xtal32k)]
+        #[inline(always)]
         pub fn xtal32k_clk_frequency() -> u32 {
             32768
         }
@@ -3455,6 +3986,7 @@ macro_rules! define_clock_tree_types {
             trace!("Disabling OSC_SLOW_CLK");
             enable_osc_slow_clk_impl(clocks, false);
         }
+        #[inline(always)]
         pub fn osc_slow_clk_frequency() -> u32 {
             32768
         }
@@ -3477,6 +4009,7 @@ macro_rules! define_clock_tree_types {
         pub const fn rc_slow_clk_nominal_frequency() -> u32 {
             136000
         }
+        #[inline(always)]
         pub fn rc_slow_clk_frequency() -> u32 {
             RC_SLOW_CLK_FREQUENCY.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3523,6 +4056,7 @@ macro_rules! define_clock_tree_types {
         pub fn hp_root_clk_config_frequency(config: HpRootClkConfig) -> u32 {
             (soc_root_clk_frequency() / config.divisor())
         }
+        #[inline(always)]
         pub fn hp_root_clk_frequency() -> u32 {
             HP_ROOT_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3555,6 +4089,7 @@ macro_rules! define_clock_tree_types {
                 CpuClkConfig::Ls => cpu_ls_div_frequency(),
             }
         }
+        #[inline(always)]
         pub fn cpu_clk_frequency() -> u32 {
             CPU_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3587,6 +4122,7 @@ macro_rules! define_clock_tree_types {
                 AhbClkConfig::Ls => ahb_ls_div_frequency(),
             }
         }
+        #[inline(always)]
         pub fn ahb_clk_frequency() -> u32 {
             AHB_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3642,6 +4178,7 @@ macro_rules! define_clock_tree_types {
                 MspiFastClkConfig::Ls => mspi_fast_ls_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn mspi_fast_clk_frequency() -> u32 {
             MSPI_FAST_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3716,6 +4253,7 @@ macro_rules! define_clock_tree_types {
                 SocRootClkConfig::Pll => pll_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn soc_root_clk_frequency() -> u32 {
             SOC_ROOT_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3740,6 +4278,7 @@ macro_rules! define_clock_tree_types {
         pub fn cpu_hs_div_config_frequency(config: CpuHsDivConfig) -> u32 {
             (hp_root_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn cpu_hs_div_frequency() -> u32 {
             CPU_HS_DIV_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3767,6 +4306,7 @@ macro_rules! define_clock_tree_types {
         pub fn cpu_ls_div_config_frequency(config: CpuLsDivConfig) -> u32 {
             (hp_root_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn cpu_ls_div_frequency() -> u32 {
             CPU_LS_DIV_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3794,6 +4334,7 @@ macro_rules! define_clock_tree_types {
         pub fn ahb_hs_div_config_frequency(config: AhbHsDivConfig) -> u32 {
             (hp_root_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn ahb_hs_div_frequency() -> u32 {
             AHB_HS_DIV_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3821,6 +4362,7 @@ macro_rules! define_clock_tree_types {
         pub fn ahb_ls_div_config_frequency(config: AhbLsDivConfig) -> u32 {
             (hp_root_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn ahb_ls_div_frequency() -> u32 {
             AHB_LS_DIV_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3853,6 +4395,7 @@ macro_rules! define_clock_tree_types {
         pub fn apb_clk_config_frequency(config: ApbClkConfig) -> u32 {
             (ahb_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn apb_clk_frequency() -> u32 {
             APB_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3880,6 +4423,7 @@ macro_rules! define_clock_tree_types {
         pub fn mspi_fast_hs_clk_config_frequency(config: MspiFastHsClkConfig) -> u32 {
             (hp_root_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn mspi_fast_hs_clk_frequency() -> u32 {
             MSPI_FAST_HS_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3907,6 +4451,7 @@ macro_rules! define_clock_tree_types {
         pub fn mspi_fast_ls_clk_config_frequency(config: MspiFastLsClkConfig) -> u32 {
             (hp_root_clk_frequency() / (config.divisor() + 1))
         }
+        #[inline(always)]
         pub fn mspi_fast_ls_clk_frequency() -> u32 {
             MSPI_FAST_LS_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -3929,6 +4474,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f48m_frequency() -> u32 {
             48000000
         }
@@ -3951,6 +4497,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f80m_frequency() -> u32 {
             80000000
         }
@@ -3973,6 +4520,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f160m_frequency() -> u32 {
             160000000
         }
@@ -3995,6 +4543,7 @@ macro_rules! define_clock_tree_types {
                 release_pll_clk(clocks);
             }
         }
+        #[inline(always)]
         pub fn pll_f240m_frequency() -> u32 {
             240000000
         }
@@ -4035,6 +4584,7 @@ macro_rules! define_clock_tree_types {
                 IomuxFunctionClockConfig::XtalClk => xtal_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn iomux_function_clock_frequency() -> u32 {
             IOMUX_FUNCTION_CLOCK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -4095,6 +4645,7 @@ macro_rules! define_clock_tree_types {
                 LedcSclkConfig::XtalClk => xtal_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn ledc_sclk_frequency() -> u32 {
             LEDC_SCLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -4111,6 +4662,7 @@ macro_rules! define_clock_tree_types {
             enable_xtal_d2_clk_impl(clocks, false);
             release_xtal_clk(clocks);
         }
+        #[inline(always)]
         pub fn xtal_d2_clk_frequency() -> u32 {
             (xtal_clk_frequency() / 2)
         }
@@ -4166,6 +4718,7 @@ macro_rules! define_clock_tree_types {
                 LpFastClkConfig::XtalD2Clk => xtal_d2_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn lp_fast_clk_frequency() -> u32 {
             LP_FAST_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -4222,6 +4775,7 @@ macro_rules! define_clock_tree_types {
                 LpSlowClkConfig::OscSlow => osc_slow_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn lp_slow_clk_frequency() -> u32 {
             LP_SLOW_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -4238,6 +4792,7 @@ macro_rules! define_clock_tree_types {
             enable_ble_lp_xtal_clk_impl(clocks, false);
             release_xtal_clk(clocks);
         }
+        #[inline(always)]
         pub fn ble_lp_xtal_clk_frequency() -> u32 {
             100000
         }
@@ -4254,6 +4809,7 @@ macro_rules! define_clock_tree_types {
             enable_ble_lp_rc_slow_clk_impl(clocks, false);
             release_rc_slow_clk(clocks);
         }
+        #[inline(always)]
         pub fn ble_lp_rc_slow_clk_frequency() -> u32 {
             (rc_slow_clk_frequency() / 5)
         }
@@ -4319,6 +4875,7 @@ macro_rules! define_clock_tree_types {
                 BleLpClkConfig::Xtal32k => xtal32k_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn ble_lp_clk_frequency() -> u32 {
             BLE_LP_CLK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -4391,6 +4948,7 @@ macro_rules! define_clock_tree_types {
                 TimgCalibrationClockConfig::Xtal32kClk => xtal32k_clk_frequency(),
             }
         }
+        #[inline(always)]
         pub fn timg_calibration_clock_frequency() -> u32 {
             TIMG_CALIBRATION_CLOCK_FREQ_CACHE.load(::core::sync::atomic::Ordering::Acquire)
         }
@@ -4461,6 +5019,7 @@ macro_rules! define_clock_tree_types {
                     AdcFunctionClockConfig::RcFast => rc_fast_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 ADC_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4488,6 +5047,7 @@ macro_rules! define_clock_tree_types {
                     release_iomux_function_clock(clocks);
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 iomux_function_clock_frequency()
             }
@@ -4556,6 +5116,7 @@ macro_rules! define_clock_tree_types {
                     I2cFunctionClockSclk::RcFast => rc_fast_clk_frequency(),
                 } / (config.div_num() + 1))
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 I2C_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4627,6 +5188,7 @@ macro_rules! define_clock_tree_types {
                     / (((config.div_num() * config.div_a()) + config.div_b()) as u64))
                     as u32
             }
+            #[inline(always)]
             pub fn tx_clk_frequency(self) -> u32 {
                 I2S_TX_CLK_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
@@ -4696,6 +5258,7 @@ macro_rules! define_clock_tree_types {
                     / (((config.div_num() * config.div_a()) + config.div_b()) as u64))
                     as u32
             }
+            #[inline(always)]
             pub fn rx_clk_frequency(self) -> u32 {
                 I2S_RX_CLK_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
@@ -4759,6 +5322,7 @@ macro_rules! define_clock_tree_types {
                     I2sMclkOutConfig::Rx => self.rx_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn mclk_out_frequency(self) -> u32 {
                 I2S_MCLK_OUT_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
@@ -4831,6 +5395,7 @@ macro_rules! define_clock_tree_types {
                     McpwmFunctionClockConfig::XtalClk => xtal_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 MCPWM_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4896,6 +5461,7 @@ macro_rules! define_clock_tree_types {
                     ParlIoClkConfig::PllF240m => pll_f240m_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn rx_clock_frequency(self) -> u32 {
                 PARL_IO_RX_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4959,6 +5525,7 @@ macro_rules! define_clock_tree_types {
                     ParlIoClkConfig::PllF240m => pll_f240m_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn tx_clock_frequency(self) -> u32 {
                 PARL_IO_TX_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -4988,6 +5555,7 @@ macro_rules! define_clock_tree_types {
                     release_apb_clk(clocks);
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 apb_clk_frequency()
             }
@@ -5052,6 +5620,7 @@ macro_rules! define_clock_tree_types {
                     RmtSclkConfig::XtalClk => xtal_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn sclk_frequency(self) -> u32 {
                 RMT_SCLK_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
@@ -5125,6 +5694,7 @@ macro_rules! define_clock_tree_types {
                     SpiFunctionClockConfig::RcFast => rc_fast_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 SPI_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -5199,6 +5769,7 @@ macro_rules! define_clock_tree_types {
                     TimgFunctionClockConfig::PllF80m => pll_f80m_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 TIMG_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -5264,6 +5835,7 @@ macro_rules! define_clock_tree_types {
                     TimgWdtClockConfig::RcFastClk => rc_fast_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn wdt_clock_frequency(self) -> u32 {
                 TIMG_WDT_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -5309,7 +5881,6 @@ macro_rules! define_clock_tree_types {
                     &mut clocks.uart_function_clock_refcount[self as usize],
                 ) {
                     trace!("Enabling {:?}::FUNCTION_CLOCK", self);
-                    crate::rtc_cntl::WakeLock::acquire();
                     match unwrap!(clocks.uart_function_clock[self as usize]).sclk {
                         UartFunctionClockSclk::PllF80m => request_pll_f80m(clocks),
                         UartFunctionClockSclk::RcFast => request_rc_fast_clk(clocks),
@@ -5324,7 +5895,6 @@ macro_rules! define_clock_tree_types {
                     &mut clocks.uart_function_clock_refcount[self as usize],
                 ) {
                     trace!("Disabling {:?}::FUNCTION_CLOCK", self);
-                    crate::rtc_cntl::WakeLock::release();
                     self.enable_function_clock_impl(clocks, false);
                     match unwrap!(clocks.uart_function_clock[self as usize]).sclk {
                         UartFunctionClockSclk::PllF80m => release_pll_f80m(clocks),
@@ -5340,6 +5910,7 @@ macro_rules! define_clock_tree_types {
                     UartFunctionClockSclk::Xtal => xtal_clk_frequency(),
                 } / (config.div_num() + 1))
             }
+            #[inline(always)]
             pub fn function_clock_frequency(self) -> u32 {
                 UART_FUNCTION_CLOCK_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -5393,6 +5964,7 @@ macro_rules! define_clock_tree_types {
                 ((self.function_clock_frequency() * 16)
                     / ((config.integral() * 16) + config.fractional()))
             }
+            #[inline(always)]
             pub fn baud_rate_generator_frequency(self) -> u32 {
                 UART_BAUD_RATE_GENERATOR_FREQ_CACHE[self as usize]
                     .load(::core::sync::atomic::Ordering::Acquire)
@@ -5448,6 +6020,7 @@ macro_rules! define_clock_tree_types {
                     TsensSclkConfig::Xtal => xtal_clk_frequency(),
                 }
             }
+            #[inline(always)]
             pub fn sclk_frequency(self) -> u32 {
                 TSENS_SCLK_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
             }
@@ -6010,7 +6583,9 @@ macro_rules! implement_peripheral_clocks {
                 Self::ApbSarAdc,
                 Self::Systimer,
                 Self::Timg0,
+                #[cfg(keep_uart0_enabled)]
                 Self::Uart0,
+                #[cfg(keep_usb_serial_jtag_enabled)]
                 Self::UsbDevice,
             ];
             const COUNT: usize = Self::ALL.len();
@@ -6385,12 +6960,6 @@ macro_rules! memory_range {
     (size as str, "DRAM") => {
         "524288"
     };
-    ("DRAM2_UNINIT") => {
-        0x4086E610..0x4087E610
-    };
-    (size as str, "DRAM2_UNINIT") => {
-        "65536"
-    };
     ("IROM") => {
         0x42000000..0x43000000
     };
@@ -6411,23 +6980,25 @@ macro_rules! memory_range {
 ///
 /// This macro has one option for its "Individual matcher" case:
 ///
-/// Syntax: `($id:literal, $instance:ident, $sys:ident, $scl:ident, $sda:ident)`
+/// Syntax: `($id:literal, $instance:ident, $sys:ident, $interrupt:ident, $scl:ident, $sda:ident)`
 ///
 /// Macro fragments:
 /// - `$id`: the index of the I2C instance
 /// - `$instance`: the name of the I2C instance
 /// - `$sys`: the name of the instance as it is in the `esp_hal::system::Peripheral` enum.
+/// - `$interrupt`: the name of the instance's interrupt in the `esp_hal::peripherals::Interrupt`
+///   enum.
 /// - `$scl`, `$sda`: peripheral signal names.
 ///
-/// Example data: `(0, I2C0, I2cExt0, I2CEXT0_SCL, I2CEXT0_SDA)`
+/// Example data: `(0, I2C0, I2cExt0, I2C_EXT0, I2CEXT0_SCL, I2CEXT0_SDA)`
 #[macro_export]
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! for_each_i2c_master {
     ($($pattern:tt => $code:tt;)*) => {
         macro_rules! _for_each_inner_i2c_master { $(($pattern) => $code;)* ($other : tt)
-        => {} } _for_each_inner_i2c_master!((0, I2C0, I2cExt0, I2CEXT0_SCL,
-        I2CEXT0_SDA)); _for_each_inner_i2c_master!((all(0, I2C0, I2cExt0, I2CEXT0_SCL,
-        I2CEXT0_SDA)));
+        => {} } _for_each_inner_i2c_master!((0, I2C0, I2cExt0, I2C_EXT0, I2CEXT0_SCL,
+        I2CEXT0_SDA)); _for_each_inner_i2c_master!((all(0, I2C0, I2cExt0, I2C_EXT0,
+        I2CEXT0_SCL, I2CEXT0_SDA)));
     };
 }
 /// This macro can be used to generate code for each peripheral instance of the I2S driver.
@@ -6782,12 +7353,93 @@ macro_rules! for_each_peripheral {
         "PCNT0_UNIT2 peripheral singleton"] PCNT0_UNIT2 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc =
         "PCNT0_UNIT3 peripheral singleton"] PCNT0_UNIT3 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "RMT channel 0. Transmit only."]
+        RMT_CH0 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
+        = "RMT channel 1. Transmit only."] RMT_CH1 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "RMT channel 2. Receive only."]
+        RMT_CH2 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
+        = "RMT channel 3. Receive only."] RMT_CH3 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "SDM_CH0 peripheral singleton"]
         SDM_CH0 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
         = "SDM_CH1 peripheral singleton"] SDM_CH1 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "SDM_CH2 peripheral singleton"]
         SDM_CH2 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
         = "SDM_CH3 peripheral singleton"] SDM_CH3 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH0 peripheral singleton"]
+        ETM_CH0 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
+        = "ETM_CH1 peripheral singleton"] ETM_CH1 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH2 peripheral singleton"]
+        ETM_CH2 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
+        = "ETM_CH3 peripheral singleton"] ETM_CH3 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH4 peripheral singleton"]
+        ETM_CH4 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
+        = "ETM_CH5 peripheral singleton"] ETM_CH5 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH6 peripheral singleton"]
+        ETM_CH6 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
+        = "ETM_CH7 peripheral singleton"] ETM_CH7 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH8 peripheral singleton"]
+        ETM_CH8 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
+        = "ETM_CH9 peripheral singleton"] ETM_CH9 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH10 peripheral singleton"]
+        ETM_CH10 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH11 peripheral singleton"] ETM_CH11 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH12 peripheral singleton"]
+        ETM_CH12 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH13 peripheral singleton"] ETM_CH13 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH14 peripheral singleton"]
+        ETM_CH14 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH15 peripheral singleton"] ETM_CH15 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH16 peripheral singleton"]
+        ETM_CH16 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH17 peripheral singleton"] ETM_CH17 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH18 peripheral singleton"]
+        ETM_CH18 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH19 peripheral singleton"] ETM_CH19 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH20 peripheral singleton"]
+        ETM_CH20 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH21 peripheral singleton"] ETM_CH21 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH22 peripheral singleton"]
+        ETM_CH22 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH23 peripheral singleton"] ETM_CH23 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH24 peripheral singleton"]
+        ETM_CH24 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH25 peripheral singleton"] ETM_CH25 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH26 peripheral singleton"]
+        ETM_CH26 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH27 peripheral singleton"] ETM_CH27 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH28 peripheral singleton"]
+        ETM_CH28 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH29 peripheral singleton"] ETM_CH29 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH30 peripheral singleton"]
+        ETM_CH30 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH31 peripheral singleton"] ETM_CH31 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH32 peripheral singleton"]
+        ETM_CH32 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH33 peripheral singleton"] ETM_CH33 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH34 peripheral singleton"]
+        ETM_CH34 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH35 peripheral singleton"] ETM_CH35 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH36 peripheral singleton"]
+        ETM_CH36 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH37 peripheral singleton"] ETM_CH37 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH38 peripheral singleton"]
+        ETM_CH38 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH39 peripheral singleton"] ETM_CH39 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH40 peripheral singleton"]
+        ETM_CH40 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH41 peripheral singleton"] ETM_CH41 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH42 peripheral singleton"]
+        ETM_CH42 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH43 peripheral singleton"] ETM_CH43 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH44 peripheral singleton"]
+        ETM_CH44 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH45 peripheral singleton"] ETM_CH45 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH46 peripheral singleton"]
+        ETM_CH46 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH47 peripheral singleton"] ETM_CH47 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "ETM_CH48 peripheral singleton"]
+        ETM_CH48 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "ETM_CH49 peripheral singleton"] ETM_CH49 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "AES peripheral singleton"] AES
         <= AES(AES : { bind_peri_interrupt, enable_peri_interrupt, disable_peri_interrupt
         }) (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
@@ -6962,10 +7614,64 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((PCNT0_UNIT1(unstable)));
         _for_each_inner_peripheral!((PCNT0_UNIT2(unstable)));
         _for_each_inner_peripheral!((PCNT0_UNIT3(unstable)));
+        _for_each_inner_peripheral!((RMT_CH0(unstable)));
+        _for_each_inner_peripheral!((RMT_CH1(unstable)));
+        _for_each_inner_peripheral!((RMT_CH2(unstable)));
+        _for_each_inner_peripheral!((RMT_CH3(unstable)));
         _for_each_inner_peripheral!((SDM_CH0(unstable)));
         _for_each_inner_peripheral!((SDM_CH1(unstable)));
         _for_each_inner_peripheral!((SDM_CH2(unstable)));
         _for_each_inner_peripheral!((SDM_CH3(unstable)));
+        _for_each_inner_peripheral!((ETM_CH0(unstable)));
+        _for_each_inner_peripheral!((ETM_CH1(unstable)));
+        _for_each_inner_peripheral!((ETM_CH2(unstable)));
+        _for_each_inner_peripheral!((ETM_CH3(unstable)));
+        _for_each_inner_peripheral!((ETM_CH4(unstable)));
+        _for_each_inner_peripheral!((ETM_CH5(unstable)));
+        _for_each_inner_peripheral!((ETM_CH6(unstable)));
+        _for_each_inner_peripheral!((ETM_CH7(unstable)));
+        _for_each_inner_peripheral!((ETM_CH8(unstable)));
+        _for_each_inner_peripheral!((ETM_CH9(unstable)));
+        _for_each_inner_peripheral!((ETM_CH10(unstable)));
+        _for_each_inner_peripheral!((ETM_CH11(unstable)));
+        _for_each_inner_peripheral!((ETM_CH12(unstable)));
+        _for_each_inner_peripheral!((ETM_CH13(unstable)));
+        _for_each_inner_peripheral!((ETM_CH14(unstable)));
+        _for_each_inner_peripheral!((ETM_CH15(unstable)));
+        _for_each_inner_peripheral!((ETM_CH16(unstable)));
+        _for_each_inner_peripheral!((ETM_CH17(unstable)));
+        _for_each_inner_peripheral!((ETM_CH18(unstable)));
+        _for_each_inner_peripheral!((ETM_CH19(unstable)));
+        _for_each_inner_peripheral!((ETM_CH20(unstable)));
+        _for_each_inner_peripheral!((ETM_CH21(unstable)));
+        _for_each_inner_peripheral!((ETM_CH22(unstable)));
+        _for_each_inner_peripheral!((ETM_CH23(unstable)));
+        _for_each_inner_peripheral!((ETM_CH24(unstable)));
+        _for_each_inner_peripheral!((ETM_CH25(unstable)));
+        _for_each_inner_peripheral!((ETM_CH26(unstable)));
+        _for_each_inner_peripheral!((ETM_CH27(unstable)));
+        _for_each_inner_peripheral!((ETM_CH28(unstable)));
+        _for_each_inner_peripheral!((ETM_CH29(unstable)));
+        _for_each_inner_peripheral!((ETM_CH30(unstable)));
+        _for_each_inner_peripheral!((ETM_CH31(unstable)));
+        _for_each_inner_peripheral!((ETM_CH32(unstable)));
+        _for_each_inner_peripheral!((ETM_CH33(unstable)));
+        _for_each_inner_peripheral!((ETM_CH34(unstable)));
+        _for_each_inner_peripheral!((ETM_CH35(unstable)));
+        _for_each_inner_peripheral!((ETM_CH36(unstable)));
+        _for_each_inner_peripheral!((ETM_CH37(unstable)));
+        _for_each_inner_peripheral!((ETM_CH38(unstable)));
+        _for_each_inner_peripheral!((ETM_CH39(unstable)));
+        _for_each_inner_peripheral!((ETM_CH40(unstable)));
+        _for_each_inner_peripheral!((ETM_CH41(unstable)));
+        _for_each_inner_peripheral!((ETM_CH42(unstable)));
+        _for_each_inner_peripheral!((ETM_CH43(unstable)));
+        _for_each_inner_peripheral!((ETM_CH44(unstable)));
+        _for_each_inner_peripheral!((ETM_CH45(unstable)));
+        _for_each_inner_peripheral!((ETM_CH46(unstable)));
+        _for_each_inner_peripheral!((ETM_CH47(unstable)));
+        _for_each_inner_peripheral!((ETM_CH48(unstable)));
+        _for_each_inner_peripheral!((ETM_CH49(unstable)));
         _for_each_inner_peripheral!((AES(unstable)));
         _for_each_inner_peripheral!((APB_SARADC(unstable)));
         _for_each_inner_peripheral!((ASSIST_DEBUG(unstable)));
@@ -7193,12 +7899,77 @@ macro_rules! for_each_peripheral {
         (unstable)), (@ peri_type #[doc = "PCNT0_UNIT2 peripheral singleton"] PCNT0_UNIT2
         <= virtual() (unstable)), (@ peri_type #[doc =
         "PCNT0_UNIT3 peripheral singleton"] PCNT0_UNIT3 <= virtual() (unstable)), (@
-        peri_type #[doc = "SDM_CH0 peripheral singleton"] SDM_CH0 <= virtual()
-        (unstable)), (@ peri_type #[doc = "SDM_CH1 peripheral singleton"] SDM_CH1 <=
-        virtual() (unstable)), (@ peri_type #[doc = "SDM_CH2 peripheral singleton"]
-        SDM_CH2 <= virtual() (unstable)), (@ peri_type #[doc =
-        "SDM_CH3 peripheral singleton"] SDM_CH3 <= virtual() (unstable)), (@ peri_type
-        #[doc = "AES peripheral singleton"] AES <= AES(AES : { bind_peri_interrupt,
+        peri_type #[doc = "RMT channel 0. Transmit only."] RMT_CH0 <= virtual()
+        (unstable)), (@ peri_type #[doc = "RMT channel 1. Transmit only."] RMT_CH1 <=
+        virtual() (unstable)), (@ peri_type #[doc = "RMT channel 2. Receive only."]
+        RMT_CH2 <= virtual() (unstable)), (@ peri_type #[doc =
+        "RMT channel 3. Receive only."] RMT_CH3 <= virtual() (unstable)), (@ peri_type
+        #[doc = "SDM_CH0 peripheral singleton"] SDM_CH0 <= virtual() (unstable)), (@
+        peri_type #[doc = "SDM_CH1 peripheral singleton"] SDM_CH1 <= virtual()
+        (unstable)), (@ peri_type #[doc = "SDM_CH2 peripheral singleton"] SDM_CH2 <=
+        virtual() (unstable)), (@ peri_type #[doc = "SDM_CH3 peripheral singleton"]
+        SDM_CH3 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH0 peripheral singleton"] ETM_CH0 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH1 peripheral singleton"] ETM_CH1 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH2 peripheral singleton"] ETM_CH2 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH3 peripheral singleton"] ETM_CH3 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH4 peripheral singleton"]
+        ETM_CH4 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH5 peripheral singleton"] ETM_CH5 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH6 peripheral singleton"] ETM_CH6 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH7 peripheral singleton"] ETM_CH7 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH8 peripheral singleton"] ETM_CH8 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH9 peripheral singleton"]
+        ETM_CH9 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH10 peripheral singleton"] ETM_CH10 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH11 peripheral singleton"] ETM_CH11 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH12 peripheral singleton"] ETM_CH12 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH13 peripheral singleton"] ETM_CH13 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH14 peripheral singleton"]
+        ETM_CH14 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH15 peripheral singleton"] ETM_CH15 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH16 peripheral singleton"] ETM_CH16 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH17 peripheral singleton"] ETM_CH17 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH18 peripheral singleton"] ETM_CH18 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH19 peripheral singleton"]
+        ETM_CH19 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH20 peripheral singleton"] ETM_CH20 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH21 peripheral singleton"] ETM_CH21 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH22 peripheral singleton"] ETM_CH22 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH23 peripheral singleton"] ETM_CH23 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH24 peripheral singleton"]
+        ETM_CH24 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH25 peripheral singleton"] ETM_CH25 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH26 peripheral singleton"] ETM_CH26 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH27 peripheral singleton"] ETM_CH27 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH28 peripheral singleton"] ETM_CH28 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH29 peripheral singleton"]
+        ETM_CH29 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH30 peripheral singleton"] ETM_CH30 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH31 peripheral singleton"] ETM_CH31 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH32 peripheral singleton"] ETM_CH32 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH33 peripheral singleton"] ETM_CH33 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH34 peripheral singleton"]
+        ETM_CH34 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH35 peripheral singleton"] ETM_CH35 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH36 peripheral singleton"] ETM_CH36 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH37 peripheral singleton"] ETM_CH37 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH38 peripheral singleton"] ETM_CH38 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH39 peripheral singleton"]
+        ETM_CH39 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH40 peripheral singleton"] ETM_CH40 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH41 peripheral singleton"] ETM_CH41 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH42 peripheral singleton"] ETM_CH42 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH43 peripheral singleton"] ETM_CH43 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH44 peripheral singleton"]
+        ETM_CH44 <= virtual() (unstable)), (@ peri_type #[doc =
+        "ETM_CH45 peripheral singleton"] ETM_CH45 <= virtual() (unstable)), (@ peri_type
+        #[doc = "ETM_CH46 peripheral singleton"] ETM_CH46 <= virtual() (unstable)), (@
+        peri_type #[doc = "ETM_CH47 peripheral singleton"] ETM_CH47 <= virtual()
+        (unstable)), (@ peri_type #[doc = "ETM_CH48 peripheral singleton"] ETM_CH48 <=
+        virtual() (unstable)), (@ peri_type #[doc = "ETM_CH49 peripheral singleton"]
+        ETM_CH49 <= virtual() (unstable)), (@ peri_type #[doc =
+        "AES peripheral singleton"] AES <= AES(AES : { bind_peri_interrupt,
         enable_peri_interrupt, disable_peri_interrupt }) (unstable)), (@ peri_type #[doc
         = "APB_SARADC peripheral singleton"] APB_SARADC <= APB_SARADC() (unstable)), (@
         peri_type #[doc = "ASSIST_DEBUG peripheral singleton"] ASSIST_DEBUG <=
@@ -7318,8 +8089,26 @@ macro_rules! for_each_peripheral {
         (GPIO23), (GPIO24), (GPIO25), (GPIO26), (GPIO27), (GPIO28), (GPIO29), (GPIO30),
         (DMA_CH0(unstable)), (DMA_CH1(unstable)), (DMA_CH2(unstable)),
         (PCNT0_UNIT0(unstable)), (PCNT0_UNIT1(unstable)), (PCNT0_UNIT2(unstable)),
-        (PCNT0_UNIT3(unstable)), (SDM_CH0(unstable)), (SDM_CH1(unstable)),
-        (SDM_CH2(unstable)), (SDM_CH3(unstable)), (AES(unstable)),
+        (PCNT0_UNIT3(unstable)), (RMT_CH0(unstable)), (RMT_CH1(unstable)),
+        (RMT_CH2(unstable)), (RMT_CH3(unstable)), (SDM_CH0(unstable)),
+        (SDM_CH1(unstable)), (SDM_CH2(unstable)), (SDM_CH3(unstable)),
+        (ETM_CH0(unstable)), (ETM_CH1(unstable)), (ETM_CH2(unstable)),
+        (ETM_CH3(unstable)), (ETM_CH4(unstable)), (ETM_CH5(unstable)),
+        (ETM_CH6(unstable)), (ETM_CH7(unstable)), (ETM_CH8(unstable)),
+        (ETM_CH9(unstable)), (ETM_CH10(unstable)), (ETM_CH11(unstable)),
+        (ETM_CH12(unstable)), (ETM_CH13(unstable)), (ETM_CH14(unstable)),
+        (ETM_CH15(unstable)), (ETM_CH16(unstable)), (ETM_CH17(unstable)),
+        (ETM_CH18(unstable)), (ETM_CH19(unstable)), (ETM_CH20(unstable)),
+        (ETM_CH21(unstable)), (ETM_CH22(unstable)), (ETM_CH23(unstable)),
+        (ETM_CH24(unstable)), (ETM_CH25(unstable)), (ETM_CH26(unstable)),
+        (ETM_CH27(unstable)), (ETM_CH28(unstable)), (ETM_CH29(unstable)),
+        (ETM_CH30(unstable)), (ETM_CH31(unstable)), (ETM_CH32(unstable)),
+        (ETM_CH33(unstable)), (ETM_CH34(unstable)), (ETM_CH35(unstable)),
+        (ETM_CH36(unstable)), (ETM_CH37(unstable)), (ETM_CH38(unstable)),
+        (ETM_CH39(unstable)), (ETM_CH40(unstable)), (ETM_CH41(unstable)),
+        (ETM_CH42(unstable)), (ETM_CH43(unstable)), (ETM_CH44(unstable)),
+        (ETM_CH45(unstable)), (ETM_CH46(unstable)), (ETM_CH47(unstable)),
+        (ETM_CH48(unstable)), (ETM_CH49(unstable)), (AES(unstable)),
         (APB_SARADC(unstable)), (ASSIST_DEBUG(unstable)), (ATOMIC(unstable)),
         (DMA(unstable)), (DS(unstable)), (ECC(unstable)), (EXTMEM(unstable)),
         (GPIO(unstable)), (GPIO_SD(unstable)), (HINF(unstable)), (HMAC(unstable)),
@@ -8139,7 +8928,7 @@ macro_rules! define_lp_functions {
 /// The generated function has the following signature:
 ///
 /// ```rust,ignore
-/// pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO0 {
+/// pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO0 {
 ///     // ...
 /// # unimplemented!()
 /// }
@@ -8151,7 +8940,7 @@ macro_rules! define_lp_functions {
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! define_io_mux_reg {
     () => {
-        pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO {
+        pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO {
             crate::peripherals::IO_MUX::regs().gpio(gpio_num as usize)
         }
     };

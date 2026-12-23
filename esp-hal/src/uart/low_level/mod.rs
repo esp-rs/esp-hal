@@ -691,10 +691,28 @@ impl Info {
         version::change_flow_control(self, sw_flow_ctrl, hw_flow_ctrl);
     }
 
+    /// Whether the FIFO reset bits of this instance leave a FIFO with wrong pointers.
+    ///
+    /// On the ESP32, the FIFO reset bits of `UART1` also reset the FIFO read pointers of
+    /// `UART2`. The FIFO reset bits of `UART2` reset its FIFO write pointers, but not its FIFO
+    /// read pointers.
+    fn has_shared_fifo_reset(&self) -> bool {
+        cfg!(esp32) && !matches!(self.peripheral, crate::system::Peripheral::Uart0)
+    }
+
     pub(super) fn rxfifo_reset(&self) {
         fn rxfifo_rst(reg_block: &RegisterBlock, enable: bool) {
             reg_block.conf0().modify(|_, w| w.rxfifo_rst().bit(enable));
             sync_regs(reg_block);
+        }
+
+        if self.has_shared_fifo_reset() {
+            // Reading every byte moves the read pointer to the write pointer.
+            // See <https://github.com/espressif/esp-idf/blob/ad20ded62a2d67a26e501fdc1905f43ba7ad6c81/components/esp_hal_uart/esp32/include/hal/uart_ll.h#L444-L479>.
+            while self.rx_fifo_count() > 0 {
+                self.read_next_from_fifo();
+            }
+            return;
         }
 
         rxfifo_rst(self.regs(), true);
@@ -705,6 +723,12 @@ impl Info {
         fn txfifo_rst(reg_block: &RegisterBlock, enable: bool) {
             reg_block.conf0().modify(|_, w| w.txfifo_rst().bit(enable));
             sync_regs(reg_block);
+        }
+
+        if self.has_shared_fifo_reset() {
+            // Software cannot remove bytes from the TX FIFO. The transmitter sends the remaining
+            // bytes.
+            return;
         }
 
         txfifo_rst(self.regs(), true);
@@ -834,6 +858,7 @@ impl Info {
         Ok(to_read)
     }
 
+    #[cfg(sleep_driver_supported)]
     fn in_use(&self, clocks: &mut ClockTree) -> bool {
         let clock = self.clock_instance;
         // A console can use UART0 without a driver. The UART0 bus clock stays on, and UART0
@@ -848,27 +873,22 @@ impl Info {
     /// Returns `false` and does nothing if the function clock is off. Without the clock, the
     /// transmitter never stops.
     #[cfg(sleep_driver_supported)]
-    pub(crate) fn suspend_for_sleep(&self) -> bool {
-        ClockTree::with(|clocks| {
-            let used = self.in_use(clocks);
+    pub(crate) fn suspend_for_sleep(&self, clocks: &mut ClockTree) -> bool {
+        let used = self.in_use(clocks);
 
-            if used {
-                version::suspend(self, true);
-                version::wait_for_suspended(self);
-            }
+        if used {
+            version::suspend(self, true);
+            version::wait_for_suspended(self);
+        }
 
-            used
-        })
+        used
     }
 
     #[cfg(sleep_driver_supported)]
-    pub(crate) fn resume_from_sleep(&self) {
-        ClockTree::with(|clocks| {
-            let used = self.in_use(clocks);
-            if used {
-                version::suspend(self, false);
-            }
-        });
+    pub(crate) fn resume_from_sleep(&self, clocks: &mut ClockTree) {
+        if self.in_use(clocks) {
+            version::suspend(self, false);
+        }
     }
 
     /// Lets this instance wake the chip from light sleep.
@@ -913,7 +933,8 @@ fn keep_peripherals_powered(config: &mut crate::rtc_cntl::sleep::WrappedSleepCon
 
 impl PartialEq for Info {
     fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(self.register_block, other.register_block)
+        // SAFETY: `register_block` points at an immutable register block.
+        unsafe { *self.register_block == *other.register_block }
     }
 }
 
@@ -939,7 +960,7 @@ macro_rules! impl_instance {
                 };
 
                 static PERIPHERAL: Info = Info {
-                    register_block: crate::peripherals::$inst::ptr(),
+                    register_block: crate::peripherals::$inst::regs(),
                     peripheral: crate::system::Peripheral::$peri,
                     clock_instance: clocks::UartInstance::$peri,
                     async_handler: irq_handler,

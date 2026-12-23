@@ -1,4 +1,4 @@
-# Migration Guide from 0.18.0 to {{currentVersion}}
+# Migration Guide from 0.18.0 to 1.0.0-beta.0
 
 ## Wi-Fi
 

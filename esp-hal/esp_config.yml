@@ -31,12 +31,32 @@ options:
     default:
       - value: false
 
+  - name: place-wifi-fast-path-in-flash
+    description: "Places in flash the parts of the Wi-Fi driver libraries that otherwise run from
+      RAM for performance. This leaves more RAM to the application, at the cost of lower Wi-Fi
+      throughput and a higher average current in Wi-Fi power-save mode. On the ESP32, code and
+      data use separate RAM, so this frees only RAM for code."
+    default:
+      - value: false
+    active: "wifi_driver_supported"
+
   - name: spi-address-workaround
     description: "Enables a workaround for the issue where SPI in
       half-duplex mode incorrectly transmits the address on a single line if the
       data buffer is empty."
     default:
       - value: true
+    active: "esp32"
+
+  - name: cache-livelock-workaround
+    description: "Enables a workaround for the cache live lock of ESP32 v3.0 and v3.1 (errata
+      WDT-3.15), which can stop both cores when they use PSRAM. The workaround runs while PSRAM
+      is mapped and the second core runs. It uses the TIMG1 watchdog and CPU interrupt 24, so the
+      application must not use the TIMG1 watchdog."
+    default:
+      - value: true
+        if: "esp32"
+      - value: false
     active: "esp32"
 
   - name: stack-guard-offset
@@ -201,12 +221,10 @@ options:
     active: "esp32p4"
 
   - name: min-chip-revision
-    description: "The minimum chip revision required for the application to run, in format: major * 100 + minor."
+    description: "The minimum chip revision required for the application to run, in format: major * 100 + minor. The default value is the minimum revision supported by esp-hal."
     default:
       - value: 300
-        if: "esp32"
-      - value: 300
-        if: "esp32p4"
+        if: "esp32 || esp32p4"
       - value: 0
 
   - name: use_rwdata_ld_hook
@@ -218,6 +236,13 @@ options:
     description: Include 'rwtext_hook.x'
     default:
       - value: false
+
+  - name: code-in-psram
+    description: "Run `.text` and `.rodata` from PSRAM. Needs esp-hal at opt-level 2 or 3. esp-hal
+      does not encrypt PSRAM."
+    default:
+      - value: false
+    active: "psram_supports_code_in_psram"
 
   - name: clear-crypto-secrets
     description: "Clear secret material (keys, exponents, intermediate results) from
@@ -236,6 +261,18 @@ options:
     default:
       - value: false
     active: "soc_has_clock_node_xtal32k_clk"
+
+  - name: keep-uart0-enabled
+    description: "Keeps UART0 enabled at startup, for output without a driver, such as esp-println."
+    default:
+      - value: true
+
+  - name: keep-usb-serial-jtag-enabled
+    description: "Keeps USB-Serial-JTAG connected at startup. Disable to save power if neither
+      the application nor a debugger uses it."
+    default:
+      - value: true
+    active: "soc_has_usb_device"
 
   - name: enable-pmp
     description: "Protects additional memory regions via Physical Memory Protection (PMP). (Only RISC-V other than ESP32-C2/C3)"

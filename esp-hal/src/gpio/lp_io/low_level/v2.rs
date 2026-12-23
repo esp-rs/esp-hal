@@ -22,8 +22,8 @@ macro_rules! pin_reg {
     (GPIO14) => { RTC_IO::regs().touch_pad(14) };
     (GPIO15) => { RTC_IO::regs().xtal_32p_pad() };
     (GPIO16) => { RTC_IO::regs().xtal_32n_pad() };
-    (GPIO17) => { RTC_IO::regs().pad_dac1() };
-    (GPIO18) => { RTC_IO::regs().pad_dac2() };
+    (GPIO17) => { RTC_IO::regs().pad_dac(0) };
+    (GPIO18) => { RTC_IO::regs().pad_dac(1) };
     (GPIO19) => { RTC_IO::regs().rtc_pad19() };
     (GPIO20) => { RTC_IO::regs().rtc_pad20() };
     (GPIO21) => { RTC_IO::regs().rtc_pad21() };
@@ -180,8 +180,7 @@ pub(crate) fn wakeup_status() -> u32 {
 pub(crate) fn wakeup_enabled_mask() -> u32 {
     let mut mask = 0;
     let mut pads = ALL_PADS;
-    while pads != 0 {
-        let lp = pads.trailing_zeros();
+    while let Some(lp) = pads.lowest_one() {
         pads &= !(1 << lp);
 
         if RTC_IO::regs()

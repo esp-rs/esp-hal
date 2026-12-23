@@ -1,9 +1,6 @@
 # ESP32-S2 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32s2"
@@ -24,10 +21,11 @@ support_status = { status = "partial", issue = 6757 }
 has_crc_le  = true
 has_md5_bsd = true
 
+bootloader_offset = 0x1000
+
 [device.soc]
 memory_map = { ranges = [
     { name = "dram", start = 0x3FFB_0000, end = 0x4000_0000 },
-    { name = "dram2_uninit", start = 0x3FFD_E000, end = 0x4000_0000 },
     { name = "irom", start = 0x4008_0000, end = 0x4080_0000 },
     { name = "drom", start = 0x3F00_0000, end = 0x3F40_0000 },
 ] }
@@ -87,6 +85,8 @@ peripherals = [
     { name = "FLASH", virtual = true },
     { name = "GPIO_DEDICATED", virtual = true },
     { name = "PSRAM", virtual = true },
+    { name = "TOUCH", virtual = true },
+    { name = "TSENS", virtual = true, clock_group = "TSENS" },
     { name = "ULP_RISCV_CORE", virtual = true },
     { name = "FROM_CPU_INTR0", virtual = true },
     { name = "FROM_CPU_INTR1", virtual = true },
@@ -128,6 +128,10 @@ resolution = 8
 [device.dma]
 support_status = "partial"
 ext_mem_configurable_block_size = true
+# With 64 B blocks, the DMA moves only the first 32 bytes of each block. With 32 B blocks, a
+# full-duplex SPI transfer with both buffers in PSRAM loses data after a transfer that used a
+# larger block. ESP-IDF uses only 16 B blocks.
+psram_max_burst = 16
 engines = [
     {
         name = "SPI_DMA",
@@ -140,7 +144,7 @@ engines = [
         ],
         channels = [
             { name = "DMA_SPI2", pac = "SPI2", interrupt = "SPI2_DMA", compatible_with = ["SPI2"] },
-            { name = "DMA_SPI3", pac = "SPI3", interrupt = "SPI3_DMA", compatible_with = ["SPI3"] },
+            { name = "DMA_SPI3", pac = "SPI3", interrupt = "SPI3_DMA", compatible_with = ["SPI3"], can_access_psram = false },
         ]
     },
     {
@@ -317,7 +321,8 @@ support_status = { status = "not_supported", issue = 5374 }
 support_status = "not_supported"
 
 [device.touch]
-support_status = { status = "not_supported", issue = 1905 }
+support_status = { status = "partial", issue = 6780 }
+version = 2
 
 [device.ds]
 support_status = { status = "not_supported", issue = 884 }
@@ -407,18 +412,21 @@ support_status = { status = "partial", issue = 6781 }
 [device.usb_otg]
 support_status = { status = "partial", issue = 6785 }
 fifo_depth_words = 256
+tx_fifo_count = 5
 
 ## Miscellaneous
 [device.io_mux]
 support_status = { status = "partial", issue = 6758 }
 [device.psram]
 support_status = { status = "partial", issue = 6773 }
+driver = "xtensa"
 extmem_origin = 0x3f500000
 # octal_spi = true
 
 [device.systimer]
 [device.temp_sensor]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6778 }
+register_block = "sens"
 [device.ulp_fsm]
 support_status = { status = "not_supported", issue = 376 }
 [device.ulp_riscv]

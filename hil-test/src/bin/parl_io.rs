@@ -109,6 +109,7 @@ mod tests {
     #[init]
     fn init() -> Context {
         let peripherals = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(peripherals);
 
         let dma_channel = dma_channel!(peripherals);
 
@@ -589,17 +590,6 @@ mod tests {
         let mut dma_rx_buf = dma_rx_buffer!(BUFFER_SIZE).unwrap();
         let mut dma_tx_buf = dma_tx_buffer!(BUFFER_SIZE).unwrap();
 
-        // Without DMA burst, the ESP32-C6 RX DMA falls behind 16 lines at 20 MHz while TX DMA
-        // runs. The RX FIFO then overwrites unread samples and sets no overflow flag.
-        let burst = cfg_select! {
-            dma_can_access_psram => {
-                esp_hal::dma::BurstConfig::from(esp_hal::dma::InternalBurstConfig::Enabled)
-            }
-            _ => esp_hal::dma::BurstConfig::Enabled,
-        };
-        dma_rx_buf.set_burst_config(burst).unwrap();
-        dma_tx_buf.set_burst_config(burst).unwrap();
-
         let (clock_rx, clock_tx) = unsafe { ctx.clock_pin.split() };
         let (valid_rx, valid_tx) = unsafe { ctx.valid_pin.split() };
         let [
@@ -640,7 +630,8 @@ mod tests {
 
         // RX times out with 16 lines at `MAX_CLK_RATE`.
         // With `BitPackOrder::Lsb`, RX swaps each pair of 16-bit samples.
-        let pio_tx = pio
+        #[cfg_attr(not(parl_io_dma_engine = "AHB_GDMA"), allow(unused_mut))]
+        let mut pio_tx = pio
             .tx
             .with_config(
                 tx_pins,
@@ -651,7 +642,8 @@ mod tests {
                     .with_bit_order(BitPackOrder::Msb),
             )
             .unwrap();
-        let pio_rx = pio
+        #[cfg_attr(not(parl_io_dma_engine = "AHB_GDMA"), allow(unused_mut))]
+        let mut pio_rx = pio
             .rx
             .with_config(
                 rx_pins,
@@ -661,6 +653,18 @@ mod tests {
                     .with_bit_order(BitPackOrder::Msb),
             )
             .unwrap();
+
+        // Without DMA burst, the ESP32-C6 RX DMA falls behind 16 lines at 20 MHz while TX DMA
+        // runs. The RX FIFO then overwrites unread samples and sets no overflow flag. AXI GDMA
+        // always bursts.
+        #[cfg(parl_io_dma_engine = "AHB_GDMA")]
+        {
+            use esp_hal::parl_io::{DmaConfig, DmaInternalBurst};
+
+            let config = DmaConfig::default().with_internal_burst(DmaInternalBurst::Enabled);
+            pio_tx.apply_dma_config(&config).unwrap();
+            pio_rx.apply_dma_config(&config).unwrap();
+        }
 
         for (i, b) in dma_tx_buf.as_mut_slice().iter_mut().enumerate() {
             *b = i as u8;
@@ -742,6 +746,7 @@ mod tx {
     #[init]
     fn init() -> Context {
         let peripherals = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(peripherals);
 
         let (clock, _) = hil_test::common_test_pins!(peripherals);
         let valid = hil_test::unconnected_pin!(peripherals);
@@ -850,14 +855,20 @@ mod tx {
         // Count the clock edges in a window after the start of the transfer.
         let start = Instant::now();
         while start.elapsed() < Duration::from_micros(200) {}
-        clock_unit.clear();
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_micros(1000) {}
-        let edges = clock_unit.value() as u64;
-        let elapsed = start.elapsed().as_micros();
+        // The first window runs code that is not in the cache yet. On the H4 the stall between
+        // `clear` and `Instant::now()` adds about 1% of edges outside the timed window, so only
+        // the second window counts.
+        let mut khz = 0;
+        for _ in 0..2 {
+            clock_unit.clear();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_micros(1000) {}
+            let edges = clock_unit.value() as u64;
+            let elapsed = start.elapsed().as_micros();
+            khz = edges * 1000 / elapsed;
+        }
         _ = xfer.wait();
 
-        let khz = edges * 1000 / elapsed;
         info!("clock frequency: {} kHz", khz);
         assert!((15840..=16160).contains(&khz), "clock is {} kHz", khz);
     }
@@ -972,6 +983,7 @@ mod async_tx {
     #[init]
     async fn init() -> Context {
         let peripherals = esp_hal::init(esp_hal::Config::default());
+        hil_test::init_logger!(peripherals);
 
         let (clock, _) = hil_test::common_test_pins!(peripherals);
         let valid = hil_test::unconnected_pin!(peripherals);

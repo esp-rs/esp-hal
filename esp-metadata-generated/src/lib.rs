@@ -113,6 +113,8 @@ include!("_generated_esp32c6.rs");
 include!("_generated_esp32c61.rs");
 #[cfg(feature = "esp32h2")]
 include!("_generated_esp32h2.rs");
+#[cfg(feature = "esp32h21")]
+include!("_generated_esp32h21.rs");
 #[cfg(feature = "esp32h4")]
 include!("_generated_esp32h4.rs");
 #[cfg(feature = "esp32p4")]
@@ -125,3 +127,7 @@ include!("_generated_esp32s3.rs");
 include!("_generated_esp32s31.rs");
 #[cfg(any(feature = "build-script", docsrs))]
 include!("_build_script_utils.rs");
+#[cfg(feature = "build-script")]
+mod linker_scripts;
+#[cfg(feature = "build-script")]
+pub use linker_scripts::LinkerScriptRenderer;

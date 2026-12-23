@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v0.9.0] - 2026-12-07
+
+### Changed
+
+- MSRV is now 1.100.0. (#6864)
+
+### Fixed
+
+- Resolved a runtime panic in `esp-config` due to a type mismatch in the `clap` value parser for the `--chip` argument. (#6427)
+
 ## [v0.8.0] - 2026-08-24
 
 ### Changed
@@ -91,4 +101,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.6.1]: https://github.com/esp-rs/esp-hal/compare/esp-config-v0.6.0...esp-config-v0.6.1
 [v0.7.0]: https://github.com/esp-rs/esp-hal/compare/esp-config-v0.6.1...esp-config-v0.7.0
 [v0.8.0]: https://github.com/esp-rs/esp-hal/compare/esp-config-v0.7.0...esp-config-v0.8.0
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-config-v0.8.0...HEAD
+[v0.9.0]: https://github.com/esp-rs/esp-hal/compare/esp-config-v0.8.0...esp-config-v0.9.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-config-v0.9.0...HEAD

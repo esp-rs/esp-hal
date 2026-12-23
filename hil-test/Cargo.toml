@@ -19,6 +19,10 @@ name              = "alloc_psram"
 harness           = false
 
 [[bin]]
+name              = "code_in_psram"
+harness           = false
+
+[[bin]]
 name              = "crypto"
 harness           = false
 
@@ -34,6 +38,11 @@ required-features = ["esp-alloc"]
 
 [[bin]]
 name              = "ieee802154"
+harness           = false
+required-features = ["esp-alloc"]
+
+[[bin]]
+name              = "wifi_ieee802154"
 harness           = false
 required-features = ["esp-alloc"]
 
@@ -93,6 +102,16 @@ harness           = false
 required-features = ["unstable"]
 
 [[bin]]
+name              = "sleep_deep"
+harness           = false
+required-features = ["unstable", "serial-test"]
+
+[[bin]]
+name              = "sleep_light"
+harness           = false
+required-features = ["unstable", "serial-test"]
+
+[[bin]]
 name              = "spi"
 harness           = false
 
@@ -104,8 +123,13 @@ harness           = false
 name              = "uart"
 harness           = false
 
+[[bin]]
+name              = "usb_serial_jtag"
+harness           = false
+
 [dependencies]
 allocator-api2    = { version = "0.3.0", default-features = false, features = ["alloc"] }
+bytemuck           = { version = "1.24", features = ["derive"] }
 critical-section   = "1"
 defmt              = "1.1"
 rtt-target         = { version = "0.6.2", features = ["defmt"], optional = true }
@@ -121,8 +145,10 @@ embedded-can       = "0.4.1"
 embedded-hal-async = "1.0.0"
 esp-alloc          = { path = "../esp-alloc", optional = true }
 esp-bootloader-esp-idf = { path = "../esp-bootloader-esp-idf" }
-esp-hal            = { path = "../esp-hal" }
+# The shared test setup disables the watchdogs through unstable register access.
+esp-hal            = { path = "../esp-hal", features = ["unstable"] }
 esp-metadata-generated = { path = "../esp-metadata-generated" }
+esp-log       = { path = "../esp-log", default-features = false, features = ["defmt"], optional = true }
 esp-rtos           = { path = "../esp-rtos", optional = true }
 esp-sync           = { path = "../esp-sync" }
 esp-radio          = { path = "../esp-radio", optional = true }
@@ -140,6 +166,7 @@ trouble-host = { version = "0.8.0", features = [
 aes-gcm             = { version = "0.11", default-features = false, features = ["aes"] }
 primeorder          = { version = "0.13.0", default-features = false }
 crypto-bigint       = { version = "0.7.5", default-features = false }
+ctr                 = "0.10.1"
 digest              = { version = "0.11", default-features = false }
 elliptic-curve      = { version = "0.13.8", default-features = false, features = ["sec1"] }
 embedded-test       = { version = "0.7.1", default-features = false, features = ["embassy-010", "external-executor", "semihosting"] }
@@ -172,19 +199,27 @@ xtensa-lx-rt = { path = "../xtensa-lx-rt" }
 esp-metadata-generated = { path = "../esp-metadata-generated", features = ["build-script"] }
 
 [features]
-default = []
-unstable = ["esp-hal/unstable"]
+default = ["log-serial"]
+unstable = ["esp-hal/unstable", "esp-bootloader-esp-idf/unstable-hal"]
 esp-rtos = ["dep:esp-rtos"]
 
-# Add the `embedded-test/defmt` feature for more verbose testing
-defmt = ["dep:rtt-target", "embedded-test/defmt", "esp-hal/defmt", "esp-rtos?/defmt", "esp-radio?/defmt", "esp-radio-rtos-driver?/defmt"]
+# Logs on the serial port of the probe. Only tests that enable `unstable` log.
+log-serial = ["dep:esp-log", "defmt"]
+# Logs over RTT, for the tests that use UART0 or the USB-Serial-JTAG port. Disable `log-serial`.
+log-rtt = ["dep:rtt-target", "defmt"]
+# Reports the result on UART0 for the serial test runner of xtask, instead of through probe-rs.
+serial-test = ["log-serial"]
+# Enabled by `log-serial` and `log-rtt`.
+defmt = ["embedded-test/defmt", "esp-hal/defmt", "esp-rtos?/defmt", "esp-radio?/defmt", "esp-radio-rtos-driver?/defmt"]
 esp-radio = ["dep:esp-radio", "dep:esp-rtos", "dep:esp-radio-rtos-driver", "esp-rtos/esp-radio"]
 esp-radio-unstable = ["esp-radio/unstable"]
+esp-radio-bredr = ["esp-radio/bredr"]
 embassy = ["dep:esp-rtos", "esp-rtos/embassy"]
 rtos-radio-driver = ["dep:esp-rtos", "esp-rtos/esp-radio", "dep:esp-radio-rtos-driver"]
 
 # Device support (required!):
 esp32 = [
+    "esp-log?/esp32",
     "embedded-test/xtensa-semihosting",
     "esp-hal/esp32",
     "esp-alloc?/esp32",
@@ -194,6 +229,7 @@ esp32 = [
     "esp-rtos?/esp32",
 ]
 esp32c2 = [
+    "esp-log?/esp32c2",
     "esp-hal/esp32c2",
     "esp-alloc?/esp32c2",
     "esp-radio?/esp32c2",
@@ -202,6 +238,7 @@ esp32c2 = [
     "esp-rtos?/esp32c2"
 ]
 esp32c3 = [
+    "esp-log?/esp32c3",
     "esp-hal/esp32c3",
     "esp-alloc?/esp32c3",
     "esp-radio?/esp32c3",
@@ -210,6 +247,7 @@ esp32c3 = [
     "esp-rtos?/esp32c3",
 ]
 esp32c5 = [
+    "esp-log?/esp32c5",
     "esp-hal/esp32c5",
     "esp-alloc?/esp32c5",
     "esp-radio?/esp32c5",
@@ -218,6 +256,7 @@ esp32c5 = [
     "esp-rtos?/esp32c5",
 ]
 esp32c6 = [
+    "esp-log?/esp32c6",
     "esp-hal/esp32c6",
     "esp-alloc?/esp32c6",
     "esp-radio?/esp32c6",
@@ -226,6 +265,7 @@ esp32c6 = [
     "esp-rtos?/esp32c6",
 ]
 esp32c61 = [
+    "esp-log?/esp32c61",
     "esp-hal/esp32c61",
     "esp-alloc?/esp32c61",
     "esp-radio?/esp32c61",
@@ -234,6 +274,7 @@ esp32c61 = [
     "esp-rtos?/esp32c61",
 ]
 esp32h2 = [
+    "esp-log?/esp32h2",
     "esp-hal/esp32h2",
     "esp-alloc?/esp32h2",
     "esp-radio?/esp32h2",
@@ -241,7 +282,16 @@ esp32h2 = [
     "esp-metadata-generated/esp32h2",
     "esp-rtos?/esp32h2",
 ]
+esp32h21 = [
+    "esp-log?/esp32h21",
+    "esp-hal/esp32h21",
+    "esp-alloc?/esp32h21",
+    "esp-bootloader-esp-idf/esp32h21",
+    "esp-metadata-generated/esp32h21",
+    "esp-rtos?/esp32h21",
+]
 esp32h4 = [
+    "esp-log?/esp32h4",
     "esp-hal/esp32h4",
     "esp-alloc?/esp32h4",
     "esp-radio?/esp32h4",
@@ -250,6 +300,7 @@ esp32h4 = [
     "esp-rtos?/esp32h4",
 ]
 esp32p4 = [
+    "esp-log?/esp32p4",
     "esp-hal/esp32p4",
     "esp-alloc?/esp32p4",
     "esp-bootloader-esp-idf/esp32p4",
@@ -257,6 +308,7 @@ esp32p4 = [
     "esp-rtos?/esp32p4",
 ]
 esp32s2 = [
+    "esp-log?/esp32s2",
     "embedded-test/xtensa-semihosting",
     "esp-hal/esp32s2",
     "esp-alloc?/esp32s2",
@@ -266,6 +318,7 @@ esp32s2 = [
     "esp-rtos?/esp32s2"
 ]
 esp32s3 = [
+    "esp-log?/esp32s3",
     "embedded-test/xtensa-semihosting",
     "esp-hal/esp32s3",
     "esp-alloc?/esp32s3",
@@ -275,6 +328,7 @@ esp32s3 = [
     "esp-rtos?/esp32s3",
 ]
 esp32s31 = [
+    "esp-log?/esp32s31",
     "esp-hal/esp32s31",
     "esp-alloc?/esp32s31",
     "esp-radio?/esp32s31",

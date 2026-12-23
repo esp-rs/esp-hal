@@ -55,6 +55,21 @@ fn current_cpu_cycles() -> usize {
 
 static LAST_READ: NonReentrantMutex<usize> = NonReentrantMutex::new(0);
 
+fn read_raw() -> u32 {
+    cfg_select! {
+        rng_is_lp_sys => RNG::regs().rng_data().read().bits(),
+        esp32s31 => RNG::regs().crc_sync_data().read().bits(),
+        _ => RNG::regs().data().read().bits(),
+    }
+}
+
+pub(super) fn read_unthrottled() -> u32 {
+    LAST_READ.with(|last_wait_start| {
+        *last_wait_start = current_cpu_cycles();
+        read_raw()
+    })
+}
+
 fn read_one(wait_cycles: usize) -> u32 {
     loop {
         let random = LAST_READ.with(|last_wait_start| {

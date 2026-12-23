@@ -19,7 +19,8 @@ ready. The work runs in five phases:
 During a release, `main` is frozen and development moves to a temporary `dev`
 branch.
 
-- Freeze `main` by opening and pinning an issue from the `Merge freeze` template.
+- Freeze `main` by opening a new issue for this release, labelling it
+  `merge-freeze`, and pinning it. Do not reuse the issue of an earlier freeze.
   The merge queue then rejects pull requests that target `main`. See
   [Merge Freezes](./CONTRIBUTING.md#merge-freezes) for the mechanics.
 - The freeze covers `main` only. Retarget open, non-blocking pull requests to
@@ -141,14 +142,14 @@ For a stable minor or major release (major version 1 or higher), `post-release`:
 
 - Merge `dev` into `main` in a single merge. Resolve `Cargo.toml` and
   `CHANGELOG.md` conflicts in favor of the released versions.
-- Close the freeze issue to lift the freeze, and delete `dev`.
+- Close and unpin the freeze issue to lift the freeze, and delete `dev`.
 - Backport later fixes by landing them on `main` with the `<pkg>-backport` label.
   The `Backport merged PR` workflow opens the cherry-pick against
   `<pkg>-<major>.<minor>.x`.
 
 ## Post-mortem
 
-Record on the tracking issue before closing it:
+Record on the freeze issue. It is closed by now, but still takes comments:
 
 - whether the release started two weeks out, and where the schedule slipped
 - what broke during testing, and how many pre-releases it took

@@ -1,9 +1,6 @@
 # ESP32-H2 Device Metadata
 #
 # Empty [`device.driver`] tables imply `partial` support status.
-#
-# If you modify a driver support status, run `cargo update-metadata` to
-# update the table in the esp-hal README.
 
 [device]
 name   = "esp32h2"
@@ -25,6 +22,8 @@ has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
 
+bootloader_offset = 0x0
+
 [device.soc]
 cpu_has_csr_pc = true
 cpu_csr_prv_mode = 0xC10
@@ -36,7 +35,6 @@ has_apb_frequency_reduction = true
 
 memory_map = { ranges = [
     { name = "dram", start = 0x4080_0000, end = 0x4085_0000 },
-    { name = "dram2_uninit", start = 0x4083_EFD0, end = 0x4084_FEE0 },
     { name = "irom", start = 0x4200_0000, end = 0x4300_0000 },
     { name = "drom", start = 0x4200_0000, end = 0x4300_0000 },
 ] }
@@ -110,6 +108,7 @@ peripherals = [
     { name = "BT", virtual = true, interrupts = { mac = "BT_MAC", lp_timer = "LP_BLE_TIMER" } },
     { name = "FLASH", virtual = true },
     { name = "GPIO_DEDICATED", virtual = true },
+    { name = "TSENS", virtual = true, clock_group = "TSENS" },
     { name = "FROM_CPU_INTR0", virtual = true },
     { name = "FROM_CPU_INTR1", virtual = true },
     { name = "FROM_CPU_INTR2", virtual = true },
@@ -232,7 +231,11 @@ bus_timeout_is_exponential = true
 has_pd_en = true
 
 [device.i2c_slave]
-support_status = { status = "not_supported", issue = 1909 }
+support_status = { status = "partial", issue = 6761 }
+instances = [
+    { name = "i2c0" },
+    { name = "i2c1" },
+]
 
 [device.interrupts]
 support_status = "partial"
@@ -360,6 +363,7 @@ wakeup_sources = {
 [device.sleep.retention]
 cpu_retention = "software"
 modem_retention = "regdma"
+regdma_list_count = 4
 cpu_retention_frame = "c6_h2"
 supports_top_power_down = true
 
@@ -417,16 +421,22 @@ instances = {
 support_status = { status = "partial", issue = 6781 }
 [device.usb_serial_jtag]
 support_status = { status = "partial", issue = 6787 }
+phy_pads = ["USJ"]
 
 ## Miscellaneous
 [device.etm]
 support_status = { status = "partial", issue = 6756 }
+channel_count = 50
+# {include etm.toml}
 [device.io_mux]
 support_status = { status = "partial", issue = 6758 }
 [device.systimer]
 support_status = { status = "partial", issue = 6777 }
 [device.temp_sensor]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6778 }
+register_block = "apb_saradc"
+# A range change takes up to 1.2 ms to settle.
+min_stabilization_time_us = 1500
 [device.lp_timer]
 
 ## Radio
@@ -440,6 +450,7 @@ support_status = { status = "partial", issue = 6763 }
 requires_fast_cpu = true
 
 [device.phy]
+hw_freq_hop = true
 
 [device.avc]
 support_status = "not_supported"

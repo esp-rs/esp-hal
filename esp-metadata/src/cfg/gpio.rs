@@ -620,7 +620,7 @@ pub(crate) fn generate_gpios(
         });
 
         quote! {
-            pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO0 {
+            pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO0 {
                 let iomux = crate::peripherals::IO_MUX::regs();
                 match gpio_num {
                     #(#iomux_pin_regs)*
@@ -631,7 +631,7 @@ pub(crate) fn generate_gpios(
         }
     } else {
         quote! {
-            pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO {
+            pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO {
                 crate::peripherals::IO_MUX::regs().gpio(gpio_num as usize)
             }
         }
@@ -823,7 +823,7 @@ pub(crate) fn generate_gpios(
         /// The generated function has the following signature:
         ///
         /// ```rust,ignore
-        /// pub(crate) fn io_mux_reg(gpio_num: u8) -> &'static crate::pac::io_mux::GPIO0 {
+        /// pub(crate) fn io_mux_reg(gpio_num: u8) -> crate::pac::io_mux::GPIO0 {
         ///     // ...
         /// # unimplemented!()
         /// }

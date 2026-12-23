@@ -18,7 +18,7 @@ task.
 | Writing an issue | `documentation/CONTRIBUTING.md`, `documentation/REPRODUCERS.md` |
 | Examples | `examples/README.md` |
 | HIL tests | `hil-test/README.md`, `documentation/HIL-GUIDE.md` |
-| Log output from HIL tests (off by default) | `hil-test/README.md`, "Logging in tests" |
+| Log output from HIL tests | `hil-test/README.md`, "Logging in tests" |
 | Build-time configuration (`esp_config.yml`) | `esp-config/README.md` |
 | New chip bring-up | `documentation/CHIP_BRING_UP.md` |
 | Releases | `documentation/RELEASING.md` |
@@ -31,8 +31,8 @@ task.
   `documentation/PULL-REQUESTS.md` and apply it.
 - Never edit a `CHANGELOG.md` file, even though crates ship one. They are updated from PR
   descriptions at the end of the release cycle. Put changelog and migration entries in the PR body.
-- Never edit `esp-metadata-generated/`. Make metadata changes in `esp-metadata/`, run
-  `cargo update-metadata`, and commit both.
+- Never edit `esp-metadata-generated/` (except the hand-written `src/linker_scripts.rs`). Make
+  metadata changes in `esp-metadata/`, run `cargo update-metadata`, and commit both.
 - Library crates never enable `unstable`, they use `requires-unstable`. Features starting with `__`
   are for this repo's crates only, never for examples, tests or users.
 - Xtensa chips (`esp32`, `esp32s2`, `esp32s3`) need the `esp` toolchain. xtask picks it

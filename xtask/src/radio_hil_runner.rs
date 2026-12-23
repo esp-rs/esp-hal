@@ -1,8 +1,6 @@
 use std::{
-    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -54,16 +52,7 @@ pub fn run_radio_test(
             if !spec.binary_path.exists() {
                 bail!("Harness binary not found: {}", spec.binary_path.display());
             }
-            log::info!(
-                "Starting support firmware on harness probe ({harness_probe}): {}",
-                spec.binary_path.display()
-            );
-            let child = spawn_harness_and_wait_until_ready(
-                spec.binary_path,
-                harness_probe,
-                HARNESS_BOOT_TIMEOUT,
-            )?;
-            Some(HarnessGuard { child })
+            Some(start_harness(spec.binary_path, harness_probe)?)
         }
         _ => None,
     };
@@ -125,22 +114,11 @@ pub fn run_radio_test_elf(
         }
     };
 
-    let mut harness_guard = if let (Some(harness_probe), Some(harness_binary_path)) =
-        (harness_probe, harness_binary_path)
-    {
-        log::info!(
-            "Starting support firmware on harness probe ({harness_probe}): {}",
-            harness_binary_path.display()
-        );
-
-        let child = spawn_harness_and_wait_until_ready(
-            harness_binary_path,
-            harness_probe,
-            HARNESS_BOOT_TIMEOUT,
-        )?;
-        Some(HarnessGuard { child })
-    } else {
-        None
+    let mut harness_guard = match (harness_probe, harness_binary_path) {
+        (Some(harness_probe), Some(harness_binary_path)) => {
+            Some(start_harness(harness_binary_path, harness_probe)?)
+        }
+        _ => None,
     };
 
     let mut dut_child = spawn_probe_run("DUT", dut_binary_path, dut_probe, test_filter)?;
@@ -202,19 +180,31 @@ pub fn resolve_release_binary(workspace: &Path, target: &str, artifact_name: &st
 const HARNESS_BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 const HARNESS_READY_MARKER: &str = "[HARNESS-READY]";
 const PROBE_LIST_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(unix)]
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Starts the harness, and starts it once more if that fails. No test has run at that point, and
+/// the USB link of the probe now and then times out while flashing.
+fn start_harness(binary_path: &Path, probe: &str) -> Result<HarnessGuard> {
+    log::info!(
+        "Starting support firmware on harness probe ({probe}): {}",
+        binary_path.display()
+    );
+    let child = spawn_harness_and_wait_until_ready(binary_path, probe).or_else(|error| {
+        log::warn!("{error:#}, retrying once");
+        spawn_harness_and_wait_until_ready(binary_path, probe)
+    })?;
+    Ok(HarnessGuard { child })
+}
 
 /// Spawn `probe-rs run` for the harness, capture its stdout, and block
 /// until the firmware prints a `[HARNESS-READY]` semihosting line (i.e.
 /// flashing is complete and the support firmware is actually running).
-fn spawn_harness_and_wait_until_ready(
-    binary_path: &Path,
-    probe: &str,
-    boot_timeout: Duration,
-) -> Result<Child> {
+fn spawn_harness_and_wait_until_ready(binary_path: &Path, probe: &str) -> Result<Child> {
     log::info!(
         "[HARNESS] probe-rs run --preverify --probe {probe} {} (waiting for {HARNESS_READY_MARKER}, timeout {}s)",
         binary_path.display(),
-        boot_timeout.as_secs(),
+        HARNESS_BOOT_TIMEOUT.as_secs(),
     );
 
     let mut child = Command::new("probe-rs")
@@ -225,49 +215,16 @@ fn spawn_harness_and_wait_until_ready(
         .spawn()
         .map_err(|e| anyhow!("[HARNESS] failed to spawn probe-rs run: {e}"))?;
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| anyhow!("[HARNESS] could not capture probe-rs stdout"))?;
-
-    let (ready_tx, ready_rx) = mpsc::channel::<()>();
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        let mut signaled = false;
-        loop {
-            line.clear();
-            match reader.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    print!("[HARNESS] {line}");
-                    if !signaled && line.contains(HARNESS_READY_MARKER) {
-                        let _ = ready_tx.send(());
-                        signaled = true;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-    });
-
-    match ready_rx.recv_timeout(boot_timeout) {
-        Ok(()) => {
+    match crate::wait_for_line(&mut child, "[HARNESS] ", HARNESS_BOOT_TIMEOUT, |line| {
+        line.contains(HARNESS_READY_MARKER)
+    }) {
+        Ok(_) => {
             log::info!("[HARNESS] firmware booted; starting DUT");
             Ok(child)
         }
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!(
-                "[HARNESS] firmware did not signal readiness within {}s",
-                boot_timeout.as_secs()
-            );
-        }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("[HARNESS] probe-rs exited before firmware signaled readiness");
+        Err(error) => {
+            terminate_child(&mut child, "HARNESS");
+            Err(error.context("[HARNESS] firmware did not signal readiness"))
         }
     }
 }
@@ -322,8 +279,19 @@ fn spawn_probe_run(
         .map_err(|e| anyhow!("[{name}] failed to spawn probe-rs run: {e}"))
 }
 
+/// Stops `child` with SIGTERM, on which probe-rs detaches from the chip and turns its debug module
+/// off, and kills it if it does not exit.
 fn terminate_child(child: &mut Child, name: &str) {
     if child.try_wait().ok().flatten().is_none() {
+        #[cfg(unix)]
+        {
+            // SAFETY: `child` is not reaped yet, so no other process has its PID.
+            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+            let start = Instant::now();
+            while start.elapsed() < STOP_TIMEOUT && child.try_wait().ok().flatten().is_none() {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
         let _ = child.kill();
     }
     let _ = child.wait();

@@ -19,9 +19,6 @@ use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 
 //%if option("defmt")
-//%if !option("probe-rs")
-//+use esp_println as _;
-//%endif
 //+use defmt::info;
 //%if !group_selected("panic-handler")
 //+use defmt::error;
@@ -83,22 +80,52 @@ async fn main(spawner: Spawner) -> ! {
     // generator parameters: {{ generate_parameters }}
 
     //%if option("probe-rs")
+    //%if chip.name == "esp32p4"
+    // The debugger reads RTT from physical memory, past the CPU cache, so the control block and
+    // the buffers must be in uncached memory.
+    //+    let channels = rtt_target::rtt_init! {
+    //+        up: {
+    //+            0: {
+    //+                size: 1024,
     //%if option("defmt")
+    //+                name: "defmt",
+    //%else
+    //+                name: "Terminal",
+    //%endif
+    //+                section: ".uncached.data",
+    //+            }
+    //+        }
+    //+        section_cb: ".uncached.data"
+    //+    };
+    //%if option("defmt")
+    //+    rtt_target::set_defmt_channel(channels.up.0);
+    //%else
+    //+    rtt_target::set_print_channel(channels.up.0);
+    //%endif
+    //%else if option("defmt")
     rtt_target::rtt_init_defmt!();
     //%else
     rtt_target::rtt_init_print!();
     //%endif
-    //%else if option("log")
-    esp_println::logger::init_logger_from_env();
     //%endif
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
+    //%if !option("probe-rs") && (group_selected("log-frontend") || option("esp-backtrace"))
+    //%if chip.soc_has_usb_device
+    // Logs on USB-Serial-JTAG. `esp_log::init_uart!` logs on UART0 instead.
+    esp_log::init_usb!(peripherals);
+    //%else
+    //+    // Logs on UART0's default TX pin.
+    //+    esp_log::init_uart!(peripherals);
+    //%endif
+    //%endif
+
     {{ reserved_gpio_code }}
 
     //%if option("alloc")
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: {{ str(chip.dram2_uninit_size) }});
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
     //%if option("wifi") && option("ble-trouble")
     // COEX needs more RAM - so we've added some more
     esp_alloc::heap_allocator!(size: 64 * 1024);

@@ -131,7 +131,7 @@ cargo xfmt                   # cargo alias for `xtask fmt`
 
 To start the release process, run `cargo xrelease plan` to prepare all crates, or `cargo xrelease plan <a space-separated list of crates>` to release a specific crate and its dependencies.
 
-For example, to release `esp-println`, run `cargo xrelease plan esp-println`.
+For example, to release `esp-alloc`, run `cargo xrelease plan esp-alloc`.
 
 The release is a multi-step process. Each step in the process will tell you what to do next.
 
@@ -219,7 +219,7 @@ single inline tables.
 `clippy-configs`; documentation builds read `doc-config`; semver checks read `semver-config`. If `check-configs` is absent, a single
 default case with no features and no env overrides is used. `CI`, `DEFMT_LOG`, and `ESP_LOG`
 (check only) are always set by xtask and override duplicate keys from metadata. Documentation
-builds and doc-tests always set `RUSTDOCFLAGS` (and `ESP_HAL_DOCTEST` for doc-tests) and override
+builds and doc-tests always set `RUSTDOCFLAGS` and override
 duplicate keys from `doc-config`. Semver checks always set `RUSTDOCFLAGS` and override duplicate
 keys from `semver-config`.
 
@@ -369,6 +369,15 @@ of the package that contains the test or example, not the default features of it
 
 ```
 //% DEFAULT-FEATURES: false
+```
+
+### `//% SERIAL-TEST`
+
+Set to `true` to run a HIL test with espflash over UART instead of probe-rs, and to enable the
+`serial-test` feature of `hil-test`. See [Serial tests](../hil-test/README.md#serial-tests).
+
+```
+//% SERIAL-TEST: true
 ```
 
 ### Working with multiple metadata configurations

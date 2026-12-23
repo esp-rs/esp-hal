@@ -3,7 +3,7 @@ use core::cell::Cell;
 use core::{
     cell::UnsafeCell,
     future::Future,
-    mem::MaybeUninit,
+    mem::{DropGuard, MaybeUninit},
     pin::Pin,
     sync::atomic::{AtomicUsize, Ordering},
     task::{Context, Poll},
@@ -31,7 +31,7 @@ use crate::{
     handler,
     interrupt::InterruptHandler,
     pac::spi2::RegisterBlock,
-    private::{self, DropGuard},
+    private,
     ram,
     spi::{BitOrder, Error, Mode},
     system::PeripheralGuard,
@@ -218,10 +218,9 @@ impl Driver {
 
         crate::soc::clocks::ClockTree::with(|clocks| {
             #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-            self.info.clock_instance.configure_function_clock(
-                clocks,
-                crate::soc::clocks::SpiFunctionClockConfig::default(),
-            );
+            self.info
+                .clock_instance
+                .configure_function_clock(clocks, super::ClockSource::default());
             self.info.clock_instance.request_function_clock(clocks);
 
             self.regs().user().modify(|_, w| {
@@ -473,7 +472,7 @@ impl Driver {
             let _ = self.flush();
         });
         self.flush_async().await;
-        cancel_on_drop.defuse();
+        DropGuard::dismiss(cancel_on_drop);
     }
 
     // Check if the bus is busy and if it is wait for it to be idle
@@ -838,6 +837,8 @@ impl Driver {
             w.usr_miso().set_bit();
             w.usr_mosi().set_bit();
             w.doutdin().set_bit();
+            w.usr_command().clear_bit();
+            w.usr_addr().clear_bit();
             w.usr_dummy().clear_bit();
             w.sio().clear_bit()
         });
@@ -947,7 +948,8 @@ impl Driver {
 
 impl PartialEq for Info {
     fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(self.register_block, other.register_block)
+        // SAFETY: `register_block` points at an immutable register block.
+        unsafe { *self.register_block == *other.register_block }
     }
 }
 
@@ -965,7 +967,7 @@ for_each_spi_master! {
                 }
 
                 static INFO: Info = Info {
-                    register_block: crate::peripherals::$peri::ptr(),
+                    register_block: crate::peripherals::$peri::regs(),
                     peripheral: crate::system::Peripheral::$sys,
                     async_handler: irq_handler,
                     sclk: OutputSignal::$sclk,
@@ -1022,7 +1024,7 @@ impl State {
         reason = "Safety requirements ensure this is okay"
     )]
     pub(super) unsafe fn pins(&self) -> &mut SpiPinGuard {
-        unsafe { (&mut *self.pins.get()).assume_init_mut() }
+        unsafe { self.pins.as_mut_unchecked().assume_init_mut() }
     }
 
     unsafe fn deinit(&self) {

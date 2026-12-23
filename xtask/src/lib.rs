@@ -1,8 +1,10 @@
 use std::{
     collections::HashMap,
     fs,
+    io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
 };
@@ -31,6 +33,7 @@ pub mod git;
 pub mod metadata;
 pub mod pr_changelog;
 pub mod resolve;
+pub mod serial_runner;
 
 /// GitHub repository used for all `gh` CLI calls.
 pub const UPSTREAM_REPO: &str = "esp-rs/esp-hal";
@@ -939,9 +942,13 @@ pub fn run_host_tests(workspace: &Path, package: Package) -> Result<()> {
         let mut cmd = CargoArgsBuilder::default();
         if config.miri {
             log::info!("Running miri host tests for package: {}", package);
-            cmd = cmd.toolchain("nightly").subcommand("miri");
+            cmd = cmd
+                .toolchain("nightly")
+                .subcommand("miri")
+                .subcommand_arg("test");
+        } else {
+            cmd = cmd.subcommand("test");
         }
-        cmd = cmd.subcommand("test");
         for arg in &config.cargo_args {
             cmd = cmd.arg(arg);
         }
@@ -1195,6 +1202,40 @@ pub(crate) fn run_command_with_output_timeout(
     }
 }
 
+/// Prints each stdout line of `child` after `prefix`, and returns the first one that `matches`
+/// accepts. Printing goes on after it.
+pub(crate) fn wait_for_line(
+    child: &mut Child,
+    prefix: &'static str,
+    timeout: Duration,
+    matches: impl Fn(&str) -> bool + Send + 'static,
+) -> Result<String> {
+    let stdout = child.stdout.take().context("The process has no stdout")?;
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut sender = Some(sender);
+        for line in BufReader::new(stdout).split(b'\n') {
+            let Ok(line) = line else {
+                break;
+            };
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end();
+            println!("{prefix}{line}");
+            if matches(line)
+                && let Some(sender) = sender.take()
+            {
+                let _ = sender.send(line.to_string());
+            }
+        }
+    });
+
+    match receiver.recv_timeout(timeout) {
+        Ok(line) => Ok(line),
+        Err(RecvTimeoutError::Timeout) => bail!("No line matched within {} s", timeout.as_secs()),
+        Err(RecvTimeoutError::Disconnected) => bail!("The output ended before a line matched"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -1269,18 +1310,43 @@ mod tests {
         forwarded
     }
 
-    /// Whether the per-chip dependency of `chip` should receive `forwarded_feature`.
-    fn chip_expects_feature(chip: &str, forwarded_feature: &str) -> bool {
-        let symbol = format!("{}_driver_supported", forwarded_feature.replace('-', "_"));
-        if !Chip::all_symbols().contains(&symbol) {
-            return true;
+    /// Features of every package in the dependency graph of `package`, keyed by package name.
+    ///
+    /// Needs network access or a warm cargo cache. Without `--all-features`, `cargo metadata`
+    /// leaves out optional dependencies.
+    fn dependency_features(package: Package) -> BTreeMap<String, BTreeSet<String>> {
+        let output = Command::new(env!("CARGO"))
+            .args([
+                "metadata",
+                "--all-features",
+                "--format-version=1",
+                "--manifest-path",
+            ])
+            .arg(
+                repo_root_for_tests()
+                    .join(package.directory())
+                    .join("Cargo.toml"),
+            )
+            .output()
+            .expect("failed to run `cargo metadata`");
+        assert!(
+            output.status.success(),
+            "`cargo metadata` failed for {package}:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+
+        // Several versions of one package can be in the graph, so merge their features.
+        let mut features = BTreeMap::<String, BTreeSet<String>>::new();
+        for package in metadata["packages"].as_array().unwrap() {
+            features
+                .entry(package["name"].as_str().unwrap().to_owned())
+                .or_default()
+                .extend(package["features"].as_object().unwrap().keys().cloned());
         }
 
-        let chip = chip
-            .parse::<Chip>()
-            .unwrap_or_else(|_| panic!("unknown chip `{chip}`"));
-
-        Config::for_chip(&chip).symbols.contains(&symbol)
+        features
     }
 
     #[test]
@@ -1288,40 +1354,43 @@ mod tests {
         let mut problems = Vec::new();
 
         for package in Package::iter() {
-            let mut toml = package.toml();
-            let Some(toml) = toml.as_mut() else {
-                continue;
+            // `cargo metadata` is slow, so don't hold the shared manifest lock while it runs.
+            let (declared, forwarded) = {
+                let mut toml = package.toml();
+                let Some(toml) = toml.as_mut() else {
+                    continue;
+                };
+                (
+                    declared_chip_dependencies(toml),
+                    forwarded_chip_features(toml),
+                )
             };
+            if forwarded.is_empty() {
+                continue;
+            }
 
-            let declared = declared_chip_dependencies(toml);
+            let available = dependency_features(package);
 
-            for ((feature, prefix, forwarded_feature), chips) in forwarded_chip_features(toml) {
+            for ((feature, prefix, forwarded_feature), chips) in forwarded {
                 let Some(declared) = declared.get(&prefix) else {
                     continue;
                 };
 
                 let missing = declared
                     .difference(&chips)
-                    .filter(|chip| chip_expects_feature(chip, &forwarded_feature))
+                    .filter(|chip| {
+                        available[&format!("{prefix}{chip}")].contains(&forwarded_feature)
+                    })
                     .collect::<Vec<_>>();
                 if !missing.is_empty() {
                     problems.push(format!(
-                        "{package}: feature `{feature}` forwards `{prefix}<chip>?/{forwarded_feature}`, but not for {missing:?}"
+                        "{package}: feature `{feature}` forwards `{prefix}<chip>?/{forwarded_feature}`, but not for {missing:?}, whose dependency declares it"
                     ));
                 }
             }
         }
 
         assert!(problems.is_empty(), "{}", problems.join("\n"));
-    }
-
-    #[test]
-    fn chip_coverage_dependency_feature_support() {
-        assert!(chip_expects_feature("esp32", "wifi"));
-        assert!(!chip_expects_feature("esp32h2", "wifi"));
-        assert!(chip_expects_feature("esp32h2", "bt"));
-        assert!(!chip_expects_feature("esp32s2", "bt"));
-        assert!(chip_expects_feature("esp32s2", "defmt"));
     }
 
     #[test]

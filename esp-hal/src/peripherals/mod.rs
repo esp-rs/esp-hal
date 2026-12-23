@@ -144,29 +144,22 @@ macro_rules! create_peripheral {
         create_peripheral!($(#[$attr])* $name <= virtual $interrupts);
 
         impl $name<'_> {
-            #[doc = r"Pointer to the register block"]
+            #[doc = r"Base address of the register block"]
             #[instability::unstable]
-            pub const PTR: *const <pac::$base as core::ops::Deref>::Target = pac::$base::PTR;
-
-            #[doc = r"Return the pointer to the register block"]
-            #[inline(always)]
-            #[instability::unstable]
-            pub const fn ptr() -> *const <pac::$base as core::ops::Deref>::Target {
-                pac::$base::PTR
-            }
+            pub const ADDRESS: usize = pac::$base::ADDRESS;
 
             #[doc = r"Return a reference to the register block"]
             #[inline(always)]
             #[instability::unstable]
-            pub fn regs<'a>() -> &'a <pac::$base as core::ops::Deref>::Target {
-                unsafe { &*Self::PTR }
+            pub const fn regs<'a>() -> &'a <pac::$base as core::ops::Deref>::Target {
+                pac::$base::regs()
             }
 
             #[doc = r"Return a reference to the register block"]
             #[inline(always)]
             #[instability::unstable]
             pub fn register_block(&self) -> &<pac::$base as core::ops::Deref>::Target {
-                unsafe { &*Self::PTR }
+                pac::$base::regs()
             }
         }
     };

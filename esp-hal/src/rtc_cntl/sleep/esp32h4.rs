@@ -712,6 +712,8 @@ impl RtcSleepConfig {
             // configuration also drops the regulators to their sleep voltages.
             self.pd_flags.set_pd_xtal(true);
             self.pd_flags.set_pd_rc_fast(true);
+            self.pd_flags
+                .set_pd_modem(crate::rtc_cntl::regdma::modem_power_down());
             self.pd_flags.set_pd_xtal32k(!lp_slow_uses_xtal32k);
         }
     }
@@ -725,9 +727,11 @@ impl RtcSleepConfig {
         // rtc_clk_cpu_freq_set_xtal_for_sleep: XTAL as the root clock, without dividers.
         let (hp_root_clk, cpu_clk, ahb_clk) = ClockTree::with(|clocks| {
             let old = (clocks.hp_root_clk(), clocks.cpu_clk(), clocks.ahb_clk());
-            clocks::configure_hp_root_clk(clocks, HpRootClkConfig::Xtal);
-            clocks::configure_cpu_clk(clocks, CpuClkConfig::new(CpuClkDivisor::_0));
-            clocks::configure_ahb_clk(clocks, AhbClkConfig::new(0));
+            clocks.bus_clock_update(|group| {
+                clocks::configure_hp_root_clk(group, HpRootClkConfig::Xtal);
+                clocks::configure_cpu_clk(group, CpuClkConfig::new(CpuClkDivisor::_0));
+                clocks::configure_ahb_clk(group, AhbClkConfig::new(0));
+            });
             old
         });
 
@@ -800,7 +804,7 @@ impl RtcSleepConfig {
     ///
     /// The caller waits for the result of the request.
     #[inline(always)]
-    pub(crate) fn enter_sleep(&self) -> bool {
+    pub(crate) fn enter_sleep(&self, _saved: &SavedState) -> bool {
         request_sleep()
     }
 
@@ -832,16 +836,30 @@ impl SavedState {
     pub(crate) fn restore(self) {
         ClockTree::with(|clocks| {
             clocks::reconfigure_pll(clocks);
-            // AHB_CLK may not exceed 32 MHz, so the dividers change before the root clock.
-            if let Some(ahb_clk) = self.ahb_clk {
-                clocks::configure_ahb_clk(clocks, ahb_clk);
-            }
-            if let Some(cpu_clk) = self.cpu_clk {
-                clocks::configure_cpu_clk(clocks, cpu_clk);
-            }
-            if let Some(hp_root_clk) = self.hp_root_clk {
-                clocks::configure_hp_root_clk(clocks, hp_root_clk);
-            }
+            // AHB_CLK may not exceed 32 MHz, so the dividers and the root clock take effect
+            // together.
+            clocks.bus_clock_update(|group| {
+                if let Some(ahb_clk) = self.ahb_clk {
+                    clocks::configure_ahb_clk(group, ahb_clk);
+                }
+                if let Some(cpu_clk) = self.cpu_clk {
+                    clocks::configure_cpu_clk(group, cpu_clk);
+                }
+                if let Some(hp_root_clk) = self.hp_root_clk {
+                    clocks::configure_hp_root_clk(group, hp_root_clk);
+                }
+                self.ahb_clk.is_some() || self.cpu_clk.is_some() || self.hp_root_clk.is_some()
+            });
         });
     }
 }
+
+/// Requests a light sleep with CPU retention. The ESP32-H4 needs no steps around the request.
+#[inline(always)]
+pub(crate) fn pmu_sleep_start(_saved: &SavedState) -> bool {
+    request_sleep()
+}
+
+/// Runs the wake steps after a CPU power-down. The ESP32-H4 has no wake steps.
+#[inline(always)]
+pub(crate) fn pmu_sleep_finish(_saved: &SavedState) {}

@@ -4,11 +4,14 @@
 //! (`wifi`, future `ble`, and `esp_radio` for mixed/coex tests), so domains
 //! stay independent instead of everything being folded into a single binary.
 
-//% CHIP_FILTER(has_wifi_ble): esp32c6 || esp32s3
-//% HARNESS-FIRMWARE(has_wifi_ble): wifi_ap_support
+//% CHIP_FILTER(has_wifi_ble, wifi_in_flash): esp32c6 || esp32s3
+//% HARNESS-FIRMWARE(has_wifi_ble, wifi_in_flash): wifi_ap_support
 
 //% FEATURES: unstable esp-alloc embassy
-//% FEATURES(has_wifi_ble): esp-radio/wifi esp-radio/ble esp-radio esp-radio-unstable
+//% FEATURES(has_wifi_ble, wifi_in_flash): esp-radio/wifi esp-radio/ble esp-radio esp-radio-unstable
+
+// The same tests with the Wi-Fi fast path in flash.
+//% ENV(wifi_in_flash): ESP_HAL_CONFIG_PLACE_WIFI_FAST_PATH_IN_FLASH=true
 
 // Even if the defaults change, keep this at a low-ish value for
 // the esp_rtos/moving_data_to_second_core test

@@ -16,24 +16,34 @@
 
 RESERVED_L2_CACHE = ESP_HAL_L2_CACHE_SIZE;
 
+/* Start of the L2MEM (SOC_DRAM_LOW in ESP-IDF). */
+L2MEM_START = 0x4FF00000;
+L2_RAM_START = L2MEM_START + RESERVED_L2_CACHE;
+
+/* With code in PSRAM, `.text` and `.rodata` link in the PSRAM window. */
+ROM_WINDOW = ESP_HAL_CODE_IN_PSRAM ? 0x48000000 : 0x40000000;
+
 MEMORY
 {
-    RAM : ORIGIN = 0x4FF00000 + RESERVED_L2_CACHE, LENGTH = 0xADFC0 - RESERVED_L2_CACHE
+    RAM : ORIGIN = L2_RAM_START, LENGTH = ${RECLAIMED_MEMORY_START} - L2_RAM_START
 
     /* L1-bypass alias of RAM. The address is the RAM address + 0x40000000. */
-    UNCACHE (RW) : ORIGIN = 0x8FF00000 + RESERVED_L2_CACHE, LENGTH = 0xADFC0 - RESERVED_L2_CACHE
+    UNCACHE (RW) : ORIGIN = L2_RAM_START + 0x40000000, LENGTH = LENGTH(RAM)
 
-    /* Memory available after the 2nd stage bootloader finishes.
-       Upper bound is __stack_app = 0x4ffbefc0.
-       Source: esp-idf C:\_Espressif\esp-idf\components\bootloader\subproject\main\ld\esp32p4\bootloader.memory.ld.in
-    */
-    dram2_seg ( RW ): ORIGIN = ORIGIN(RAM) + LENGTH(RAM), len = 0x4ffbefc0 - (ORIGIN(RAM) + LENGTH(RAM))
+    /* Memory available after the 2nd stage bootloader finishes. */
+    dram2_seg ( RW ): ORIGIN = ${RECLAIMED_MEMORY_START}, len = ${RECLAIMED_MEMORY_END} - ${RECLAIMED_MEMORY_START}
 
     /* External flash (XIP via cache); +0x20 skips the IDF app image header.
        The MMU maps up to 1024 pages of 64 KB of NOR flash, 64 MB from 0x40000000.
        See <https://github.com/espressif/esp-idf/blob/24272610b29d/components/soc/esp32p4/include/soc/ext_mem_defs.h#L34-L35>.
     */
-    ROM : ORIGIN = 0x40000000 + 0x20, LENGTH = 0x4000000 - 0x20
+    ROM : ORIGIN = ROM_WINDOW + 0x20, LENGTH = 0x4000000 - 0x20
+
+    /* The same window, for `.bss.psram` above the code. See `psram.x`. */
+    PSRAM_BSS : ORIGIN = ORIGIN(ROM), LENGTH = LENGTH(ROM)
+
+    /* With code in PSRAM, the start-up that copies the code runs from here, in the flash window. */
+    BOOT_FLASH : ORIGIN = 0x40000000 + 0x20, LENGTH = 0x10000 - 0x20
 
     /* LP SRAM (32 KB, persists over deep sleep).
 

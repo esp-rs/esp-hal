@@ -82,6 +82,44 @@ impl<'a> WrappedSleepConfig<'a> {
         self.config.is_deep_sleep()
     }
 
+    /// Returns the time from the wakeup event of a light sleep to the return of the sleep
+    /// function.
+    ///
+    /// The time of the timer alarm is known, so a light sleep that only the alarm ends measures
+    /// this time. The function returns the last such measurement. A change of the power-down
+    /// configuration shows in the result only after the next measurement.
+    ///
+    /// Before the first measurement, the function returns an estimate. The estimate adds the
+    /// hardware wait time of this configuration to the software time of the last wakeup. The
+    /// hardware wait time includes margins, so the estimate is usually longer than the measurement.
+    ///
+    /// While `WakeupSource::WifiBeacon` is enabled, the function always returns the estimate. The
+    /// modem then wakes through the PMU modem state, which a wakeup by the alarm skips, so the
+    /// measurement is too short.
+    #[instability::unstable]
+    pub fn wakeup_latency(&self) -> Duration {
+        #[cfg(sleep_has_wakeup_source_timer)]
+        {
+            let modem_state = cfg_select! {
+                supports_modem_state => enabled_sources().contains(WakeupSource::WifiBeacon),
+                _ => false,
+            };
+            let latency_us = super::WAKEUP_LATENCY_US.load(core::sync::atomic::Ordering::Relaxed);
+            if latency_us != 0 && !modem_state {
+                return Duration::from_micros(u64::from(latency_us));
+            }
+        }
+
+        let time_us = cfg_select! {
+            soc_has_pmu => {
+                super::pmu_common::SleepTimeConfig::light_sleep(self.config.pd_flags)
+                    .sleep_time_adjustment
+            }
+            _ => super::light_sleep_wakeup_time_us(),
+        };
+        Duration::from_micros(u64::from(time_us))
+    }
+
     /// Keeps `resource` powered during the sleep.
     pub(crate) fn keep_alive(&mut self, resource: SleepResource) {
         // One function for all chips. It keeps the code of one resource together for all chips, so
@@ -359,6 +397,15 @@ pub(crate) struct SleepEntry {
 /// can read it.
 pub(crate) fn run_entry_hooks(config: &mut RtcSleepConfig) -> SleepEntry {
     let mut wrapped = WrappedSleepConfig::new(config);
+
+    // The RTC timer counts the RTC slow clock, also when the timer is not a wakeup source: the
+    // time after a light sleep comes from it.
+    #[cfg(soc_has_clock_node_rtc_slow_clk)]
+    if let Some(source) =
+        crate::soc::clocks::ClockTree::with(crate::soc::clocks::rtc_slow_clk_root_source)
+    {
+        wrapped.keep_clock_running(source);
+    }
 
     for source in enabled_sources() {
         let hook = HOOKS.with(|hooks| hooks.entry[source as usize]);

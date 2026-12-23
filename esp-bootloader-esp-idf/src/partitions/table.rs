@@ -9,7 +9,7 @@ use super::{
 };
 use crate::flash::FlashAccess;
 
-const ENTRY_MAGIC: u16 = 0x50aa;
+pub(super) const ENTRY_MAGIC: u16 = 0x50aa;
 #[cfg(feature = "validation")]
 const MD5_MAGIC: u16 = 0xebeb;
 
@@ -164,12 +164,7 @@ pub(super) fn booted_app_offset() -> Option<u32> {
     } else {
         drom.end - 1
     };
-    let offset = flash_mmu_entry_offset(entry);
-    // The ESP32-S31 bootloader that espflash 4.6 bundles is built for 32 KB pages, and maps the
-    // app at entry 511 instead of 1023.
-    #[cfg(feature = "esp32s31")]
-    let offset = offset.or_else(|| flash_mmu_entry_offset(511));
-    offset
+    flash_mmu_entry_offset(entry)
 }
 
 /// Reads the partition table.
@@ -366,6 +361,10 @@ mod tests {
             },
             pt.get_partition(4).unwrap().partition_type()
         );
+        assert_eq!(
+            PartitionType::App(AppPartitionSubType::Tee0),
+            pt.get_partition(5).unwrap().partition_type()
+        );
 
         let custom = pt
             .find_partition(PartitionType::Custom {
@@ -388,15 +387,15 @@ mod tests {
         let pt = PartitionTable::new(&[]).unwrap();
 
         assert_eq!(0, pt.len());
-        assert!(matches!(pt.get_partition(0), Err(Error::OutOfBounds)));
+        assert_matches!(pt.get_partition(0), Err(Error::OutOfBounds));
     }
 
     #[test]
     fn validation_fails_wo_hash() {
-        assert!(matches!(
+        assert_matches!(
             PartitionTable::new(&SIMPLE[..RAW_ENTRY_LEN * 3]),
             Err(Error::Invalid)
-        ));
+        );
     }
 
     #[test]
@@ -406,7 +405,7 @@ mod tests {
             data[(i * RAW_ENTRY_LEN)..][..RAW_ENTRY_LEN].copy_from_slice(&SIMPLE[..32]);
         }
 
-        assert!(matches!(PartitionTable::new(&data), Err(Error::Invalid)));
+        assert_matches!(PartitionTable::new(&data), Err(Error::Invalid));
     }
 
     #[test]

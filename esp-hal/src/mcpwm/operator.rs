@@ -197,14 +197,9 @@ impl<'d, const OP: u8, PWM: PwmPeripheral> Operator<'d, OP, PWM> {
         // SAFETY:
         // We only write to our OPERATORx_TIMERSEL register
         let block = unsafe { &*PWM::block() };
-        block.operator_timersel().modify(|_, w| match OP {
-            0 => unsafe { w.operator0_timersel().bits(TIM) },
-            1 => unsafe { w.operator1_timersel().bits(TIM) },
-            2 => unsafe { w.operator2_timersel().bits(TIM) },
-            _ => {
-                unreachable!()
-            }
-        });
+        block
+            .operator_timersel()
+            .modify(|_, w| unsafe { w.operator_timersel(OP).bits(TIM) });
     }
 
     /// Configures the A output with the given pin and configuration.
@@ -395,15 +390,11 @@ impl<'d, PWM: PwmPeripheral, const OP: u8, const IS_A: bool> PwmPin<'d, PWM, OP,
         // We only grant access to our CFG0 register with the lifetime of &mut self
         let block = unsafe { &*PWM::block() };
 
-        let tim_select = block.operator_timersel().read();
-        let tim = match OP {
-            0 => tim_select.operator0_timersel().bits(),
-            1 => tim_select.operator1_timersel().bits(),
-            2 => tim_select.operator2_timersel().bits(),
-            _ => {
-                unreachable!()
-            }
-        };
+        let tim = block
+            .operator_timersel()
+            .read()
+            .operator_timersel(OP)
+            .bits();
 
         // SAFETY:
         // The CFG0 registers are identical for all timers so we can pretend they're
@@ -411,7 +402,7 @@ impl<'d, PWM: PwmPeripheral, const OP: u8, const IS_A: bool> PwmPin<'d, PWM, OP,
         block.timer(tim as usize).cfg0().read().period().bits()
     }
 
-    unsafe fn ch() -> &'static pac::mcpwm0::CH {
+    unsafe fn ch() -> pac::mcpwm0::CH {
         let block = unsafe { &*PWM::block() };
         block.ch(OP as usize)
     }
@@ -569,7 +560,7 @@ impl<'d, PWM: PwmPeripheral, const OP: u8> LinkedPins<'d, PWM, OP> {
         dt_fed.write(|w| unsafe { w.fed().bits(dead_time) });
     }
 
-    unsafe fn ch() -> &'static pac::mcpwm0::CH {
+    unsafe fn ch() -> pac::mcpwm0::CH {
         let block = unsafe { &*PWM::block() };
         block.ch(OP as usize)
     }

@@ -19,6 +19,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 
+## [v0.4.0] - 2026-12-07
+
+### Added
+
+- `RawMutex` implements `mutex_traits::ConstInit` and `mutex_traits::ScopedRawMutex`. (#7011)
+- `NonReentrantMutex::as_mut_unchecked` returns the protected data without taking the lock. (#6919)
+- `GenericRawMutex` implements `mutex_traits::ScopedRawMutex`. (#6584)
+- Initial H4 support (#6297)
+
+### Changed
+
+- MSRV is now 1.100.0. (#6864)
+- On ESP32, critical sections no longer mask level-4 and level-5 interrupts. (#6821)
+- On multi-core chips, static mutexes are placed in `.bss` instead of `.data`. (#6582)
+- Applied Zcmp workaround for ESP32-S31 (#6332)
+
+### Removed
+
+- Support for embassy-sync 0.6 and 0.7. (#6880)
+
 ## [v0.3.0] - 2026-08-24
 
 ### Added
@@ -54,4 +74,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [v0.1.1]: https://github.com/esp-rs/esp-hal/compare/esp-sync-v0.1.0...esp-sync-v0.1.1
 [v0.2.1]: https://github.com/esp-rs/esp-hal/compare/esp-sync-v0.1.1...esp-sync-v0.2.1
 [v0.3.0]: https://github.com/esp-rs/esp-hal/compare/esp-sync-v0.2.1...esp-sync-v0.3.0
-[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-sync-v0.3.0...HEAD
+[v0.4.0]: https://github.com/esp-rs/esp-hal/compare/esp-sync-v0.3.0...esp-sync-v0.4.0
+[Unreleased]: https://github.com/esp-rs/esp-hal/compare/esp-sync-v0.4.0...HEAD

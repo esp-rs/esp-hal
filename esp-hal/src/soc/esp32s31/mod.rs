@@ -14,6 +14,8 @@ pub(crate) mod regi2c;
 
 pub(crate) use esp32s31 as pac;
 
+use crate::peripherals::{HP_APM, HP_MEM_APM, LP_APM};
+
 #[cfg(feature = "rt")]
 pub(crate) fn riscv_preinit() {}
 
@@ -29,15 +31,7 @@ pub(crate) fn pre_init() {
     // masters except the HP CPU boot in REE mode, so AXI GDMA cannot fetch
     // descriptors or touch SRAM until these filters are disabled. Mirrors
     // ESP-IDF `bootloader_init_mem` / esp32c6 `pre_init`.
-    crate::peripherals::LP_APM::regs()
-        .func_ctrl()
-        .write(|w| unsafe { w.bits(0) });
-    crate::peripherals::HP_APM::regs()
-        .func_ctrl()
-        .write(|w| unsafe { w.bits(0) });
-    crate::peripherals::HP_MEM_APM::regs()
-        .func_ctrl()
-        .write(|w| unsafe { w.bits(0) });
+    disable_apm_filters();
 
     // TODO: [ESP32S31] IDF-14620 — temp. bring-up fix from ESP-IDF: open all LP/HP
     // peripheral PMS control registers for every security mode.
@@ -57,13 +51,29 @@ pub(crate) fn pre_init() {
     trng::rng_ll_enable();
 }
 
+/// Turns off every APM access-path filter.
+///
+/// The S31 loses the APM settings in light sleep, so the wake code calls this function again. The
+/// wake code runs with the caches suspended, so this function must be inlined.
+///
+/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hal_security/include/hal/apm_hal.h#L499-L506>
+/// and <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/port/esp32s31/pmu_sleep.c#L458-L462>.
+#[inline(always)]
+pub(crate) fn disable_apm_filters() {
+    LP_APM::regs().func_ctrl().write(|w| unsafe { w.bits(0) });
+    HP_APM::regs().func_ctrl().write(|w| unsafe { w.bits(0) });
+    HP_MEM_APM::regs()
+        .func_ctrl()
+        .write(|w| unsafe { w.bits(0) });
+}
+
 /// Opens LP/HP peripheral PMS regions for all security modes.
 ///
 /// Offsets match `bootloader_init_mem` in ESP-IDF's `bootloader_mem.c`.
 fn open_peri_pms() {
-    write_pms_ctrl_range(pac::LP_PERI_PMS::PTR as usize, 0x00, 0x70);
-    write_pms_ctrl_range(pac::HP_PERI0_PMS::PTR as usize, 0x00, 0x78);
-    write_pms_ctrl_range(pac::HP_PERI1_PMS::PTR as usize, 0x00, 0x98);
+    write_pms_ctrl_range(pac::LP_PERI_PMS::ADDRESS, 0x00, 0x70);
+    write_pms_ctrl_range(pac::HP_PERI0_PMS::ADDRESS, 0x00, 0x78);
+    write_pms_ctrl_range(pac::HP_PERI1_PMS::ADDRESS, 0x00, 0x98);
 }
 
 fn write_pms_ctrl_range(base: usize, start: usize, end: usize) {
@@ -79,11 +89,14 @@ fn write_pms_ctrl_range(base: usize, start: usize, end: usize) {
     }
 }
 
-const CACHE_MAP_L1_DCACHE: u32 = 1 << 4;
+#[cfg(code_in_psram)]
+pub(crate) const CACHE_MAP_L1_ICACHE_0: u32 = 1 << 0;
+#[cfg(code_in_psram)]
+pub(crate) const CACHE_MAP_L1_ICACHE_1: u32 = 1 << 1;
+pub(crate) const CACHE_MAP_L1_DCACHE: u32 = 1 << 4;
 
 // The ROM cache function table, up to the freeze functions. See `cache_internal_stub_table` in
 // ESP-IDF `esp_rom/esp32s31/include/esp32s31/rom/cache.h`.
-#[cfg(all(idle_frequency_scaling, psram_idle_low_speed_switch))]
 #[repr(C)]
 struct CacheInternalStubTable {
     _unused: [usize; 11],
@@ -95,7 +108,6 @@ struct CacheInternalStubTable {
     freeze_l1_dcache_disable: unsafe extern "C" fn(),
 }
 
-#[cfg(all(idle_frequency_scaling, psram_idle_low_speed_switch))]
 unsafe extern "C" {
     static rom_cache_internal_table_ptr: *const CacheInternalStubTable;
 }
@@ -105,7 +117,6 @@ unsafe extern "C" {
 ///
 /// The caller must run from RAM. The L1 caches do not cache internal RAM, so the other core can
 /// continue to run.
-#[cfg(all(idle_frequency_scaling, psram_idle_low_speed_switch))]
 #[inline(always)]
 pub(crate) fn freeze_ext_mem_cache() {
     // `CACHE_FREEZE_ACK_BUSY`: a cache miss stalls the requester.
@@ -119,7 +130,6 @@ pub(crate) fn freeze_ext_mem_cache() {
 }
 
 /// Releases the freeze of [`freeze_ext_mem_cache`].
-#[cfg(all(idle_frequency_scaling, psram_idle_low_speed_switch))]
 #[inline(always)]
 pub(crate) fn unfreeze_ext_mem_cache() {
     unsafe {
@@ -134,45 +144,53 @@ pub(crate) fn unfreeze_ext_mem_cache() {
 #[doc(hidden)]
 #[crate::ram]
 pub unsafe fn cache_writeback_addr(addr: u32, size: u32) {
-    unsafe extern "C" {
-        fn Cache_WriteBack_Addr(map: u32, addr: u32, size: u32);
+    if size == 0 {
+        return;
     }
-    super::CACHE_SYNC_LOCK.lock(|| unsafe {
-        Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, addr, size);
-    });
+
+    super::CACHE_SYNC_LOCK.lock(|| writeback_cache_addr_unprotected(addr, size));
+}
+
+/// Writes back the data cache over `addr..addr + size`.
+///
+/// The function takes no lock and is inlined. The code-in-PSRAM start-up can then call it before
+/// the code is in PSRAM.
+#[inline(always)]
+pub(crate) fn writeback_cache_addr_unprotected(addr: u32, size: u32) {
+    if size == 0 {
+        return;
+    }
+
+    unsafe extern "C" {
+        fn Cache_Get_L1_DCache_Line_Size() -> u32;
+    }
+
+    let line_size = unsafe { Cache_Get_L1_DCache_Line_Size() };
+    super::cache_writeback_range_unprotected(CACHE_MAP_L1_DCACHE, addr, size, line_size);
 }
 
 /// Writes back every dirty line of the data cache.
-///
-/// The write-back runs twice, as in the ESP-IDF patch of the ROM function `Cache_WriteBack_All`.
-/// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_rom/patches/esp_rom_cache_writeback_esp32p4_esp32s31.c#L56-L77>.
 #[crate::ram]
 pub(crate) fn cache_writeback_all() {
-    let cache = crate::peripherals::CACHE::regs();
-    cache
-        .sync_map()
-        .write(|w| unsafe { w.bits(CACHE_MAP_L1_DCACHE) });
-    cache.sync_addr().write(|w| unsafe { w.bits(0) });
-    cache.sync_size().write(|w| unsafe { w.bits(0) });
-    for _ in 0..2 {
-        // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty lines.
-        unsafe {
-            cache
-                .sync_ctrl()
-                .write_with_zero(|w| w.writeback_ena().set_bit())
-        };
-        while cache.sync_ctrl().read().sync_done().bit_is_clear() {}
-    }
+    super::cache_writeback(CACHE_MAP_L1_DCACHE, 0, 0);
 }
 
 /// Invalidate a specific range of addresses in the cache.
 #[doc(hidden)]
 #[crate::ram]
 pub unsafe fn cache_invalidate_addr(addr: u32, size: u32) {
+    super::CACHE_SYNC_LOCK
+        .lock(|| invalidate_cache_addr_unprotected(CACHE_MAP_L1_DCACHE, addr, size));
+}
+
+/// Invalidates the caches in `map` over `addr..addr + size`.
+///
+/// The function takes no lock and is inlined. The code-in-PSRAM start-up can then call it before
+/// the code is in PSRAM.
+#[inline(always)]
+pub(crate) fn invalidate_cache_addr_unprotected(map: u32, addr: u32, size: u32) {
     unsafe extern "C" {
         fn Cache_Invalidate_Addr(map: u32, addr: u32, size: u32);
     }
-    super::CACHE_SYNC_LOCK.lock(|| unsafe {
-        Cache_Invalidate_Addr(CACHE_MAP_L1_DCACHE, addr, size);
-    });
+    unsafe { Cache_Invalidate_Addr(map, addr, size) };
 }

@@ -2,11 +2,11 @@
 //!
 //! The following wiring is assumed:
 //!
-//! Signal    | ESP32-S3 | ESP32-S2 | ESP32-C5/C61/P4 | ESP32-S31 |
-//! --------- | -------- | -------- | --------------- | --------- |
-//! SCLK      | GPIO42   | GPIO6    | GPIO6           | GPIO11    |
-//! MOSI/MISO | GPIO48   | GPIO7    | GPIO7           | GPIO12    |
-//! CS        | GPIO38   | GPIO10   | GPIO10          | GPIO13    |
+//! Signal    | ESP32-S3 | ESP32-S2 | ESP32-C5/C61/P4 | ESP32-S31 | ESP32-H4 |
+//! --------- | -------- | -------- | --------------- | --------- | -------- |
+//! SCLK      | GPIO42   | GPIO6    | GPIO6           | GPIO11    | GPIO0    |
+//! MOSI/MISO | GPIO48   | GPIO7    | GPIO7           | GPIO12    | GPIO2    |
+//! CS        | GPIO38   | GPIO10   | GPIO10          | GPIO13    | GPIO5    |
 //!
 //! Depending on your target and the board you are using you have to change the
 //! pins.
@@ -28,7 +28,7 @@ use esp_alloc::DmaCompatibleExternalMemory;
 use esp_backtrace as _;
 use esp_hal::{
     delay::Delay,
-    dma::{DmaTxBuf, ExternalBurstConfig, aligned::DmaAlignedMut},
+    dma::{BurstSize, DmaTxBuf, aligned::DmaAlignedMut},
     dma_rx_buffer,
     main,
     spi::{
@@ -42,24 +42,25 @@ use log::*;
 esp_bootloader_esp_idf::esp_app_desc!();
 
 const DMA_BUFFER_SIZE: usize = 8192;
-const DMA_ALIGNMENT: ExternalBurstConfig = cfg_select! {
-    // ExternalBurstConfig::Size64 is not available on
-    // ESP32-S2.
-    feature = "esp32s2" => ExternalBurstConfig::Size32,
-    _ => ExternalBurstConfig::Size64,
-};
+// The SPI DMA bursts up to 32 bytes from PSRAM by default. A buffer aligned to the burst does not
+// limit it.
+const DMA_ALIGNMENT: BurstSize = BurstSize::Size32;
 
 #[main]
 fn main() -> ! {
-    esp_println::logger::init_logger(log::LevelFilter::Info);
-    info!("Starting SPI loopback test");
     let peripherals = esp_hal::init(esp_hal::Config::default());
+
+    esp_log::init_uart!(peripherals);
+
+    info!("Starting SPI loopback test");
+
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
     let delay = Delay::new();
 
     let (sclk, mosi, cs) = cfg_select! {
         feature = "esp32s3" => (peripherals.GPIO42, peripherals.GPIO48, peripherals.GPIO38),
         feature = "esp32s31" => (peripherals.GPIO11, peripherals.GPIO12, peripherals.GPIO13),
+        feature = "esp32h4" => (peripherals.GPIO0, peripherals.GPIO2, peripherals.GPIO5),
         _ => (peripherals.GPIO6, peripherals.GPIO7, peripherals.GPIO10),
     };
 
@@ -76,9 +77,9 @@ fn main() -> ! {
         DmaCompatibleExternalMemory,
     ));
 
-    const DMA_CHUNK_SIZE: usize = 4096 - DMA_ALIGNMENT as usize;
+    const DMA_CHUNK_SIZE: usize = 4096 - DMA_ALIGNMENT.bytes();
     let descriptors = esp_hal::dma_descriptors_impl!(DMA_BUFFER_SIZE, DMA_CHUNK_SIZE);
-    let mut dma_tx_buf = DmaTxBuf::new_with_config(
+    let mut dma_tx_buf = DmaTxBuf::new_with_min_burst(
         descriptors,
         DmaAlignedMut::new(buffer).unwrap().unsize(),
         DMA_ALIGNMENT,

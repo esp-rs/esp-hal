@@ -8,6 +8,11 @@
 //! - populating the application-descriptor
 //! - read the partition table
 //! - conveniently use a partition to read and write flash contents
+//! - update the bootloader, with the recovery bootloader as a backup (ESP32-C5, ESP32-C61,
+//!   ESP32-P4, and ESP32-S31)
+//!
+//! Partition table, flash, OTA, and bootloader update access needs the `unstable-hal` feature. It
+//! uses unstable esp-hal APIs, so the application must also enable `esp-hal/unstable`.
 //!
 //! ## Examples
 //!
@@ -82,7 +87,7 @@
 //! `#[esp_hal::ram(reclaimed)]` attribute places a variable there and checks that the variable can
 //! be placed in the reclaimed memory.
 #![doc = ""]
-#![cfg_attr(not(feature = "std"), doc = concat!("For ", esp_metadata_generated::chip!(), " the size of the reclaimed memory is ", esp_metadata_generated::memory_range!(size as str, "DRAM2_UNINIT")," bytes."))]
+#![cfg_attr(not(feature = "std"), doc = concat!("For ", esp_metadata_generated::chip!(), " the size of the reclaimed memory is ", env!("ESP_BOOTLOADER_RECLAIMED_MEMORY_SIZE"), " bytes. [`RECLAIMED_MEMORY_SIZE`] holds this size."))]
 #![doc = ""]
 //! ## Additional configuration
 //!
@@ -96,7 +101,11 @@
 //! ## Feature Flags
 #![doc = document_features::document_features!(feature_label = r#"<span class="stab portability"><code>{feature}</code></span>"#)]
 #![doc(html_logo_url = "https://docs.espressif.com/projects/rust/esp-rs-grey-bg.svg")]
+// The feature docs link to the flash APIs, which don't exist without a flash driver.
+#![cfg_attr(not(flash_apis), allow(rustdoc::broken_intra_doc_links))]
 #![no_std]
+
+use core::cell::UnsafeCell;
 
 // Assumptions about the bootloader which needs to get double checked for other supported
 // bootloaders
@@ -106,29 +115,32 @@
 // MUST be the first module
 mod fmt;
 
-#[cfg(all(not(feature = "std"), flash_driver_supported))]
+#[cfg(all(not(feature = "std"), flash_apis))]
 mod rom;
-#[cfg(all(not(feature = "std"), flash_driver_supported))]
+#[cfg(all(not(feature = "std"), flash_apis))]
 pub(crate) use rom as crypto;
 
 #[cfg(feature = "std")]
 mod non_rom;
-#[cfg(embedded_test)]
+#[cfg(all(embedded_test, flash_apis))]
 pub use crypto::Crc32 as Crc32ForTesting;
 #[cfg(feature = "std")]
 pub(crate) use non_rom as crypto;
 
-#[cfg(flash_driver_supported)]
+#[cfg(flash_apis)]
 mod flash;
 
-#[cfg(flash_driver_supported)]
+#[cfg(flash_apis)]
 pub mod partitions;
 
-#[cfg(flash_driver_supported)]
+#[cfg(flash_apis)]
 pub mod ota;
 
-#[cfg(flash_driver_supported)]
+#[cfg(flash_apis)]
 pub mod ota_updater;
+
+#[cfg(recovery_bootloader)]
+pub mod bootloader_updater;
 
 // We run tests on the host which happens to be MacOS machines and mach-o
 // doesn't like `link-sections` this way
@@ -144,6 +156,17 @@ static OTA_FEATURE: [u8; 7] = *b"ESP-IDF";
 extern "C" fn __init_data() -> bool {
     false
 }
+
+/// The ELF file's SHA-256 in [`EspAppDesc`].
+///
+/// The flash tool writes it into the image. The `UnsafeCell` stops the compiler from
+/// replacing a read with the initializer.
+#[repr(transparent)]
+struct ElfSha256(UnsafeCell<[u8; 32]>);
+
+// SAFETY: The bytes are in flash and nothing writes them at runtime, so shared reads cannot
+// race.
+unsafe impl Sync for ElfSha256 {}
 
 /// ESP-IDF compatible application descriptor.
 ///
@@ -167,7 +190,7 @@ pub struct EspAppDesc {
     /// Version IDF.
     idf_ver: [core::ffi::c_char; 32],
     /// sha256 of elf file.
-    app_elf_sha256: [u8; 32],
+    app_elf_sha256: ElfSha256,
     /// Minimal eFuse block revision supported by image, in format `major * 100 + minor`.
     min_efuse_blk_rev_full: u16,
     /// Maximal eFuse block revision supported by image, in format `major * 100 + minor`.
@@ -179,6 +202,8 @@ pub struct EspAppDesc {
     /// Reserved.
     reserv2: [u32; 18],
 }
+
+const _: () = core::assert!(core::mem::offset_of!(EspAppDesc, app_elf_sha256) == 0x90);
 
 impl EspAppDesc {
     /// Needs to be public since it's used by the macro.
@@ -204,7 +229,7 @@ impl EspAppDesc {
             time: str_to_cstr_array(build_time),
             date: str_to_cstr_array(build_date),
             idf_ver: str_to_cstr_array(idf_ver),
-            app_elf_sha256: [0; 32],
+            app_elf_sha256: ElfSha256(UnsafeCell::new([0; 32])),
             min_efuse_blk_rev_full,
             max_efuse_blk_rev_full,
             mmu_page_size: (mmu_page_size.ilog2()) as u8,
@@ -248,11 +273,12 @@ impl EspAppDesc {
         array_to_str(&self.idf_ver)
     }
 
-    /// SHA256.
+    /// SHA-256 of the ELF file.
     ///
-    /// The default tooling won't populate this.
+    /// The flash tool writes it into the image. It is all zeros if the tool did not.
     pub fn app_elf_sha256(&self) -> &[u8; 32] {
-        &self.app_elf_sha256
+        // SAFETY: Nothing writes the bytes at runtime.
+        unsafe { &*self.app_elf_sha256.0.get() }
     }
 
     /// Minimal eFuse block revision supported by image.
@@ -285,7 +311,7 @@ impl core::fmt::Debug for EspAppDesc {
             .field("time", &self.time())
             .field("date", &self.date())
             .field("idf_ver", &self.idf_ver())
-            .field("app_elf_sha256", &self.app_elf_sha256)
+            .field("app_elf_sha256", self.app_elf_sha256())
             .field("min_efuse_blk_rev_full", &self.min_efuse_blk_rev_full)
             .field("max_efuse_blk_rev_full", &self.max_efuse_blk_rev_full)
             .field("mmu_page_size", &self.mmu_page_size)
@@ -318,7 +344,7 @@ impl defmt::Format for EspAppDesc {
             self.time(),
             self.date(),
             self.idf_ver(),
-            self.app_elf_sha256,
+            self.app_elf_sha256(),
             self.min_efuse_blk_rev_full,
             self.max_efuse_blk_rev_full,
             self.mmu_page_size,
@@ -367,6 +393,16 @@ pub const MMU_PAGE_SIZE: u32 = {
         _ => 64 * 1024,
     }
 };
+
+/// Size of the reclaimed memory in bytes.
+///
+/// See [Reclaimed memory](crate#reclaimed-memory).
+#[cfg(not(feature = "std"))]
+pub const RECLAIMED_MEMORY_SIZE: usize =
+    match usize::from_str_radix(env!("ESP_BOOTLOADER_RECLAIMED_MEMORY_SIZE"), 10) {
+        Ok(size) => size,
+        Err(_) => ::core::panic!("ESP_BOOTLOADER_RECLAIMED_MEMORY_SIZE is not a number"),
+    };
 
 /// Secure version.
 pub const SECURE_VERSION: u32 =

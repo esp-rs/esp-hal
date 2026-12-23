@@ -1,8 +1,8 @@
 [package]
 name          = "esp-alloc"
-version       = "0.11.0"
+version       = "0.12.0"
 edition       = "2024"
-rust-version  = "1.95.0"
+rust-version  = "1.100.0"
 description   = "A heap allocator for Espressif devices"
 documentation = "https://docs.espressif.com/projects/rust/esp-alloc/latest/"
 keywords      = ["allocator", "embedded", "esp32", "espressif", "memory"]
@@ -37,16 +37,16 @@ test = false
 allocator-api2        = { version = "0.3.0", default-features = false }
 defmt                 = { version = "1.1", optional = true }
 enumset               = "1"
-esp-config            = { version = "0.8.0", path = "../esp-config" }
-esp-sync              = { version = "0.3.0", path = "../esp-sync" }
+esp-config            = { version = "0.9.0", path = "../esp-config" }
+esp-sync              = { version = "0.4.0", path = "../esp-sync" }
 document-features     = "0.2"
 
 linked_list_allocator = { version = "0.10.5", default-features = false, features = ["const_mut_refs"] }
 rlsf = { version = "0.2", features = ["unstable"] }
 
 [build-dependencies]
-esp-config             = { version = "0.8.0", path = "../esp-config", features = ["build"] }
-esp-metadata-generated = { version = "0.6.0", path = "../esp-metadata-generated", features = ["build-script"] }
+esp-config             = { version = "0.9.0", path = "../esp-config", features = ["build"] }
+esp-metadata-generated = { version = "0.7.0", path = "../esp-metadata-generated", features = ["build-script"] }
 
 [features]
 default = ["compat", "global-allocator"]
@@ -123,6 +123,8 @@ esp32c61 = ["esp-sync/esp32c61", "esp-metadata-generated/esp32c61"]
 ##
 esp32h2  = ["esp-sync/esp32h2", "esp-metadata-generated/esp32h2"]
 ##
+esp32h21 = ["esp-sync/esp32h21", "esp-metadata-generated/esp32h21"]
+##
 esp32h4  = ["esp-sync/esp32h4", "esp-metadata-generated/esp32h4"]
 ##
 esp32p4  = ["esp-sync/esp32p4", "esp-metadata-generated/esp32p4"]
@@ -134,3 +136,7 @@ esp32    = ["esp-sync/esp32", "esp-metadata-generated/esp32"]
 esp32s2  = ["esp-sync/esp32s2", "esp-metadata-generated/esp32s2"]
 ##
 esp32s3  = ["esp-sync/esp32s3", "esp-metadata-generated/esp32s3"]
+
+[lints.cargo]
+# False positives for dependencies that only some configurations use.
+unused_dependencies = "allow"

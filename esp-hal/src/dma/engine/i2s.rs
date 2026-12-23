@@ -1,11 +1,12 @@
 use enumset::EnumSet;
 use portable_atomic::Ordering;
 
+#[cfg(dma_ext_mem_configurable_block_size)]
+use crate::dma::ext_mem_block_size;
 use crate::{
-    RegisterToggle,
     asynch::AtomicWaker,
     dma::{
-        BurstConfig,
+        BurstSize,
         DmaChannel,
         DmaRxChannel,
         DmaRxInterrupt,
@@ -18,8 +19,28 @@ use crate::{
     },
     interrupt::InterruptHandler,
     peripherals::Interrupt,
-    system::PeripheralGuard,
+    system::{Peripheral, PeripheralGuard},
 };
+
+for_each_dma_engine! {
+    (
+        "I2S_DMA",
+        internal = [$($internal:ident),+],
+        external = [$($external:ident),*],
+        external_default = $external_default:ident
+    ) => {
+        declare_engine_config!(
+            /// Configuration of an I2S DMA channel.
+            ///
+            /// These channels have no priority registers. Only transmit transfers use
+            /// `internal_burst`.
+            I2sDmaConfig, "an I2S DMA channel", I2sDma,
+            internal = [$($internal),+],
+            external = [$($external),*],
+            external_default = $external_default
+        );
+    };
+}
 
 /// Immutable per-channel metadata.
 #[doc(hidden)]
@@ -78,20 +99,37 @@ impl crate::private::Sealed for I2sDmaTxChannel<'_> {}
 impl DmaTxChannel for I2sDmaTxChannel<'_> {}
 
 impl RegisterAccess for I2sDmaTxChannel<'_> {
+    type Config = I2sDmaConfig;
+
     #[allow(private_interfaces)]
     fn enable(&self) -> Option<PeripheralGuard> {
-        None
+        Some(PeripheralGuard::new(self.0.peripheral()))
     }
 
     fn reset(&self) {
         self.regs().lc_conf().toggle(|w, bit| w.out_rst().bit(bit));
     }
 
-    fn set_burst_mode(&self, burst_mode: BurstConfig) {
-        self.regs()
-            .lc_conf()
-            .modify(|_, w| w.out_data_burst_en().bit(burst_mode.is_burst_enabled()));
+    fn set_burst(&self, internal: u8, external: u8, psram: bool) {
+        self.regs().lc_conf().modify(|_, w| {
+            cfg_select! {
+                dma_ext_mem_configurable_block_size => {
+                    if psram {
+                        unsafe {
+                            w.ext_mem_bk_size().bits(ext_mem_block_size(external));
+                        }
+                    }
+                }
+                _ => {
+                    let _ = (external, psram);
+                }
+            }
+            w.out_data_burst_en()
+                .bit(internal >= BurstSize::Size4 as u8)
+        });
     }
+
+    fn apply_config(&self, _config: &I2sDmaConfig) {}
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
         self.regs()
@@ -127,13 +165,6 @@ impl RegisterAccess for I2sDmaTxChannel<'_> {
         self.regs()
             .lc_conf()
             .modify(|_, w| w.check_owner().bit(check_owner.unwrap_or(true)));
-    }
-
-    #[cfg(dma_ext_mem_configurable_block_size)]
-    fn set_ext_mem_block_size(&self, size: crate::dma::DmaExtMemBKSize) {
-        self.regs()
-            .lc_conf()
-            .modify(|_, w| unsafe { w.ext_mem_bk_size().bits(size as u8) });
     }
 
     #[cfg(dma_can_access_psram)]
@@ -263,16 +294,36 @@ impl InterruptAccess<DmaTxInterrupt> for I2sDmaTxChannel<'_> {
 }
 
 impl RegisterAccess for I2sDmaRxChannel<'_> {
+    type Config = I2sDmaConfig;
+
+    // PSRAM receive buffers need the block alignment.
+    const NEEDS_ALIGNED_BURST: bool = true;
+
     #[allow(private_interfaces)]
     fn enable(&self) -> Option<PeripheralGuard> {
-        None
+        Some(PeripheralGuard::new(self.0.peripheral()))
     }
 
     fn reset(&self) {
         self.regs().lc_conf().toggle(|w, bit| w.in_rst().bit(bit));
     }
 
-    fn set_burst_mode(&self, _burst_mode: BurstConfig) {}
+    fn set_burst(&self, _internal: u8, external: u8, psram: bool) {
+        cfg_select! {
+            dma_ext_mem_configurable_block_size => {
+                if psram {
+                    self.regs().lc_conf().modify(|_, w| unsafe {
+                        w.ext_mem_bk_size().bits(ext_mem_block_size(external))
+                    });
+                }
+            }
+            _ => {
+                let _ = (external, psram);
+            }
+        }
+    }
+
+    fn apply_config(&self, _config: &I2sDmaConfig) {}
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
         self.regs()
@@ -310,13 +361,6 @@ impl RegisterAccess for I2sDmaRxChannel<'_> {
             .modify(|_, w| w.check_owner().bit(check_owner.unwrap_or(true)));
     }
 
-    #[cfg(dma_ext_mem_configurable_block_size)]
-    fn set_ext_mem_block_size(&self, size: crate::dma::DmaExtMemBKSize) {
-        self.regs()
-            .lc_conf()
-            .modify(|_, w| unsafe { w.ext_mem_bk_size().bits(size as u8) });
-    }
-
     #[cfg(dma_can_access_psram)]
     fn can_access_psram(&self) -> bool {
         matches!(self.0, I2sDmaChannel(any::Inner::I2s0(_)))
@@ -333,6 +377,14 @@ impl RxRegisterAccess for I2sDmaRxChannel<'_> {
         self.regs()
             .lc_conf()
             .modify(|_, w| w.mem_trans_en().bit(en));
+    }
+
+    fn last_dscr_address(&self) -> usize {
+        self.regs()
+            .in_eof_des_addr()
+            .read()
+            .in_suc_eof_des_addr()
+            .bits() as usize
     }
 
     fn peripheral_interrupt(&self) -> Option<Interrupt> {
@@ -448,6 +500,7 @@ crate::any_peripheral! {
 }
 
 impl<'d> DmaChannel for I2sDmaChannel<'d> {
+    type Config = I2sDmaConfig;
     type Rx = I2sDmaRxChannel<'d>;
     type Tx = I2sDmaTxChannel<'d>;
 
@@ -470,6 +523,16 @@ impl I2sDmaChannel<'_> {
             fn register_block(&self) -> &I2sRegisterBlock;
             fn info(&self) -> &'static ChannelInfo;
             fn state(&self) -> &'static ChannelState;
+        }
+    }
+
+    // The DMA registers are in the I2S peripheral.
+    fn peripheral(&self) -> Peripheral {
+        match &self.0 {
+            #[cfg(soc_has_i2s0)]
+            any::Inner::I2s0(_) => Peripheral::I2s0,
+            #[cfg(soc_has_i2s1)]
+            any::Inner::I2s1(_) => Peripheral::I2s1,
         }
     }
 }

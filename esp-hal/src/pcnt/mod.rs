@@ -244,7 +244,7 @@ for_each_pcnt_unit! {
                     clock: crate::soc::clocks::PcntInstance::$sys,
                     interrupt: crate::peripherals::Interrupt::$interrupt,
                     dispatcher: paste::paste! { [<pcnt_irq_ $interrupt>] },
-                    register_block: crate::peripherals::$regs::ptr(),
+                    register_block: crate::peripherals::$regs::regs(),
                     lock: paste::paste! { &crate::pcnt::[<$regs _LOCK>] },
                     sig_ch: [crate::gpio::InputSignal::$sig_ch0, crate::gpio::InputSignal::$sig_ch1],
                     ctrl_ch: [crate::gpio::InputSignal::$ctrl_ch0, crate::gpio::InputSignal::$ctrl_ch1],

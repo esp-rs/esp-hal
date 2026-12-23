@@ -16,7 +16,7 @@
 
 use crate::{
     peripherals::{I2C_ANA_MST, LP_CLKRST, PCR, PMU, TIMG0},
-    soc::{regi2c, update_bus_clocks, with_single_bus_clock_update, xtal32k},
+    soc::{regi2c, update_bus_clocks, xtal32k},
 };
 
 define_clock_tree_types!();
@@ -30,17 +30,65 @@ define_clock_tree_types!();
 )]
 #[non_exhaustive]
 pub enum CpuClock {
-    /// 96 MHz CPU clock
+    /// 32 MHz CPU clock, driven by the crystal
+    _32MHz = 32,
+
+    /// 48 MHz CPU clock, driven by the BBPLL
+    _48MHz = 48,
+
+    /// 64 MHz CPU clock, driven by the flash PLL
+    _64MHz = 64,
+
+    /// 96 MHz CPU clock, driven by the BBPLL
     #[default]
     _96MHz = 96,
 }
 
 impl CpuClock {
+    const PRESET_32: ClockConfig = ClockConfig {
+        xtal_clk: None,
+        hp_root_clk: Some(HpRootClkConfig::Xtal),
+        cpu_clk: Some(CpuClkConfig::new(0)),
+        ahb_clk: Some(AhbClkConfig::new(0)),
+        apb_clk: Some(ApbClkConfig::new(0)),
+        crypto_clk: Some(CryptoClkConfig::PllF96m),
+        iomux_function_clock: Some(IomuxFunctionClockConfig::PllF48m),
+        lp_fast_clk: Some(LpFastClkConfig::RcFastClk),
+        lp_slow_clk: Some(xtal32k::default_lp_slow_clk()),
+        ble_lp_clk: Some(BleLpClkConfig::Xtal),
+        timg_calibration_clock: None,
+    };
+    const PRESET_48: ClockConfig = ClockConfig {
+        xtal_clk: None,
+        hp_root_clk: Some(HpRootClkConfig::Pll96),
+        cpu_clk: Some(CpuClkConfig::new(1)),
+        ahb_clk: Some(AhbClkConfig::new(3)),
+        apb_clk: Some(ApbClkConfig::new(0)),
+        crypto_clk: Some(CryptoClkConfig::PllF96m),
+        iomux_function_clock: Some(IomuxFunctionClockConfig::PllF48m),
+        lp_fast_clk: Some(LpFastClkConfig::RcFastClk),
+        lp_slow_clk: Some(xtal32k::default_lp_slow_clk()),
+        ble_lp_clk: Some(BleLpClkConfig::Xtal),
+        timg_calibration_clock: None,
+    };
+    const PRESET_64: ClockConfig = ClockConfig {
+        xtal_clk: None,
+        hp_root_clk: Some(HpRootClkConfig::Pll64),
+        cpu_clk: Some(CpuClkConfig::new(0)),
+        ahb_clk: Some(AhbClkConfig::new(1)),
+        apb_clk: Some(ApbClkConfig::new(0)),
+        crypto_clk: Some(CryptoClkConfig::PllF96m),
+        iomux_function_clock: Some(IomuxFunctionClockConfig::PllF48m),
+        lp_fast_clk: Some(LpFastClkConfig::RcFastClk),
+        lp_slow_clk: Some(xtal32k::default_lp_slow_clk()),
+        ble_lp_clk: Some(BleLpClkConfig::Xtal),
+        timg_calibration_clock: None,
+    };
     const PRESET_96: ClockConfig = ClockConfig {
         xtal_clk: None,
         hp_root_clk: Some(HpRootClkConfig::Pll96),
         cpu_clk: Some(CpuClkConfig::new(0)),
-        ahb_clk: Some(AhbClkConfig::new(0)),
+        ahb_clk: Some(AhbClkConfig::new(2)),
         apb_clk: Some(ApbClkConfig::new(0)),
         crypto_clk: Some(CryptoClkConfig::PllF96m),
         iomux_function_clock: Some(IomuxFunctionClockConfig::PllF48m),
@@ -54,6 +102,9 @@ impl CpuClock {
 impl From<CpuClock> for ClockConfig {
     fn from(value: CpuClock) -> ClockConfig {
         match value {
+            CpuClock::_32MHz => CpuClock::PRESET_32,
+            CpuClock::_48MHz => CpuClock::PRESET_48,
+            CpuClock::_64MHz => CpuClock::PRESET_64,
             CpuClock::_96MHz => CpuClock::PRESET_96,
         }
     }
@@ -68,6 +119,9 @@ impl Default for ClockConfig {
 impl ClockConfig {
     pub(crate) fn try_get_preset(self) -> Option<CpuClock> {
         match self {
+            v if v == CpuClock::PRESET_32 => Some(CpuClock::_32MHz),
+            v if v == CpuClock::PRESET_48 => Some(CpuClock::_48MHz),
+            v if v == CpuClock::PRESET_64 => Some(CpuClock::_64MHz),
             v if v == CpuClock::PRESET_96 => Some(CpuClock::_96MHz),
             _ => None,
         }
@@ -78,8 +132,16 @@ impl ClockConfig {
             self.xtal_clk = Some(XtalClkConfig::_32);
         }
 
-        with_single_bus_clock_update(|| self.apply(clocks));
+        self.apply(clocks);
     }
+}
+
+// BUS_CLOCK_UPDATE
+
+fn bus_clock_update_exit_impl(_group: &mut BusClockUpdate<'_>) {
+    // "When selecting the clock source of HP_ROOT_CLK, or configuring the clock divisor for CPU_CLK
+    // and AHB_CLK ..."
+    update_bus_clocks();
 }
 
 // XTAL_CLK
@@ -235,7 +297,7 @@ fn enable_hp_root_clk_impl(_clocks: &mut ClockTree, _en: bool) {
 }
 
 fn configure_hp_root_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<HpRootClkConfig>,
     new_config: HpRootClkConfig,
 ) {
@@ -247,14 +309,13 @@ fn configure_hp_root_clk_impl(
             HpRootClkConfig::RcFast => 2,
         })
     });
-
-    // "When selecting the clock source of HP_ROOT_CLK, or configuring the clock divisor for CPU_CLK
-    // and AHB_CLK ..."
-    update_bus_clocks();
 }
 
 // Idle frequency scaling. These functions write the registers, but do not change the
 // configuration that the clock tree stores.
+//
+// One bus clock update applies the root clock and both dividers together, so that CPU_CLK stays
+// an integer multiple of AHB_CLK.
 
 /// Switches HP_ROOT_CLK to XTAL_CLK if it is the PLL, with configured dividers that
 /// [`restore_cpu_clock`] can restore. Returns whether the clock changed.
@@ -270,19 +331,25 @@ pub(crate) fn switch_cpu_clock_to_xtal(clocks: &mut ClockTree) -> bool {
     {
         return false;
     }
-    // CPU_CLK must stay an integer multiple of AHB_CLK after each step.
-    configure_hp_root_clk_impl(clocks, None, HpRootClkConfig::Xtal);
-    configure_cpu_clk_impl(clocks, None, CpuClkConfig::new(0));
-    configure_ahb_clk_impl(clocks, None, AhbClkConfig::new(0));
+    clocks.bus_clock_update(|group| {
+        configure_hp_root_clk_impl(group, None, HpRootClkConfig::Xtal);
+        configure_cpu_clk_impl(group, None, CpuClkConfig::new(0));
+        configure_ahb_clk_impl(group, None, AhbClkConfig::new(0));
+    });
     true
 }
 
 /// Restores HP_ROOT_CLK and the CPU and AHB dividers that the clock tree configures.
 #[cfg(idle_frequency_scaling)]
 pub(crate) fn restore_cpu_clock(clocks: &mut ClockTree) {
-    configure_ahb_clk_impl(clocks, None, unwrap!(clocks.ahb_clk()));
-    configure_cpu_clk_impl(clocks, None, unwrap!(clocks.cpu_clk()));
-    configure_hp_root_clk_impl(clocks, None, unwrap!(clocks.hp_root_clk()));
+    let ahb_clk = unwrap!(clocks.ahb_clk());
+    let cpu_clk = unwrap!(clocks.cpu_clk());
+    let hp_root_clk = unwrap!(clocks.hp_root_clk());
+    clocks.bus_clock_update(|group| {
+        configure_ahb_clk_impl(group, None, ahb_clk);
+        configure_cpu_clk_impl(group, None, cpu_clk);
+        configure_hp_root_clk_impl(group, None, hp_root_clk);
+    });
 }
 
 // CPU_CLK
@@ -292,17 +359,13 @@ fn enable_cpu_clk_impl(_clocks: &mut ClockTree, _en: bool) {
 }
 
 fn configure_cpu_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<CpuClkConfig>,
     new_config: CpuClkConfig,
 ) {
     PCR::regs()
         .cpu_freq_conf()
         .modify(|_, w| unsafe { w.cpu_div_num().bits(new_config.divisor() as u8) });
-
-    // "When selecting the clock source of HP_ROOT_CLK, or configuring the clock divisor for CPU_CLK
-    // and AHB_CLK ..."
-    update_bus_clocks();
 }
 
 // AHB_CLK
@@ -312,17 +375,13 @@ fn enable_ahb_clk_impl(_clocks: &mut ClockTree, _en: bool) {
 }
 
 fn configure_ahb_clk_impl(
-    _clocks: &mut ClockTree,
+    _group: &mut BusClockUpdate<'_>,
     _old_config: Option<AhbClkConfig>,
     new_config: AhbClkConfig,
 ) {
     PCR::regs()
         .ahb_freq_conf()
         .modify(|_, w| unsafe { w.ahb_div_num().bits(new_config.divisor() as u8) });
-
-    // "When selecting the clock source of HP_ROOT_CLK, or configuring the clock divisor for CPU_CLK
-    // and AHB_CLK ..."
-    update_bus_clocks();
 }
 
 // APB_CLK
