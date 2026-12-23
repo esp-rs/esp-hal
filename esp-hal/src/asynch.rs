@@ -1,7 +1,7 @@
 //! Asynchronous utilities.
-use core::task::Waker;
+use core::{cell::Cell, task::Waker};
 
-use embassy_sync::waitqueue::AtomicWaker as EmbassyAtomicWaker;
+use esp_sync::NonReentrantMutex;
 
 // Keep this list in sync with the drivers that wait for a deadline.
 #[cfg(any(
@@ -60,7 +60,7 @@ pub(crate) use deadline::{wait_until, wake_at};
 
 /// Utility struct to register and wake a waker.
 pub struct AtomicWaker {
-    waker: EmbassyAtomicWaker,
+    waker: NonReentrantMutex<Cell<Option<Waker>>>,
 }
 
 impl core::panic::RefUnwindSafe for AtomicWaker {}
@@ -70,19 +70,29 @@ impl AtomicWaker {
     #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
         Self {
-            waker: EmbassyAtomicWaker::new(),
+            waker: NonReentrantMutex::new(Cell::new(None)),
         }
     }
 
     /// Registers a waker. Overwrites the previous waker, if any.
     #[inline]
     pub fn register(&self, w: &Waker) {
-        self.waker.register(w);
+        self.waker.with(|cell| {
+            cell.set(match cell.replace(None) {
+                Some(w2) if (w2.will_wake(w)) => Some(w2),
+                _ => Some(w.clone()),
+            })
+        })
     }
 
     /// Wakes the registered waker, if any.
     #[crate::ram]
     pub fn wake(&self) {
-        self.waker.wake();
+        self.waker.with(|cell| {
+            if let Some(w) = cell.replace(None) {
+                w.wake_by_ref();
+                cell.set(Some(w));
+            }
+        })
     }
 }
