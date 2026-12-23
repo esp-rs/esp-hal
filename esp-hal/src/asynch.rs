@@ -1,7 +1,8 @@
 //! Asynchronous utilities.
 use core::task::Waker;
 
-use embassy_sync::waitqueue::AtomicWaker as EmbassyAtomicWaker;
+use embassy_sync_08::waitqueue::GenericAtomicWaker;
+use esp_sync::RawMutex;
 
 // Keep this list in sync with the drivers that wait for a deadline.
 #[cfg(any(
@@ -60,7 +61,7 @@ pub(crate) use deadline::{wait_until, wake_at};
 
 /// Utility struct to register and wake a waker.
 pub struct AtomicWaker {
-    waker: EmbassyAtomicWaker,
+    waker: GenericAtomicWaker<RawMutex>,
 }
 
 impl core::panic::RefUnwindSafe for AtomicWaker {}
@@ -70,7 +71,7 @@ impl AtomicWaker {
     #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
         Self {
-            waker: EmbassyAtomicWaker::new(),
+            waker: GenericAtomicWaker::new(RawMutex::new()),
         }
     }
 
