@@ -3025,7 +3025,6 @@ mod qspi_dma {
         dma_tx_buf: DmaTxBuf,
         write: u8,
         command_data_mode: DataMode,
-        dummy: u8,
     ) -> (SpiUnderTest, DmaTxBuf) {
         let transfer = spi
             .half_duplex_write_buffer(
@@ -3035,7 +3034,7 @@ mod qspi_dma {
                     write as u32 | (write as u32) << 8 | (write as u32) << 16,
                     DataMode::Quad,
                 ),
-                dummy,
+                0,
                 dma_tx_buf.len(),
                 dma_tx_buf,
             )
@@ -3050,7 +3049,6 @@ mod qspi_dma {
         tx_buf: &[u8],
         write: u8,
         command_data_mode: DataMode,
-        dummy: u8,
     ) -> Spi<'s, Blocking> {
         spi.half_duplex_write(
             DataMode::Quad,
@@ -3059,7 +3057,7 @@ mod qspi_dma {
                 write as u32 | (write as u32) << 8 | (write as u32) << 16,
                 DataMode::Quad,
             ),
-            dummy,
+            0,
             tx_buf,
         )
         .unwrap();
@@ -3089,7 +3087,7 @@ mod qspi_dma {
         dma_tx_buf.fill(&[0x00; DMA_BUFFER_SIZE]);
 
         for command_data_mode in COMMAND_DATA_MODES {
-            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, expected, command_data_mode, 0);
+            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, expected, command_data_mode);
 
             mosi_mirror.set_high();
 
@@ -3119,7 +3117,7 @@ mod qspi_dma {
 
             unit0.clear();
             unit1.clear();
-            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, write, command_data_mode, 0);
+            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, write, command_data_mode);
             assert_eq!(unit0.value() + unit1.value(), 8);
 
             if data_on_multiple_pins {
@@ -3133,21 +3131,18 @@ mod qspi_dma {
             }
 
             dma_tx_buf.set_length(0);
-            for dummy in [0, 4] {
-                unit0.clear();
-                unit1.clear();
-                (spi, dma_tx_buf) =
-                    transfer_write(spi, dma_tx_buf, write, command_data_mode, dummy);
-                assert_eq!(unit0.value() + unit1.value(), 4);
+            unit0.clear();
+            unit1.clear();
+            (spi, dma_tx_buf) = transfer_write(spi, dma_tx_buf, write, command_data_mode);
+            assert_eq!(unit0.value() + unit1.value(), 4);
 
-                if data_on_multiple_pins {
-                    if command_data_mode == DataMode::SingleTwoDataLines {
-                        assert_eq!(unit0.value(), 1);
-                        assert_eq!(unit1.value(), 3);
-                    } else {
-                        assert_eq!(unit0.value(), 0);
-                        assert_eq!(unit1.value(), 4);
-                    }
+            if data_on_multiple_pins {
+                if command_data_mode == DataMode::SingleTwoDataLines {
+                    assert_eq!(unit0.value(), 1);
+                    assert_eq!(unit1.value(), 3);
+                } else {
+                    assert_eq!(unit0.value(), 0);
+                    assert_eq!(unit1.value(), 4);
                 }
             }
         }
@@ -3192,31 +3187,29 @@ mod qspi_dma {
                 }
             }
 
-            for dummy in [0, 4] {
-                unit0.clear();
-                unit1.clear();
-                spi.half_duplex_write_async(
+            unit0.clear();
+            unit1.clear();
+            spi.half_duplex_write_async(
+                DataMode::Quad,
+                Command::_8Bit(write as u16, command_data_mode),
+                Address::_24Bit(
+                    write as u32 | (write as u32) << 8 | (write as u32) << 16,
                     DataMode::Quad,
-                    Command::_8Bit(write as u16, command_data_mode),
-                    Address::_24Bit(
-                        write as u32 | (write as u32) << 8 | (write as u32) << 16,
-                        DataMode::Quad,
-                    ),
-                    dummy,
-                    &[],
-                )
-                .await
-                .unwrap();
-                assert_eq!(unit0.value() + unit1.value(), 4);
+                ),
+                0,
+                &[],
+            )
+            .await
+            .unwrap();
+            assert_eq!(unit0.value() + unit1.value(), 4);
 
-                if data_on_multiple_pins {
-                    if command_data_mode == DataMode::SingleTwoDataLines {
-                        assert_eq!(unit0.value(), 1);
-                        assert_eq!(unit1.value(), 3);
-                    } else {
-                        assert_eq!(unit0.value(), 0);
-                        assert_eq!(unit1.value(), 4);
-                    }
+            if data_on_multiple_pins {
+                if command_data_mode == DataMode::SingleTwoDataLines {
+                    assert_eq!(unit0.value(), 1);
+                    assert_eq!(unit1.value(), 3);
+                } else {
+                    assert_eq!(unit0.value(), 0);
+                    assert_eq!(unit1.value(), 4);
                 }
             }
         }
@@ -3237,7 +3230,7 @@ mod qspi_dma {
         for command_data_mode in COMMAND_DATA_MODES {
             unit0.clear();
             unit1.clear();
-            spi = transfer_write_cpu(spi, &tx_buf, write, command_data_mode, 0);
+            spi = transfer_write_cpu(spi, &tx_buf, write, command_data_mode);
             assert_eq!(unit0.value() + unit1.value(), (BUFFER_SIZE + 4) as _);
 
             if data_on_multiple_pins {
@@ -3250,20 +3243,18 @@ mod qspi_dma {
                 }
             }
 
-            for dummy in [0, 4] {
-                unit0.clear();
-                unit1.clear();
-                spi = transfer_write_cpu(spi, &[], write, command_data_mode, dummy);
-                assert_eq!(unit0.value() + unit1.value(), 4);
+            unit0.clear();
+            unit1.clear();
+            spi = transfer_write_cpu(spi, &[], write, command_data_mode);
+            assert_eq!(unit0.value() + unit1.value(), 4);
 
-                if data_on_multiple_pins {
-                    if command_data_mode == DataMode::SingleTwoDataLines {
-                        assert_eq!(unit0.value(), 1);
-                        assert_eq!(unit1.value(), 3);
-                    } else {
-                        assert_eq!(unit0.value(), 0);
-                        assert_eq!(unit1.value(), 4);
-                    }
+            if data_on_multiple_pins {
+                if command_data_mode == DataMode::SingleTwoDataLines {
+                    assert_eq!(unit0.value(), 1);
+                    assert_eq!(unit1.value(), 3);
+                } else {
+                    assert_eq!(unit0.value(), 0);
+                    assert_eq!(unit1.value(), 4);
                 }
             }
         }
