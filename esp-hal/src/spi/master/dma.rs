@@ -729,11 +729,19 @@ impl<'d> SpiDma<'d, Async> {
         let _clock = SpiClockGuard::new(self.spi.info());
 
         if buffer.is_empty() {
-            self.dma_driver().disable_dma();
-            return self
-                .driver()
-                .half_duplex_write_async(data_mode, cmd, address, dummy, buffer)
-                .await;
+            #[cfg(all(spi_master_version = "1", spi_address_workaround))]
+            if super::low_level::needs_address_workaround(address, 0) {
+                self.dma_driver().disable_dma();
+                return self
+                    .driver()
+                    .half_duplex_write_async(data_mode, cmd, address, dummy, buffer)
+                    .await;
+            }
+
+            let tx_buffer = unsafe { NoBuffer(self.spi.dma_state().tx_buffer().prepare()) };
+            self.half_duplex_write_dma_async(data_mode, cmd, address, dummy, 0, tx_buffer)
+                .await?;
+            return Ok(());
         }
 
         // Transfers below the configured threshold can skip the DMA setup cost entirely.

@@ -2253,6 +2253,7 @@ mod write {
         // Connecting an input through the GPIO matrix selects the GPIO function of the pin. Where
         // the pin has SCLK as IO MUX function, this must happen before the SPI driver selects it.
         let sclk_unit = Unit::new(peripherals.PCNT0_UNIT2);
+        sclk_unit.set_filter(Some(10)).unwrap();
         sclk_unit.channel0.set_edge_signal(sclk.peripheral_input());
         sclk_unit
             .channel0
