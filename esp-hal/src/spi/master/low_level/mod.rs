@@ -544,6 +544,47 @@ impl Driver {
         version::set_cs_keep_active(self, !last);
     }
 
+    /// Sends `cmd` and a dual/quad `address` in the MOSI data phase.
+    ///
+    /// On ESP32, dual/quad addresses fall back to a single line when there is no data phase.
+    /// Set `keep_cs` to hold CS low for a following [`Self::start_trailing_dummy`] phase.
+    #[cfg(all(spi_master_version = "1", spi_address_workaround))]
+    #[cfg_attr(place_spi_master_driver_in_ram, ram)]
+    pub(super) fn start_emulated_address(
+        &self,
+        cmd: Command,
+        address: Address,
+        keep_cs: bool,
+    ) -> Result<(), Error> {
+        let (addr_bytes, len) = encode_address_bytes(address);
+        self.setup_half_duplex(true, cmd, Address::None, false, 0, false, address.mode())?;
+        self.prepare_half_duplex_chunk(true, !keep_cs);
+        self.configure_datalen(0, len);
+        self.fill_fifo(&addr_bytes[4 - len..]);
+        self.start_operation();
+        Ok(())
+    }
+
+    /// Runs a dummy-only phase after [`Self::start_emulated_address`] and releases CS.
+    #[cfg(all(spi_master_version = "1", spi_address_workaround))]
+    #[cfg_attr(place_spi_master_driver_in_ram, ram)]
+    pub(super) fn start_trailing_dummy(&self, dummy: u8) {
+        self.regs().user().modify(|_, w| {
+            w.usr_command().clear_bit();
+            w.usr_addr().clear_bit();
+            w.usr_mosi().clear_bit();
+            w.usr_miso().clear_bit();
+            w.usr_dummy().set_bit();
+            w.cs_setup().clear_bit();
+            w.cs_hold().clear_bit()
+        });
+        self.regs()
+            .user1()
+            .modify(|_, w| unsafe { w.usr_dummy_cyclelen().bits(dummy - 1) });
+        version::set_cs_keep_active(self, false);
+        self.start_operation();
+    }
+
     /// Blocking, FIFO-based half-duplex read.
     ///
     /// Performs the command, address, dummy, and data phases as a single SPI transaction without
@@ -602,31 +643,16 @@ impl Driver {
         dummy: u8,
         buffer: &[u8],
     ) -> Result<(), Error> {
-        cfg_select! {
-            all(spi_master_version = "1", spi_address_workaround) => {
-                let mut buffer = buffer;
-                let mut data_mode = data_mode;
-                let mut address = address;
-                let addr_bytes;
-                if buffer.is_empty() && !address.is_none() {
-                    // If the buffer is empty, we need to send a dummy byte
-                    // to trigger the address phase.
-                    let bytes_to_write = address.width().div_ceil(8);
-                    // The address register is read in big-endian order,
-                    // we have to prepare the emulated write in the same way.
-                    addr_bytes = address.value().to_be_bytes();
-                    buffer = &addr_bytes[4 - bytes_to_write..][..bytes_to_write];
-                    data_mode = address.mode();
-                    address = Address::None;
-                }
-
-                if dummy > 0 {
-                    // FIXME: https://github.com/esp-rs/esp-hal/issues/2240
-                    error!("Dummy bits are not supported without data");
-                    return Err(Error::Unsupported);
-                }
+        #[cfg(all(spi_master_version = "1", spi_address_workaround))]
+        if needs_address_workaround(address, buffer.len()) {
+            let _keep_cs = DropGuard::new((), |_| version::set_cs_keep_active(self, false));
+            self.start_emulated_address(cmd, address, dummy > 0)?;
+            self.flush()?;
+            if dummy > 0 {
+                self.start_trailing_dummy(dummy);
+                self.flush()?;
             }
-            _ => {}
+            return Ok(());
         }
 
         self.setup_half_duplex(
@@ -718,31 +744,16 @@ impl Driver {
         dummy: u8,
         buffer: &[u8],
     ) -> Result<(), Error> {
-        cfg_select! {
-            all(spi_master_version = "1", spi_address_workaround) => {
-                let mut buffer = buffer;
-                let mut data_mode = data_mode;
-                let mut address = address;
-                let addr_bytes;
-                if buffer.is_empty() && !address.is_none() {
-                    // If the buffer is empty, we need to send a dummy byte
-                    // to trigger the address phase.
-                    let bytes_to_write = address.width().div_ceil(8);
-                    // The address register is read in big-endian order,
-                    // we have to prepare the emulated write in the same way.
-                    addr_bytes = address.value().to_be_bytes();
-                    buffer = &addr_bytes[4 - bytes_to_write..][..bytes_to_write];
-                    data_mode = address.mode();
-                    address = Address::None;
-                }
-
-                if dummy > 0 {
-                    // FIXME: https://github.com/esp-rs/esp-hal/issues/2240
-                    error!("Dummy bits are not supported without data");
-                    return Err(Error::Unsupported);
-                }
+        #[cfg(all(spi_master_version = "1", spi_address_workaround))]
+        if needs_address_workaround(address, buffer.len()) {
+            let _keep_cs = DropGuard::new((), |_| version::set_cs_keep_active(self, false));
+            self.start_emulated_address(cmd, address, dummy > 0)?;
+            self.flush_async_or_abort().await;
+            if dummy > 0 {
+                self.start_trailing_dummy(dummy);
+                self.flush_async_or_abort().await;
             }
-            _ => {}
+            return Ok(());
         }
 
         self.setup_half_duplex(
@@ -944,6 +955,20 @@ impl Driver {
 
         version::configure_datalen(self, rx_len.saturating_sub(1), tx_len.saturating_sub(1));
     }
+}
+
+/// Returns `true` when ESP32 needs to emulate a dual/quad address in the data phase.
+#[cfg(all(spi_master_version = "1", spi_address_workaround))]
+pub(super) fn needs_address_workaround(address: Address, data_len: usize) -> bool {
+    data_len == 0 && matches!(address.mode(), DataMode::Dual | DataMode::Quad)
+}
+
+/// Encodes `address` into big-endian bytes matching the hardware address register order.
+#[cfg(all(spi_master_version = "1", spi_address_workaround))]
+#[cfg_attr(place_spi_master_driver_in_ram, ram)]
+pub(super) fn encode_address_bytes(address: Address) -> ([u8; 4], usize) {
+    let len = address.width().div_ceil(8);
+    (address.value().to_be_bytes(), len)
 }
 
 impl PartialEq for Info {
