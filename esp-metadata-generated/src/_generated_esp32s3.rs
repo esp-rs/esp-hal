@@ -454,6 +454,21 @@ macro_rules! property {
     ("ledc.channel_count", str) => {
         stringify!(8)
     };
+    ("ledc.timer_count") => {
+        4
+    };
+    ("ledc.timer_count", str) => {
+        stringify!(4)
+    };
+    ("ledc.timer_bit_width") => {
+        14
+    };
+    ("ledc.timer_bit_width", str) => {
+        stringify!(14)
+    };
+    ("ledc.has_high_speed_mode") => {
+        false
+    };
     ("sdm.channel_count") => {
         8
     };
@@ -6121,6 +6136,41 @@ macro_rules! for_each_pcnt_unit {
 }
 #[macro_export]
 #[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
+macro_rules! for_each_ledc_timer {
+    ($($pattern:tt => $code:tt;)*) => {
+        macro_rules! _for_each_inner_ledc_timer { $(($pattern) => $code;)* ($other : tt)
+        => {} } _for_each_inner_ledc_timer!((0, LEDC_TIMER0, LedcTimer0, false));
+        _for_each_inner_ledc_timer!((1, LEDC_TIMER1, LedcTimer1, false));
+        _for_each_inner_ledc_timer!((2, LEDC_TIMER2, LedcTimer2, false));
+        _for_each_inner_ledc_timer!((3, LEDC_TIMER3, LedcTimer3, false));
+        _for_each_inner_ledc_timer!((all(0, LEDC_TIMER0, LedcTimer0, false), (1,
+        LEDC_TIMER1, LedcTimer1, false), (2, LEDC_TIMER2, LedcTimer2, false), (3,
+        LEDC_TIMER3, LedcTimer3, false)));
+    };
+}
+#[macro_export]
+#[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
+macro_rules! for_each_ledc_channel {
+    ($($pattern:tt => $code:tt;)*) => {
+        macro_rules! _for_each_inner_ledc_channel { $(($pattern) => $code;)* ($other :
+        tt) => {} } _for_each_inner_ledc_channel!((0, LEDC_CH0, LedcCh0, LEDC_LS_SIG0,
+        false)); _for_each_inner_ledc_channel!((1, LEDC_CH1, LedcCh1, LEDC_LS_SIG1,
+        false)); _for_each_inner_ledc_channel!((2, LEDC_CH2, LedcCh2, LEDC_LS_SIG2,
+        false)); _for_each_inner_ledc_channel!((3, LEDC_CH3, LedcCh3, LEDC_LS_SIG3,
+        false)); _for_each_inner_ledc_channel!((4, LEDC_CH4, LedcCh4, LEDC_LS_SIG4,
+        false)); _for_each_inner_ledc_channel!((5, LEDC_CH5, LedcCh5, LEDC_LS_SIG5,
+        false)); _for_each_inner_ledc_channel!((6, LEDC_CH6, LedcCh6, LEDC_LS_SIG6,
+        false)); _for_each_inner_ledc_channel!((7, LEDC_CH7, LedcCh7, LEDC_LS_SIG7,
+        false)); _for_each_inner_ledc_channel!((all(0, LEDC_CH0, LedcCh0, LEDC_LS_SIG0,
+        false), (1, LEDC_CH1, LedcCh1, LEDC_LS_SIG1, false), (2, LEDC_CH2, LedcCh2,
+        LEDC_LS_SIG2, false), (3, LEDC_CH3, LedcCh3, LEDC_LS_SIG3, false), (4, LEDC_CH4,
+        LedcCh4, LEDC_LS_SIG4, false), (5, LEDC_CH5, LedcCh5, LEDC_LS_SIG5, false), (6,
+        LEDC_CH6, LedcCh6, LEDC_LS_SIG6, false), (7, LEDC_CH7, LedcCh7, LEDC_LS_SIG7,
+        false)));
+    };
+}
+#[macro_export]
+#[cfg_attr(docsrs, doc(cfg(feature = "_device-selected")))]
 macro_rules! for_each_peripheral {
     ($($pattern:tt => $code:tt;)*) => {
         macro_rules! _for_each_inner_peripheral { $(($pattern) => $code;)* ($other : tt)
@@ -6385,6 +6435,26 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((@ peri_type #[doc = "SDM_CH6 peripheral singleton"]
         SDM_CH6 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc
         = "SDM_CH7 peripheral singleton"] SDM_CH7 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc =
+        "LEDC_TIMER0 peripheral singleton"] LEDC_TIMER0 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc =
+        "LEDC_TIMER1 peripheral singleton"] LEDC_TIMER1 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc =
+        "LEDC_TIMER2 peripheral singleton"] LEDC_TIMER2 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc =
+        "LEDC_TIMER3 peripheral singleton"] LEDC_TIMER3 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "LEDC_CH0 peripheral singleton"]
+        LEDC_CH0 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "LEDC_CH1 peripheral singleton"] LEDC_CH1 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "LEDC_CH2 peripheral singleton"]
+        LEDC_CH2 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "LEDC_CH3 peripheral singleton"] LEDC_CH3 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "LEDC_CH4 peripheral singleton"]
+        LEDC_CH4 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "LEDC_CH5 peripheral singleton"] LEDC_CH5 <= virtual() (unstable)));
+        _for_each_inner_peripheral!((@ peri_type #[doc = "LEDC_CH6 peripheral singleton"]
+        LEDC_CH6 <= virtual() (unstable))); _for_each_inner_peripheral!((@ peri_type
+        #[doc = "LEDC_CH7 peripheral singleton"] LEDC_CH7 <= virtual() (unstable)));
         _for_each_inner_peripheral!((@ peri_type #[doc = "AES peripheral singleton"] AES
         <= AES(AES : { bind_peri_interrupt, enable_peri_interrupt, disable_peri_interrupt
         }) (unstable))); _for_each_inner_peripheral!((@ peri_type #[doc =
@@ -6570,6 +6640,18 @@ macro_rules! for_each_peripheral {
         _for_each_inner_peripheral!((SDM_CH5(unstable)));
         _for_each_inner_peripheral!((SDM_CH6(unstable)));
         _for_each_inner_peripheral!((SDM_CH7(unstable)));
+        _for_each_inner_peripheral!((LEDC_TIMER0(unstable)));
+        _for_each_inner_peripheral!((LEDC_TIMER1(unstable)));
+        _for_each_inner_peripheral!((LEDC_TIMER2(unstable)));
+        _for_each_inner_peripheral!((LEDC_TIMER3(unstable)));
+        _for_each_inner_peripheral!((LEDC_CH0(unstable)));
+        _for_each_inner_peripheral!((LEDC_CH1(unstable)));
+        _for_each_inner_peripheral!((LEDC_CH2(unstable)));
+        _for_each_inner_peripheral!((LEDC_CH3(unstable)));
+        _for_each_inner_peripheral!((LEDC_CH4(unstable)));
+        _for_each_inner_peripheral!((LEDC_CH5(unstable)));
+        _for_each_inner_peripheral!((LEDC_CH6(unstable)));
+        _for_each_inner_peripheral!((LEDC_CH7(unstable)));
         _for_each_inner_peripheral!((AES(unstable)));
         _for_each_inner_peripheral!((APB_CTRL(unstable)));
         _for_each_inner_peripheral!((APB_SARADC(unstable)));
@@ -6865,7 +6947,22 @@ macro_rules! for_each_peripheral {
         "SDM_CH5 peripheral singleton"] SDM_CH5 <= virtual() (unstable)), (@ peri_type
         #[doc = "SDM_CH6 peripheral singleton"] SDM_CH6 <= virtual() (unstable)), (@
         peri_type #[doc = "SDM_CH7 peripheral singleton"] SDM_CH7 <= virtual()
-        (unstable)), (@ peri_type #[doc = "AES peripheral singleton"] AES <= AES(AES : {
+        (unstable)), (@ peri_type #[doc = "LEDC_TIMER0 peripheral singleton"] LEDC_TIMER0
+        <= virtual() (unstable)), (@ peri_type #[doc =
+        "LEDC_TIMER1 peripheral singleton"] LEDC_TIMER1 <= virtual() (unstable)), (@
+        peri_type #[doc = "LEDC_TIMER2 peripheral singleton"] LEDC_TIMER2 <= virtual()
+        (unstable)), (@ peri_type #[doc = "LEDC_TIMER3 peripheral singleton"] LEDC_TIMER3
+        <= virtual() (unstable)), (@ peri_type #[doc = "LEDC_CH0 peripheral singleton"]
+        LEDC_CH0 <= virtual() (unstable)), (@ peri_type #[doc =
+        "LEDC_CH1 peripheral singleton"] LEDC_CH1 <= virtual() (unstable)), (@ peri_type
+        #[doc = "LEDC_CH2 peripheral singleton"] LEDC_CH2 <= virtual() (unstable)), (@
+        peri_type #[doc = "LEDC_CH3 peripheral singleton"] LEDC_CH3 <= virtual()
+        (unstable)), (@ peri_type #[doc = "LEDC_CH4 peripheral singleton"] LEDC_CH4 <=
+        virtual() (unstable)), (@ peri_type #[doc = "LEDC_CH5 peripheral singleton"]
+        LEDC_CH5 <= virtual() (unstable)), (@ peri_type #[doc =
+        "LEDC_CH6 peripheral singleton"] LEDC_CH6 <= virtual() (unstable)), (@ peri_type
+        #[doc = "LEDC_CH7 peripheral singleton"] LEDC_CH7 <= virtual() (unstable)), (@
+        peri_type #[doc = "AES peripheral singleton"] AES <= AES(AES : {
         bind_peri_interrupt, enable_peri_interrupt, disable_peri_interrupt })
         (unstable)), (@ peri_type #[doc = "APB_CTRL peripheral singleton"] APB_CTRL <=
         APB_CTRL() (unstable)), (@ peri_type #[doc = "APB_SARADC peripheral singleton"]
@@ -6979,11 +7076,15 @@ macro_rules! for_each_peripheral {
         (RMT_CH4(unstable)), (RMT_CH5(unstable)), (RMT_CH6(unstable)),
         (RMT_CH7(unstable)), (SDM_CH0(unstable)), (SDM_CH1(unstable)),
         (SDM_CH2(unstable)), (SDM_CH3(unstable)), (SDM_CH4(unstable)),
-        (SDM_CH5(unstable)), (SDM_CH6(unstable)), (SDM_CH7(unstable)), (AES(unstable)),
-        (APB_CTRL(unstable)), (APB_SARADC(unstable)), (ASSIST_DEBUG(unstable)),
-        (DMA(unstable)), (DS(unstable)), (EXTMEM(unstable)), (GPIO(unstable)),
-        (GPIO_SD(unstable)), (HMAC(unstable)), (I2C_ANA_MST(unstable)), (I2C0), (I2C1),
-        (I2S0(unstable)), (I2S1(unstable)), (INTERRUPT_CORE0(unstable)),
+        (SDM_CH5(unstable)), (SDM_CH6(unstable)), (SDM_CH7(unstable)),
+        (LEDC_TIMER0(unstable)), (LEDC_TIMER1(unstable)), (LEDC_TIMER2(unstable)),
+        (LEDC_TIMER3(unstable)), (LEDC_CH0(unstable)), (LEDC_CH1(unstable)),
+        (LEDC_CH2(unstable)), (LEDC_CH3(unstable)), (LEDC_CH4(unstable)),
+        (LEDC_CH5(unstable)), (LEDC_CH6(unstable)), (LEDC_CH7(unstable)),
+        (AES(unstable)), (APB_CTRL(unstable)), (APB_SARADC(unstable)),
+        (ASSIST_DEBUG(unstable)), (DMA(unstable)), (DS(unstable)), (EXTMEM(unstable)),
+        (GPIO(unstable)), (GPIO_SD(unstable)), (HMAC(unstable)), (I2C_ANA_MST(unstable)),
+        (I2C0), (I2C1), (I2S0(unstable)), (I2S1(unstable)), (INTERRUPT_CORE0(unstable)),
         (INTERRUPT_CORE1(unstable)), (IO_MUX(unstable)), (LCD_CAM(unstable)),
         (LEDC(unstable)), (LPWR(unstable)), (RTC_TIMER(unstable)), (MCPWM0(unstable)),
         (MCPWM1(unstable)), (PCNT(unstable)), (PERI_BACKUP(unstable)), (RMT(unstable)),

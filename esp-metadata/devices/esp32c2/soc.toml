@@ -250,6 +250,8 @@ wakeup_sources = {
 support_status = { status = "partial", issue = 6765 }
 version = 2
 channel_count = 6
+timer_count = 4
+timer_bit_width = 14
 
 ## Miscellaneous
 [device.io_mux]
