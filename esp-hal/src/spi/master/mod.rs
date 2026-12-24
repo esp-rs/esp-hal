@@ -55,6 +55,7 @@ use crate::{
     Async,
     Blocking,
     DriverMode,
+    clock::ll::{SpiInstance, SpiSckConfig},
     gpio::{
         InputConfig,
         NoPin,
@@ -418,23 +419,21 @@ impl Address {
 #[instability::unstable]
 pub use crate::soc::clocks::SpiFunctionClockConfig as ClockSource;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+struct CachedSck {
+    source_hz: u32,
+    dividers: Result<SpiSckConfig, ConfigError>,
+}
+
 /// SPI peripheral configuration
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, procmacros::BuilderLite)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
 pub struct Config {
-    /// The precomputed clock configuration register value.
-    ///
-    /// Clock divider calculations are relatively expensive, and the SPI
-    /// peripheral is commonly expected to be used in a shared bus
-    /// configuration, where different devices may need different bus clock
-    /// frequencies. To reduce the time required to reconfigure the bus, the
-    /// clock register value is cached here for each configuration.
-    ///
-    /// This field is not intended to be set from application code, and is only used
-    /// internally.
+    /// Precomputed dividers for reuse when reconfiguring a shared bus.
     #[builder_lite(skip)]
-    reg: Result<u32, ConfigError>,
+    sck: CachedSck,
 
     /// The target frequency.
     #[builder_lite(skip_setter)]
@@ -472,19 +471,17 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut this = Config {
-            reg: Ok(0),
-            frequency: Rate::from_mhz(1),
-            clock_source: ClockSource::default(),
+        let frequency = Rate::from_mhz(1);
+        let clock_source = ClockSource::default();
+        Self {
+            sck: Self::precalculate_sck(clock_source, frequency),
+            frequency,
+            clock_source,
             mode: Mode::_0,
             read_bit_order: BitOrder::MsbFirst,
             write_bit_order: BitOrder::MsbFirst,
             min_async_transfer_size: 0,
-        };
-
-        this.reg = this.recalculate();
-
-        this
+        }
     }
 }
 
@@ -495,7 +492,7 @@ impl Config {
     /// so the bus never runs faster than requested.
     pub fn with_frequency(mut self, frequency: Rate) -> Self {
         self.frequency = frequency;
-        self.reg = self.recalculate();
+        self.sck = Self::precalculate_sck(self.clock_source, frequency);
 
         self
     }
@@ -504,134 +501,75 @@ impl Config {
     #[instability::unstable]
     pub fn with_clock_source(mut self, clock_source: ClockSource) -> Self {
         self.clock_source = clock_source;
-        self.reg = self.recalculate();
+        self.sck = Self::precalculate_sck(clock_source, self.frequency);
 
         self
     }
 
-    fn clock_source_freq_hz(&self) -> Rate {
-        Rate::from_hz(cfg_select! {
+    pub(super) fn function_clock_hz(clock_source: ClockSource) -> u32 {
+        cfg_select! {
             soc_clock_node_spi_function_clock_is_configurable => {
-                crate::soc::clocks::SpiInstance::function_clock_config_frequency(self.clock_source)
+                SpiInstance::function_clock_config_frequency(clock_source)
             }
-            _ => {
-                crate::soc::clocks::SpiInstance::function_clock_source_frequency(self.clock_source)
-            }
-        })
+            _ => SpiInstance::function_clock_source_frequency(clock_source),
+        }
     }
 
-    fn recalculate(&self) -> Result<u32, ConfigError> {
-        // TODO: model peripheral-side clock divider, allow the user to directly configure it
-        // taken from https://github.com/apache/incubator-nuttx/blob/8267a7618629838231256edfa666e44b5313348e/arch/risc-v/src/esp32c3/esp32c3_spi.c#L496
-        let source_freq = self.clock_source_freq_hz();
-
-        // In HW, n, h and l fields range from 1 to 64, pre ranges from 1 to 8K.
-        // The value written to register is one lower than the used value.
-
-        if self.frequency >= source_freq {
-            // Bypass the divider, which is exactly the source frequency.
-            // Set the SPI_CLK_EQU_SYSCLK bit.
-            return Ok(1 << 31);
+    fn precalculate_sck(clock_source: ClockSource, frequency: Rate) -> CachedSck {
+        let source_hz = Self::function_clock_hz(clock_source);
+        CachedSck {
+            source_hz,
+            dividers: Self::calculate_sck(source_hz, frequency.as_hz()),
         }
-
-        let (n, pre) = Self::divider_pair(source_freq.as_hz(), self.frequency.as_hz());
-
-        // In master mode, L == N
-        let l = n;
-
-        // In master mode, this field must be floor((SPI_CLKCNT_N + 1)/2 - 1)
-        let h = (n / 2).max(1);
-
-        Ok((l - 1) // SPI_CLKCNT_L
-            | ((h - 1) << 6) // SPI_CLKCNT_H
-            | ((n - 1) << 12) // SPI_CLKCNT_N
-            | ((pre - 1) << 18)) // SPI_CLKDIV_PRE
     }
 
-    /// Finds the `(n, pre)` pair producing the highest bus frequency that does
-    /// not exceed `target_freq_hz`, where `n` is `SPI_CLKCNT_N + 1` and `pre` is
-    /// `SPI_CLKDIV_PRE + 1`.
-    ///
-    /// The peripheral divides the source clock by `pre * n`, so this is the
-    /// smallest divider that does not overshoot. `n` also determines the duty
-    /// cycle resolution, so among pairs forming that divider the one with the
-    /// largest `n` is preferred.
-    ///
-    /// Out-of-range frequencies (see [`Config::validate`]) yield the slowest pair
-    /// available rather than an error.
-    fn divider_pair(source_freq_hz: u32, target_freq_hz: u32) -> (u32, u32) {
-        // A zero target is rejected by `validate`, but must not divide by zero
-        // here.
-        if target_freq_hz == 0 {
-            return (64, 16);
+    pub(super) fn sck_config(&self, source_hz: u32) -> Result<SpiSckConfig, ConfigError> {
+        if source_hz == self.sck.source_hz {
+            self.sck.dividers
+        } else {
+            Self::calculate_sck(source_hz, self.frequency.as_hz())
+        }
+    }
+
+    fn calculate_sck(source_hz: u32, requested_hz: u32) -> Result<SpiSckConfig, ConfigError> {
+        const MAX_N: u32 = property!("clock_tree.spi.sck.n").1;
+        const HW_MAX_PRE: u32 = property!("clock_tree.spi.sck.pre").1;
+        // The driver limits the search to 16 even on ESP32 and ESP32-S2.
+        const MAX_PRE: u32 = if HW_MAX_PRE < 16 { HW_MAX_PRE } else { 16 };
+
+        if requested_hz == 0 || requested_hz > source_hz {
+            return Err(ConfigError::FrequencyOutOfRange);
         }
 
-        // Any smaller divider would run the bus faster than requested. `n` starts
-        // at 2 so that h/l can describe at least one high and one low pulse.
-        let min_divider = source_freq_hz.div_ceil(target_freq_hz).max(2);
-
-        // A `pre` of 1 offers every divider up to 64, so if the smallest usable
-        // divider is in that range we can form it directly, with the largest `n`
-        // that produces it.
-        if min_divider <= 64 {
-            return (min_divider, 1);
+        let min_divider = source_hz.div_ceil(requested_hz);
+        if min_divider > MAX_N * MAX_PRE {
+            return Err(ConfigError::FrequencyOutOfRange);
+        }
+        if min_divider <= MAX_N {
+            return Ok(SpiSckConfig::new(min_divider, 1));
         }
 
-        // `n` maxes out at 64, so a smaller `pre` cannot bring the source clock
-        // down to the target. As `n` shrinks when `pre` grows, walking `pre`
-        // upwards visits the candidates in order of decreasing duty cycle
-        // resolution, which lets us keep the first of several that share a
-        // divider.
-        //
-        // The seed is the slowest pair, which also answers requests below the
-        // supported range.
-        let mut best = (64, 16);
-        let mut best_divider = 64 * 16;
-
+        // For ties, the first pair has the largest n and best duty cycle resolution.
+        let (mut best_n, mut best_pre) = (MAX_N, MAX_PRE);
         // A `for` loop over a range would leave a divide-by-zero check on `pre`
         // in the generated code, as the lower bound is not visible through the
         // range iterator on all targets.
-        let mut pre = min_divider.div_ceil(64);
-        while pre <= 16 {
-            // The smallest `n` that keeps `pre * n` from overshooting. The lower
-            // bound on `pre` keeps this at or below 64.
+        let mut pre = min_divider.div_ceil(MAX_N);
+        while pre <= MAX_PRE {
             let n = min_divider.div_ceil(pre);
             let divider = pre * n;
 
-            if divider < best_divider {
-                best = (n, pre);
-                best_divider = divider;
-
-                // Nothing can beat hitting the smallest usable divider exactly.
+            if divider < best_n * best_pre {
                 if divider == min_divider {
-                    break;
+                    return Ok(SpiSckConfig::new(n, pre));
                 }
+                (best_n, best_pre) = (n, pre);
             }
 
             pre += 1;
         }
 
-        best
-    }
-
-    fn raw_clock_reg_value(&self) -> Result<u32, ConfigError> {
-        self.reg
-    }
-
-    fn validate(&self) -> Result<(), ConfigError> {
-        let source_freq = self.clock_source_freq_hz();
-        let min_divider = 1;
-        // FIXME: while ESP32 and S2 support pre dividers as large as 8192,
-        // those values are not currently supported by the divider calculation.
-        let max_divider = 16 * 64; // n * pre
-
-        if self.frequency.as_hz() < source_freq.as_hz().div_ceil(max_divider)
-            || self.frequency > source_freq / min_divider
-        {
-            return Err(ConfigError::FrequencyOutOfRange);
-        }
-
-        Ok(())
+        Ok(SpiSckConfig::new(best_n, best_pre))
     }
 }
 
@@ -1209,6 +1147,12 @@ where
     /// __max_frequency__ or is below 70 kHz.
     pub fn apply_config(&mut self, config: &Config) -> Result<(), ConfigError> {
         self.driver().apply_config(config)
+    }
+
+    /// Returns the configured SCK frequency, rounded down to whole hertz.
+    #[instability::unstable]
+    pub fn frequency(&self) -> Rate {
+        self.driver().frequency()
     }
 
     #[procmacros::doc_replace]

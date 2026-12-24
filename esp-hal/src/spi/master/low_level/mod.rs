@@ -26,7 +26,7 @@ use super::{
 };
 use crate::{
     asynch::AtomicWaker,
-    clock::ll::SpiInstance,
+    clock::ll::{ClockTree, SpiInstance},
     gpio::{InputSignal, OutputSignal},
     handler,
     interrupt::InterruptHandler,
@@ -35,6 +35,7 @@ use crate::{
     ram,
     spi::{BitOrder, Error, Mode},
     system::PeripheralGuard,
+    time::Rate,
 };
 
 #[cfg_attr(spi_master_version = "1", path = "v1.rs")]
@@ -108,14 +109,14 @@ pub(super) struct SpiClockGuard {
 impl SpiClockGuard {
     pub(super) fn new(spi: &Info) -> Self {
         let clock = spi.clock_instance;
-        crate::clock::ll::ClockTree::with(|clocks| clock.request_function_clock(clocks));
+        ClockTree::with(|clocks| clock.request_sck(clocks));
         Self { clock }
     }
 }
 
 impl Drop for SpiClockGuard {
     fn drop(&mut self) {
-        crate::clock::ll::ClockTree::with(|clocks| self.clock.release_function_clock(clocks));
+        ClockTree::with(|clocks| self.clock.release_sck(clocks));
     }
 }
 
@@ -269,30 +270,36 @@ impl Driver {
     }
 
     pub(super) fn apply_config(&self, config: &Config) -> Result<(), ConfigError> {
-        config.validate()?;
-
-        let raw = config.raw_clock_reg_value()?;
-        crate::soc::clocks::ClockTree::with(|clocks| {
+        ClockTree::with(|clocks| -> Result<(), ConfigError> {
+            let clock = self.info.clock_instance;
+            let source_hz = Config::function_clock_hz(config.clock_source);
+            let sck = config.sck_config(source_hz)?;
             #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-            self.info
-                .clock_instance
-                .configure_function_clock(clocks, config.clock_source);
-            self.info.clock_instance.request_function_clock(clocks);
+            if clock.function_clock_config(clocks) != Some(config.clock_source) {
+                clock.configure_function_clock(clocks, config.clock_source);
+            }
+            clock.request_function_clock(clocks);
 
-            self.regs().clock().write(|w| unsafe { w.bits(raw) });
+            clock.configure_sck(clocks, sck);
 
             self.set_bit_order(config.read_bit_order, config.write_bit_order);
             self.set_data_mode(config.mode);
 
-            version::apply_config(self);
-            self.info.clock_instance.release_function_clock(clocks);
-        });
+            #[cfg(spi_master_version = "1")]
+            version::configure_input_timing(self, source_hz, sck);
+            clock.release_function_clock(clocks);
+            Ok(())
+        })?;
 
         self.state
             .min_async_transfer_size
             .store(config.min_async_transfer_size, Ordering::Relaxed);
 
         Ok(())
+    }
+
+    pub(super) fn frequency(&self) -> Rate {
+        Rate::from_hz(self.info.clock_instance.sck_frequency())
     }
 
     fn set_data_mode(&self, data_mode: Mode) {

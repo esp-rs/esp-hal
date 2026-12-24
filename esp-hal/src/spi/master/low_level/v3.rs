@@ -48,8 +48,6 @@ pub(super) fn init_spi_data_mode(
     Ok(())
 }
 
-pub(super) fn apply_config(_driver: &Driver) {}
-
 pub(super) fn set_data_mode(driver: &Driver, data_mode: Mode) {
     driver.regs().misc().modify(|_, w| {
         w.ck_idle_edge()

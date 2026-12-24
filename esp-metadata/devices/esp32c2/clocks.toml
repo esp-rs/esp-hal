@@ -120,6 +120,7 @@ system_clocks = { clock_tree = [
             { name = "XTAL",    outputs = "XTAL_CLK" },
             { name = "PLL_40M", outputs = "PLL_40M", default = true },
         ] },
+        { name = "SCK", type = "generic", output = "FUNCTION_CLOCK / (n * pre)", params = { n = "1 ..= 64", pre = "1 ..= 16" }, reject = "n == 1 && pre != 1" },
     ] },
     { group = "ADC", clocks = [
         { name = "FUNCTION_CLOCK", type = "generic", output = "APB_CLK" },
