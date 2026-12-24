@@ -306,6 +306,8 @@ pub(crate) mod sys {
     pub use esp_wifi_sys_esp32h2::*;
     #[cfg(esp32h4)]
     pub use esp_wifi_sys_esp32h4::*;
+    #[cfg(esp32h21)]
+    pub use esp_wifi_sys_esp32h21::*;
     #[cfg(esp32s2)]
     pub use esp_wifi_sys_esp32s2::*;
     #[cfg(esp32s3)]
@@ -694,7 +696,7 @@ impl Drop for RadioRefGuard {
 /// Does nothing unless the `print-logs-from-driver` feature is enabled.
 #[instability::unstable]
 pub fn wifi_set_log_verbose() {
-    #[cfg(all(feature = "print-logs-from-driver", not(any(esp32h2, esp32h4))))]
+    #[cfg(all(feature = "print-logs-from-driver", soc_has_wifi))]
     unsafe {
         use crate::sys::include::{
             esp_wifi_internal_set_log_level,
