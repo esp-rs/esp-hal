@@ -12,19 +12,17 @@
 //!
 //! ## Overview
 //!
-//! This is the host driver for the LP_I2C peripheral, which is primarily meant to be driven by
-//! the ULP.
+//! Host driver for the low-power I2C peripheral. The peripheral is primarily meant to be driven by
+//! the ultra-low-power (ULP) coprocessor.
 //!
-//! The driver always sends a slave sub-register address along with the device address. This makes
-//! it incompatible with I2C devices or sensors that do not expose sub-registers, and it also means
-//! an `embedded_hal::i2c::I2c` implementation cannot be provided.
+//! The driver always sends a slave sub-register address along with the device address. It is
+//! incompatible with I2C devices that do not expose sub-registers and does not implement
+//! `embedded_hal::i2c::I2c`.
 //!
 //! ## Configuration
 //!
-//! The driver can be configured using the [`Config`] struct. To create a
-//! configuration, you can use the [`Config::default()`] method, and then modify
-//! the individual settings as needed, by calling `with_*` methods on the
-//! [`Config`] struct.
+//! [`Config`] holds the driver settings. [`Config::default()`] creates a default configuration,
+//! and its `with_*` methods adjust individual settings.
 //!
 //! ```rust, no_run
 //! # {before_snippet}
@@ -34,11 +32,8 @@
 //! # {after_snippet}
 //! ```
 //!
-//! You will then need to pass the configuration to [`LpI2c::new`], and you can
-//! also change the configuration later by calling [`LpI2c::apply_config`].
-//!
-//! You will also need to specify the SDA and SCL pins when you create the
-//! driver instance.
+//! [`LpI2c::new`] takes the peripheral, a [`Config`], and the SDA and SCL pins.
+//! [`LpI2c::apply_config`] updates the configuration after construction.
 //!
 //! ```rust, no_run
 //! # {before_snippet}
@@ -53,12 +48,15 @@
 //!     peripherals.__scl__,
 //! )?;
 //!
-//! // You can change the configuration later:
+//! // Update the configuration later:
 //! i2c.apply_config(&Config::default())?;
 //! # {after_snippet}
 //! ```
 //!
 //! ## Usage
+//!
+//! [`LpI2c::write`] and [`LpI2c::read`] perform sub-register transfers using a 7-bit device
+//! address.
 //!
 //! ```rust, no_run
 //! # {before_snippet}
@@ -69,7 +67,7 @@
 //! #     peripherals.__sda__,
 //! #     peripherals.__scl__,
 //! # )?;
-//! // The device address does not contain the `R/W` bit!
+//! // The device address does not contain the `R/W` bit.
 //! const DEVICE_ADDR: u8 = 0x77;
 //! const DEVICE_REG: u8 = 0x01;
 //! let write_buffer = [0xAA];
@@ -93,13 +91,13 @@ pub use driver::*;
 /// Trait representing the LP_I2C SDA pin.
 pub trait Sda: LpPin + OutputPin + InputPin {
     #[doc(hidden)]
-    fn connect_sda(&self);
+    fn connect_sda(&self, _: crate::private::Internal);
 }
 
 /// Trait representing the LP_I2C SCL pin.
 pub trait Scl: LpPin + OutputPin + InputPin {
     #[doc(hidden)]
-    fn connect_scl(&self);
+    fn connect_scl(&self, _: crate::private::Internal);
 }
 
 // Chips with an LP GPIO matrix can route the LP I2C signals to any LP pin.
@@ -109,7 +107,7 @@ pub trait Scl: LpPin + OutputPin + InputPin {
 for_each_lp_function! {
     (($_signal:ident, LP_GPIOn, $_pin:literal), $gpio:ident, $_af:ident, $_lp_in:tt $_lp_out:tt) => {
         impl Sda for crate::peripherals::$gpio<'_> {
-            fn connect_sda(&self) {
+            fn connect_sda(&self, _: crate::private::Internal) {
                 crate::gpio::lp_io::connect_open_drain_signals(
                     self,
                     crate::gpio::lp_io::LpInputSignal::LP_I2C_SDA,
@@ -119,7 +117,7 @@ for_each_lp_function! {
         }
 
         impl Scl for crate::peripherals::$gpio<'_> {
-            fn connect_scl(&self) {
+            fn connect_scl(&self, _: crate::private::Internal) {
                 crate::gpio::lp_io::connect_open_drain_signals(
                     self,
                     crate::gpio::lp_io::LpInputSignal::LP_I2C_SCL,
@@ -130,19 +128,41 @@ for_each_lp_function! {
     };
 }
 
-/// I2C-specific transmission errors
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// I2C-specific transmission errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
 pub enum Error {
+    /// The device address exceeds the 7-bit address range.
+    AddressInvalid,
     /// The transmission size exceeded the limit.
     TransactionSizeLimitExceeded,
     /// The acknowledgment check failed.
     AckCheckFailed,
-    /// A timeout occurred during transmission.
+    /// A timeout occurred while waiting for the transfer.
     TimeOut,
     /// The arbitration for the bus was lost.
     ArbitrationLost,
+    /// The transfer ended before all bytes were transferred.
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    ExecutionIncomplete,
 }
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::AddressInvalid => "The device address exceeds the 7-bit address range",
+            Self::TransactionSizeLimitExceeded => "The transmission size exceeds the limit",
+            Self::AckCheckFailed => "The acknowledgment check failed",
+            Self::TimeOut => "A timeout occurred while waiting for the transfer",
+            Self::ArbitrationLost => "The arbitration for the bus was lost",
+            #[cfg(lp_i2c_master_version = "rtc_i2c")]
+            Self::ExecutionIncomplete => "The transfer ended before all bytes were transferred",
+        })
+    }
+}
+
+impl core::error::Error for Error {}
 
 #[procmacros::doc_replace(
     "sda" => {
@@ -154,7 +174,7 @@ pub enum Error {
         _ => gpio_for_signal!(LP_I2C_SCL, "GPIO7")
     }
 )]
-/// Low-power I2C driver
+/// Low-power I2C driver.
 ///
 /// # Examples
 ///
@@ -170,14 +190,19 @@ pub enum Error {
 /// )?;
 ///
 /// let mut data = [0u8; 22];
-/// i2c.read(DEVICE_ADDR, 0xaa, &mut data)?;
+/// i2c.read(DEVICE_ADDR, 0xAA, &mut data)?;
 /// # {after_snippet}
 /// ```
+#[derive(Debug)]
 pub struct LpI2c<'d> {
     i2c: LP_I2C0<'d>,
     /// LP pin numbers, kept so that the pads can be released when the driver is dropped.
     sda: u8,
     scl: u8,
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    needs_reset: bool,
+    #[cfg(lp_i2c_master_version = "rtc_i2c")]
+    software_timeout: Option<crate::time::Duration>,
 }
 
 impl<'d> LpI2c<'d> {
@@ -191,7 +216,7 @@ impl<'d> LpI2c<'d> {
             _ => gpio_for_signal!(LP_I2C_SCL, "GPIO7")
         }
     )]
-    /// Creates a new instance of the `LpI2c` peripheral.
+    /// Creates a new [`LpI2c`] driver instance.
     ///
     /// # Examples
     ///
@@ -209,7 +234,7 @@ impl<'d> LpI2c<'d> {
     ///
     /// # Errors
     ///
-    /// [`crate::i2c::lp_i2c::ConfigError`] when the provided config is invalid.
+    /// [`ConfigError`] when the provided configuration is invalid.
     pub fn new(
         i2c: LP_I2C0<'d>,
         config: Config,
@@ -220,15 +245,17 @@ impl<'d> LpI2c<'d> {
             i2c,
             sda: sda.lp_number(),
             scl: scl.lp_number(),
+            #[cfg(lp_i2c_master_version = "rtc_i2c")]
+            needs_reset: false,
+            #[cfg(lp_i2c_master_version = "rtc_i2c")]
+            software_timeout: None,
         };
 
         me.init();
 
-        // Configure LP I2C GPIOs
-        // NOTE: We always initialize the SCL pin first, then the SDA pin. This order of
-        // initialization is important to avoid any spurious I2C start conditions on the bus.
-        scl.connect_scl();
-        sda.connect_sda();
+        // Initialize SCL before SDA to avoid spurious START conditions.
+        scl.connect_scl(crate::private::Internal);
+        sda.connect_sda(crate::private::Internal);
 
         me.apply_config(&config)?;
 
@@ -265,7 +292,7 @@ impl<'d> LpI2c<'d> {
     ///
     /// # Errors
     ///
-    /// [`crate::i2c::lp_i2c::ConfigError`] when the provided config is invalid.
+    /// [`ConfigError`] when the provided configuration is invalid.
     pub fn apply_config(&mut self, config: &Config) -> Result<(), ConfigError> {
         self.configure(config)
     }
@@ -283,7 +310,8 @@ impl<'d> LpI2c<'d> {
     /// Writes `data` to the `register` of the slave with the given `address`.
     ///
     /// The transfer consists of a single write transaction that sends the device address, the
-    /// register address, then `data`.
+    /// register address, and `data`. If `data` is empty, the transfer sends only the device
+    /// address and register address.
     ///
     /// # Examples
     ///
@@ -298,15 +326,28 @@ impl<'d> LpI2c<'d> {
     ///     peripherals.__scl__,
     /// )?;
     ///
-    /// i2c.write(DEVICE_ADDR, 2, &[0xaa])?;
+    /// i2c.write(DEVICE_ADDR, 2, &[0xAA])?;
     /// # {after_snippet}
     /// ```
     ///
     /// # Errors
     ///
-    /// [`Error::TransactionSizeLimitExceeded`] when `data` is longer than the driver
-    /// can transfer in a single transaction.
+    /// - [`Error::AddressInvalid`] when `address` exceeds `0x7F`.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::TransactionSizeLimitExceeded`] when `data` is longer than 253 bytes."
+    )]
+    /// - [`Error::AckCheckFailed`] when the slave responds with a NACK.
+    /// - [`Error::TimeOut`] when the transfer times out.
+    /// - [`Error::ArbitrationLost`] when bus arbitration is lost.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::ExecutionIncomplete`] when the controller stops before sending all bytes."
+    )]
     pub fn write(&mut self, address: u8, register: u8, data: &[u8]) -> Result<(), Error> {
+        if address > 0x7f {
+            return Err(Error::AddressInvalid);
+        }
         self.write_bytes(address, register, data)
     }
 
@@ -324,7 +365,7 @@ impl<'d> LpI2c<'d> {
     /// `data`.
     ///
     /// The transfer writes the device address and the register address, then repeats the start
-    /// condition to read `data` back.
+    /// condition to read `data` back. An empty buffer skips the transfer after address validation.
     ///
     /// # Examples
     ///
@@ -346,9 +387,25 @@ impl<'d> LpI2c<'d> {
     ///
     /// # Errors
     ///
-    /// [`Error::TransactionSizeLimitExceeded`] when `data` is longer than the driver
-    /// can transfer in a single transaction.
+    /// - [`Error::AddressInvalid`] when `address` exceeds `0x7F`.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::TransactionSizeLimitExceeded`] when `data` is longer than 255 bytes."
+    )]
+    /// - [`Error::AckCheckFailed`] when the slave responds with a NACK.
+    /// - [`Error::TimeOut`] when the transfer times out.
+    /// - [`Error::ArbitrationLost`] when bus arbitration is lost.
+    #[cfg_attr(
+        lp_i2c_master_version = "rtc_i2c",
+        doc = "- [`Error::ExecutionIncomplete`] when the controller stops before receiving all bytes."
+    )]
     pub fn read(&mut self, address: u8, register: u8, data: &mut [u8]) -> Result<(), Error> {
+        if address > 0x7f {
+            return Err(Error::AddressInvalid);
+        }
+        if data.is_empty() {
+            return Ok(());
+        }
         self.read_bytes(address, register, data)
     }
 }
