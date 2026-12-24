@@ -422,6 +422,35 @@ pub(crate) fn set_transmit_security(enable: bool) {
         .modify(|_, w| w.sec_en().bit(enable));
 }
 
+/// Sets the offset of the first encrypted byte, counted from the first byte of the MAC header.
+#[inline(always)]
+pub(crate) fn set_security_payload_offset(offset: u8) {
+    IEEE802154::regs()
+        .sec_ctrl()
+        .modify(|_, w| unsafe { w.sec_payload_offset().bits(offset) });
+}
+
+#[inline(always)]
+pub(crate) fn set_security_key(key: &[u8; 16]) {
+    let (words, _) = key.as_chunks::<4>();
+    for (i, word) in words.iter().enumerate() {
+        IEEE802154::regs()
+            .sec_key(i)
+            .write(|w| unsafe { w.bits(u32::from_le_bytes(*word)) });
+    }
+}
+
+/// Sets the extended address that the hardware puts in the CCM* nonce.
+#[inline(always)]
+pub(crate) fn set_security_ext_addr(addr: u64) {
+    IEEE802154::regs()
+        .sec_extend_address0()
+        .write(|w| unsafe { w.bits(addr as u32) });
+    IEEE802154::regs()
+        .sec_extend_address1()
+        .write(|w| unsafe { w.bits((addr >> 32) as u32) });
+}
+
 #[inline(always)]
 pub(crate) fn set_rx_addr(addr: *mut u8) {
     IEEE802154::regs()
