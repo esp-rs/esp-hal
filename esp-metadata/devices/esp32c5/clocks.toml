@@ -178,6 +178,7 @@ system_clocks = { clock_tree = [
             { name = "PLL_F120M", outputs = "PLL_F120M" },
             { name = "RC_FAST",   outputs = "RC_FAST_CLK" },
         ] },
+        { name = "SCK", type = "generic", output = "FUNCTION_CLOCK / (n * pre)", params = { n = "1 ..= 64", pre = "1 ..= 16" }, reject = "n == 1 && pre != 1" },
     ] },
     { group = "TWAI", clocks = [
         # TRM 38.3.1: XTAL is recommended for data rates <= 5 Mbit/s, PLL_F80M above.
