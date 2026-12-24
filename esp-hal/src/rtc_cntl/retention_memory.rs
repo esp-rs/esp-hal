@@ -11,8 +11,9 @@ use static_cell::ConstStaticCell;
 
 /// Storage for [`RetentionMemory`].
 ///
-/// This storage must be placed in `#[ram(reclaimed, unstable(zeroed))]`, then a static mutable
-/// reference to [`RetentionMemory`] can be taken out of it.
+/// On chips that use the retention DMA, this storage must be placed in the range that the DMA
+/// reaches, for example with `#[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]`. A static
+/// mutable reference to [`RetentionMemory`] can then be taken out of it.
 #[instability::unstable]
 pub struct RetentionStorage<const SIZE: usize> {
     inner: ConstStaticCell<RetentionMemory<SIZE>>,
@@ -55,7 +56,7 @@ unsafe impl<const SIZE: usize> bytemuck::Zeroable for RetentionStorage<SIZE> {}
 /// safe Rust.
 ///
 /// The memory must be in internal RAM that stays powered across light sleep. The
-/// [`#[ram(reclaimed)]`][crate::ram] attribute places a static inside the range that the
+/// `#[esp_bootloader_esp_idf::reclaimed]` attribute places a static inside the range that the
 /// retention DMA reaches, on chips that use the retention DMA.
 #[repr(align(16))]
 #[instability::unstable]
@@ -86,7 +87,7 @@ impl core::fmt::Display for RetentionMemoryError {
             #[cfg(not(cpu_retention = "software"))]
             Self::OutOfRange => write!(
                 f,
-                "the retention DMA cannot reach the memory, place it in `#[ram(reclaimed)]`"
+                "the retention DMA cannot reach the memory, place it in the memory reclaimed from the bootloader"
             ),
             Self::AlreadyInstalled => write!(f, "retention memory is installed already"),
         }

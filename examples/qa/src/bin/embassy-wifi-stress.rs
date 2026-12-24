@@ -17,7 +17,6 @@ use esp_hal::{
     Config as EspConfig,
     clock::CpuClock,
     init as initialize_esp_hal,
-    ram,
     timer::timg::TimerGroup,
 };
 use esp_radio::wifi::{
@@ -39,7 +38,7 @@ async fn main(_spawner: Spawner) {
     esp_log::init_uart!(peripherals);
 
     // only have one memory region to make it easier to spot leaks
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
+    esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: RECLAIMED_MEMORY_SIZE);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0);

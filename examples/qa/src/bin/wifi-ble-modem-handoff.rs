@@ -90,11 +90,11 @@ struct BatteryService {
 fn init_heap() {
     cfg_select! {
         feature = "esp32" => {
-            esp_alloc::heap_allocator!(#[ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
+            esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: RECLAIMED_MEMORY_SIZE);
             esp_alloc::heap_allocator!(size: 24 * 1024);
         }
         _ => {
-            esp_alloc::heap_allocator!(#[ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
+            esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: RECLAIMED_MEMORY_SIZE);
             esp_alloc::heap_allocator!(size: 64 * 1024);
         }
     }

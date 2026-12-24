@@ -84,8 +84,8 @@
 //! After the bootloader has started the application, the `.dram2_uninit` region becomes available
 //! for use. This region can be used for dynamic memory allocation or other purposes, but the data
 //! placed there cannot be initialized (i.e. it must be `MaybeUninit<T>`). The
-//! `#[esp_hal::ram(reclaimed)]` attribute places a variable there and checks that the variable can
-//! be placed in the reclaimed memory.
+//! [`#[reclaimed]`](macro@reclaimed) attribute places a variable there and checks that the variable
+//! can be placed in the reclaimed memory.
 #![doc = ""]
 #![cfg_attr(not(feature = "std"), doc = concat!("For ", esp_metadata_generated::chip!(), " the size of the reclaimed memory is ", env!("ESP_BOOTLOADER_RECLAIMED_MEMORY_SIZE"), " bytes. [`RECLAIMED_MEMORY_SIZE`] holds this size."))]
 #![doc = ""]
@@ -403,6 +403,8 @@ pub const RECLAIMED_MEMORY_SIZE: usize =
         Ok(size) => size,
         Err(_) => ::core::panic!("ESP_BOOTLOADER_RECLAIMED_MEMORY_SIZE is not a number"),
     };
+
+pub use esp_hal_procmacros::reclaimed;
 
 /// Secure version.
 pub const SECURE_VERSION: u32 =
