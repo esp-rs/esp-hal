@@ -1,6 +1,6 @@
 //! OS-aware embassy executors.
 
-use core::{cell::UnsafeCell, mem::MaybeUninit, ptr::NonNull, sync::atomic::Ordering};
+use core::{cell::UnsafeCell, ffi::c_void, mem::MaybeUninit, ptr::NonNull, sync::atomic::Ordering};
 
 use embassy_executor::{SendSpawner, Spawner, raw};
 use esp_hal::{
@@ -20,6 +20,7 @@ use crate::{
     SCHEDULER,
     scheduler::SchedulerState,
     task::{TaskPtr, read_thread_pointer},
+    thread::ThreadSpawner,
 };
 
 /// A zero-overhead lock that allows mutable access to the contained value through the scheduler.
@@ -86,6 +87,10 @@ impl ThreadFlag {
                 NonNull::from(&scheduler.per_cpu[current_cpu as usize].main_task)
             }
         });
+        Self::for_task(owner)
+    }
+
+    fn for_task(owner: TaskPtr) -> Self {
         Self {
             inner: SchedulerLocked::new(FlagsInner {
                 owner,
@@ -223,14 +228,6 @@ impl Executor {
     /// This function never returns.
     pub fn run(&'static mut self, init: impl FnOnce(Spawner)) -> ! {
         let flags = ThreadFlag::new();
-        struct NoHooks;
-
-        impl Callbacks for NoHooks {
-            fn before_poll(&mut self) {}
-
-            fn on_idle(&mut self) {}
-        }
-
         self.run_inner(init, &flags, NoHooks)
     }
 
@@ -269,7 +266,7 @@ impl Executor {
         &'static self,
         init: impl FnOnce(Spawner),
         flags: &ThreadFlag,
-        mut hooks: impl Callbacks,
+        hooks: impl Callbacks,
     ) -> ! {
         let executor = unsafe {
             self.executor.as_mut_unchecked().write(raw::Executor::new(
@@ -287,22 +284,101 @@ impl Executor {
 
         init(executor.spawner());
 
-        loop {
-            hooks.before_poll();
-
-            unsafe { executor.poll() };
-
-            hooks.on_idle();
-
-            // Wait for work to become available.
-            flags.wait();
-        }
+        run_loop(executor, flags, hooks)
     }
 }
 
 impl Default for Executor {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+struct NoHooks;
+
+impl Callbacks for NoHooks {
+    fn before_poll(&mut self) {}
+
+    fn on_idle(&mut self) {}
+}
+
+fn run_loop(executor: &'static raw::Executor, flags: &ThreadFlag, mut hooks: impl Callbacks) -> ! {
+    loop {
+        hooks.before_poll();
+
+        unsafe { executor.poll() };
+
+        hooks.on_idle();
+
+        // Wait for work to become available.
+        flags.wait();
+    }
+}
+
+/// The payload of a thread that [`ThreadSpawner::spawn_executor`] starts.
+struct ExecutorThread {
+    flag: ThreadFlag,
+    executor: raw::Executor,
+}
+
+extern "C" fn executor_thread(param: *mut c_void) {
+    // The thread never exits, so its payload lives forever.
+    let thread = unsafe { &*param.cast::<ExecutorThread>() };
+    run_loop(&thread.executor, &thread.flag, NoHooks)
+}
+
+impl ThreadSpawner {
+    /// Starts a thread that runs an embassy executor, and returns a [`SendSpawner`] that can be
+    /// used to spawn tasks on it.
+    ///
+    /// The thread never exits, so its memory is never released. The returned spawner can only
+    /// spawn `Send` tasks. To spawn other tasks, run an [`Executor`] in a thread that
+    /// [`ThreadSpawner::spawn`] starts.
+    ///
+    /// # Examples
+    ///
+    /// ```rust, no_run
+    #[doc = esp_hal::before_snippet!()]
+    /// use esp_hal::timer::timg::TimerGroup;
+    /// use esp_rtos::thread::{Stack, ThreadSpawner};
+    /// use static_cell::ConstStaticCell;
+    ///
+    /// #[embassy_executor::task]
+    /// async fn worker() {}
+    ///
+    /// static STACK: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
+    ///
+    /// let timg0 = TimerGroup::new(peripherals.TIMG0);
+    /// esp_rtos::start(timg0.timer0);
+    ///
+    /// let spawner = ThreadSpawner::from_static(STACK.take())
+    ///     .with_name("executor")
+    ///     .with_priority(2)
+    ///     .spawn_executor();
+    ///
+    /// spawner.spawn(worker().unwrap());
+    #[doc = esp_hal::after_snippet!()]
+    /// ```
+    /// 
+    /// # Panics
+    ///
+    /// This function panics if the scheduler is not running, if it is called from an interrupt
+    /// handler, or if the thread is pinned to a CPU that does not run the scheduler.
+    pub fn spawn_executor(self) -> SendSpawner {
+        crate::assert_thread_mode("ThreadSpawner::spawn_executor");
+
+        let thread = unsafe {
+            self.spawn_forever(executor_thread, |owner, thread: NonNull<ExecutorThread>| {
+                let thread = thread.as_ptr();
+                let flag = &raw mut (*thread).flag;
+                flag.write(ThreadFlag::for_task(owner));
+                (&raw mut (*thread).executor).write(raw::Executor::new(flag.cast()));
+            })
+        };
+
+        // The thread never exits, so the executor lives forever.
+        let executor: &'static raw::Executor = unsafe { &(*thread.as_ptr()).executor };
+        executor.spawner().make_send()
     }
 }
 

@@ -477,15 +477,49 @@ impl ThreadSpawner {
         entry: extern "C" fn(*mut c_void),
         param: *mut c_void,
     ) -> TaskPtr {
+        self.launch_detached(Layout::new::<()>(), entry, |_| param)
+            .task()
+    }
+
+    /// Starts a thread that runs `entry` with a pointer to its payload, and returns that pointer.
+    ///
+    /// # Safety
+    ///
+    /// `init` must initialize the payload it receives. `entry` must never return: the payload
+    /// stays valid only while the thread runs.
+    #[cfg(feature = "embassy")]
+    pub(crate) unsafe fn spawn_forever<P>(
+        self,
+        entry: extern "C" fn(*mut c_void),
+        init: impl FnOnce(TaskPtr, NonNull<P>),
+    ) -> NonNull<P> {
+        let mut payload = NonNull::dangling();
+        self.launch_detached(Layout::new::<P>(), entry, |thread| {
+            payload = unsafe { NonNull::new_unchecked(thread.inner().payload.cast::<P>()) };
+            init(thread.task(), payload);
+            payload.as_ptr().cast()
+        });
+        payload
+    }
+
+    /// Starts a thread that has no `JoinHandle`. `init` returns the parameter of `entry`.
+    #[cfg(any(feature = "esp-radio", feature = "embassy"))]
+    fn launch_detached(
+        self,
+        payload: Layout,
+        entry: extern "C" fn(*mut c_void),
+        init: impl FnOnce(ThreadPtr) -> *mut c_void,
+    ) -> ThreadPtr {
         let (base, options) = (self.base, self.options);
-        let thread = self.prepare(Layout::new::<()>());
+        let thread = self.prepare(payload);
 
         // These threads have no `JoinHandle`, so the scheduler releases their memory when they
         // exit.
         unsafe { thread.inner().detached = true };
+        let param = init(thread);
         unsafe { thread.launch(base, &options, entry, param) };
 
-        thread.task()
+        thread
     }
 
     /// Reserves the payload, and initializes the state the thread shares with its `JoinHandle`.
