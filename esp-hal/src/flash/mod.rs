@@ -52,10 +52,10 @@
   [`Flash::new`] fails with [`ConfigError::UnknownFlashChip`] if identification is missing
   (including the ROM placeholder ID `0x001540EF`, a valid W25Q16 ID on other chips)."
 )]
-//! - Driver bounds checks use the JEDEC density from the ROM-cached device ID, clamped to 16 MiB.
-//!   ROM operations also check the ROM-cached chip size, which a bootloader can set from the
-//!   application image header. An operation within [`Flash`] capacity can still fail in the ROM if
-//!   the ROM-cached size is smaller.
+//! - Driver bounds checks use the capacity that [`Flash::new`] calculated. ROM operations also
+//!   check the ROM-cached chip size, which a bootloader can set from the application image header.
+//!   An operation within [`Flash`] capacity can still fail in the ROM if the ROM-cached size is
+//!   smaller.
 //! - Operations do not check whether the target flash range is mapped. Writing or erasing a mapped
 //!   section (such as `.text` or `.rodata`) can corrupt running code or immutable data.
 //! - Each [`Flash::read`] or [`Flash::write`] call executes one ROM operation. The flash cache
@@ -246,7 +246,7 @@ pub enum Error {
     /// [`Flash::read_encrypted`], the flash MMU's addressable range), or
     /// `from > to`.
     ///
-    /// Capacity is the JEDEC density, not the ROM cached chip size. An address
+    /// Capacity is the value [`Flash::new`] calculated. An address
     /// range within this limit can still fail in the ROM if the cached size is
     /// smaller (often the image-header size on ESP32).
     OutOfBounds,
@@ -293,7 +293,7 @@ impl core::fmt::Display for Error {
 pub struct ChipInfo {
     /// JEDEC ID with manufacturer ID in bits 23:16.
     pub chip_id: u32,
-    /// JEDEC-decoded physical capacity in bytes.
+    /// Capacity that [`Flash::new`] calculated, in bytes.
     ///
     /// See [`Flash::capacity`].
     pub capacity: usize,
@@ -355,9 +355,11 @@ impl<'d> Flash<'d, Blocking> {
 
     /// Creates a new flash driver from the [`FLASH`] peripheral.
     ///
-    /// Capacity is determined from the JEDEC density in the ROM-cached device
-    /// ID, not the image-header size or the ROM cached chip size used by
-    /// read, write, and erase operations.
+    /// Capacity is the JEDEC density from the ROM-cached device ID, clamped to
+    /// 16 MiB when that density is larger. ROM flash operations use 24-bit
+    /// addresses, so a larger chip is only usable up to 16 MiB. Capacity is not
+    /// the image-header size or the ROM cached chip size that read, write, and
+    /// erase operations also check.
     ///
     /// # Errors
     ///
@@ -409,7 +411,7 @@ impl<'d> Flash<'d, Blocking> {
         Ok(())
     }
 
-    /// Returns the JEDEC-decoded flash capacity in bytes, clamped to 16 MiB.
+    /// Returns the capacity in bytes that [`Self::new`] calculated.
     ///
     /// Driver bounds checks use this value. ROM read, write, and erase operations
     /// also check the ROM-cached chip size, which a bootloader can set from the
@@ -422,8 +424,8 @@ impl<'d> Flash<'d, Blocking> {
     /// Returns chip identification and geometry.
     ///
     /// `chip_id` contains the manufacturer ID in bits 23:16. `capacity` is the
-    /// JEDEC density; see [`Self::capacity`]. Geometry is fixed, not probed
-    /// from the chip.
+    /// value [`Self::new`] calculated; see [`Self::capacity`]. Geometry is
+    /// fixed, not probed from the chip.
     #[instability::unstable]
     pub fn chip_info(&self) -> ChipInfo {
         ChipInfo {
