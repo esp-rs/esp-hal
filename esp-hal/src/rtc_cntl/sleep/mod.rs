@@ -560,8 +560,6 @@ impl<'d> LowPower<'d> {
         let before_ticks = crate::time::implem::raw_counter();
         let before = rtc.time_since_boot_raw();
 
-        let _uart0_sclk_guard = crate::system::ensure_uart0_sclk_enabled();
-
         let rejected = sleep_transition(
             &config,
             kind,

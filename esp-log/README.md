@@ -17,6 +17,10 @@ log::info!("Hello");
 `init_uart_split!` and `init_usb_split!` also return the receiver of the port. `esp_log::init` takes
 any other [`embedded_io::Write`], for example a UART on other pins.
 
+Because `esp-log` uses esp-hal's UART or USB-Serial-JTAG driver, neither
+`ESP_HAL_CONFIG_KEEP_UART0_ENABLED` nor `ESP_HAL_CONFIG_KEEP_USB_SERIAL_JTAG_ENABLED` is needed for
+logging.
+
 Enable the chip feature of this crate, and esp-hal's `unstable` feature: the macros use the unstable
 UART and USB-Serial-JTAG drivers.
 
