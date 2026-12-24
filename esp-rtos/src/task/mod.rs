@@ -24,6 +24,7 @@ use crate::{
     SCHEDULER,
     run_queue::{Priority, RunQueue, RunSchedulerOn},
     scheduler::SchedulerState,
+    sync::MutexRefs,
     thread::{ThreadOptions, ThreadPtr},
     wait_queue::WaitQueue,
 };
@@ -196,7 +197,15 @@ pub(crate) struct Task {
     #[cfg(sw_task_overflow_detection)]
     pub(crate) stack_guard_value: u32,
 
+    /// The priority the scheduler runs the task at: the highest of `base_priority` and the boosts.
     pub priority: Priority,
+    /// The priority the owner of the thread set.
+    pub base_priority: Priority,
+    /// The priority an esp-radio mutex lends to the task, or zero.
+    #[cfg(feature = "esp-radio")]
+    pub radio_boost: Priority,
+    /// The `sync` mutexes that the task holds or waits for.
+    pub(crate) mutex_refs: MutexRefs,
     #[cfg(multi_core)]
     pub pinned_to: Option<Cpu>,
 
@@ -308,6 +317,10 @@ impl Task {
             stack_guard_value: 0,
             current_wait_queue: None,
             priority: Priority::new(options.priority),
+            base_priority: Priority::new(options.priority),
+            #[cfg(feature = "esp-radio")]
+            radio_boost: Priority::ZERO,
+            mutex_refs: MutexRefs::new(),
             #[cfg(multi_core)]
             pinned_to: options.pinned_to,
 
@@ -403,6 +416,12 @@ pub(super) fn allocate_main_task(
 
     // Reset main task properties. The rest should be cleared when the task is deleted.
     scheduler.per_cpu[current_cpu].main_task.priority = Priority::ZERO;
+    scheduler.per_cpu[current_cpu].main_task.base_priority = Priority::ZERO;
+    #[cfg(feature = "esp-radio")]
+    {
+        scheduler.per_cpu[current_cpu].main_task.radio_boost = Priority::ZERO;
+    }
+    scheduler.per_cpu[current_cpu].main_task.mutex_refs = MutexRefs::new();
     scheduler.per_cpu[current_cpu].main_task.state = TaskState::Ready;
     scheduler.per_cpu[current_cpu].main_task.stack = stack;
     scheduler.per_cpu[current_cpu]
@@ -481,18 +500,16 @@ impl CurrentThreadHandle {
     }
 
     /// Sets the priority of the current task.
+    ///
+    /// A task that holds a [`Mutex`](crate::sync::Mutex) keeps the priority of its highest-priority
+    /// waiter until it unlocks the mutex, also if this priority is lower.
     pub fn set_priority(self, priority: usize) {
-        let priority = Priority::new(priority);
-        SCHEDULER.with(|scheduler| {
-            let old = self.task.priority(&mut scheduler.run_queue);
-            scheduler.set_priority(self.task, priority);
-
-            // If we're dropping in priority, trigger a context switch in case another task can be
-            // scheduled or time slicing needs to be started.
-            if old > priority {
-                yield_task();
-            }
+        let mut task = self.task;
+        let run_scheduler = SCHEDULER.with(|scheduler| {
+            unsafe { task.as_mut().base_priority = Priority::new(priority) };
+            scheduler.update_priority(task)
         });
+        trigger_scheduler(run_scheduler);
     }
 }
 

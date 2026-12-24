@@ -157,6 +157,7 @@ mod run_queue;
 mod scheduler;
 #[cfg(sleep_light_sleep)]
 pub mod sleep;
+pub mod sync;
 mod syscall;
 mod task;
 pub mod thread;
