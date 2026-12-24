@@ -80,6 +80,7 @@ async fn main(spawner: Spawner) {
         any(feature = "esp32c5", feature = "esp32h4") => (peripherals.GPIO14, peripherals.GPIO13),
         any(feature = "esp32c6", feature = "esp32c61") => (peripherals.GPIO13, peripherals.GPIO12),
         feature = "esp32h2" => (peripherals.GPIO27, peripherals.GPIO26),
+        feature = "esp32h21" => (peripherals.GPIO18, peripherals.GPIO17),
         feature = "esp32p4" => (peripherals.GPIO25, peripherals.GPIO24),
         feature = "esp32s3" => (peripherals.GPIO20, peripherals.GPIO19),
         feature = "esp32s31" => (peripherals.GPIO34, peripherals.GPIO33),
