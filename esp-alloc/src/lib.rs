@@ -15,8 +15,7 @@
 //!
 //!     unsafe {
 //!         esp_alloc::HEAP.add_region(esp_alloc::HeapRegion::new(
-//!             HEAP.as_mut_ptr() as *mut u8,
-//!             HEAP_SIZE,
+//!             HEAP.as_mut_ptr() as *mut [u8],
 //!             esp_alloc::MemoryCapability::Internal.into(),
 //!         ));
 //!     }
@@ -48,8 +47,10 @@
 //! fn init_psram_heap() {
 //!     unsafe {
 //!         PSRAM_ALLOCATOR.add_region(esp_alloc::HeapRegion::new(
-//!             psram::psram_vaddr_start() as *mut u8,
-//!             psram::PSRAM_BYTES,
+//!             core::ptr::slice_from_raw_parts_mut(
+//!                 psram::psram_vaddr_start() as *mut u8,
+//!                 psram::PSRAM_BYTES,
+//!             ),
 //!             esp_alloc::MemoryCapability::External.into(),
 //!         ));
 //!     }
@@ -288,14 +289,10 @@ impl HeapRegion {
     ///
     /// - The supplied memory region must be available for the entire program (`'static`).
     /// - The supplied memory region must be exclusively available to the heap only, no aliasing.
-    /// - `size > 0`.
-    pub unsafe fn new(
-        heap_bottom: *mut u8,
-        size: usize,
-        capabilities: EnumSet<MemoryCapability>,
-    ) -> Self {
+    /// - The supplied region must have a nonzero length.
+    pub unsafe fn new(region: *mut [u8], capabilities: EnumSet<MemoryCapability>) -> Self {
         Self {
-            heap: unsafe { Heap::new(heap_bottom, size) },
+            heap: unsafe { Heap::new(region as *mut u8, region.len()) },
             capabilities,
         }
     }
