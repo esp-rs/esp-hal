@@ -177,6 +177,7 @@ system_clocks = { clock_tree = [
         { name = "FUNCTION_CLOCK", type = "mux", wake_locking = true, variants = [
             { name = "APB", outputs = "APB_CLK", default = true },
         ] },
+        { name = "SCK", type = "generic", output = "FUNCTION_CLOCK / (n * pre)", params = { n = "1 ..= 64", pre = "1 ..= 8192" }, reject = "n == 1 && pre != 1" },
     ] },
     { group = "I2S", clocks = [
         { name = "MCLK", type = "generic", wake_locking = true, output = "(sclk * div_a) / (div_num * div_a + div_b)", params = { sclk = [

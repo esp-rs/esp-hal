@@ -173,6 +173,7 @@ system_clocks = { clock_tree = [
             { name = "PLL_F48M", outputs = "PLL_F48M_CLK", default = true },
             { name = "RC_FAST",  outputs = "RC_FAST_CLK" },
         ] },
+        { name = "SCK", type = "generic", output = "FUNCTION_CLOCK / (n * pre)", params = { n = "1 ..= 64", pre = "1 ..= 16" }, reject = "n == 1 && pre != 1" },
     ] },
     { group = "ADC", clocks = [
         { name = "FUNCTION_CLOCK", type = "mux", variants = [

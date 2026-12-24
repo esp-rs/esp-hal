@@ -108,6 +108,7 @@ system_clocks = { clock_tree = [
             { name = "PLL_F160M", outputs = "PLL_F160M", default = true },
             { name = "RC_FAST",   outputs = "RC_FAST_CLK" },
         ] },
+        { name = "SCK", type = "generic", output = "FUNCTION_CLOCK / (n * pre)", params = { n = "1 ..= 64", pre = "1 ..= 16" }, reject = "n == 1 && pre != 1" },
     ] },
     # Flash and PSRAM share the MSPI controller and its clocks.
     { group = "MSPI", clocks = [

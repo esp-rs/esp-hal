@@ -11,6 +11,10 @@
 
 #[cfg(any(spi_master_supports_dma, spi_slave_supports_dma))]
 use crate::dma::DmaError;
+use crate::{
+    clock::ll::{ClockTree, SpiInstance, SpiSckConfig},
+    pac::spi2::RegisterBlock,
+};
 
 #[cfg(spi_master_driver_supported)]
 pub mod master;
@@ -32,6 +36,45 @@ crate::unstable_module! {
 #[cfg_attr(esp32s31, path = "clocks/esp32s31.rs")]
 #[cfg_attr(soc_has_pcr, path = "clocks/v3_pcr.rs")]
 mod clocks;
+
+impl SpiInstance {
+    const fn regs(self) -> &'static RegisterBlock {
+        match self {
+            #[cfg(soc_has_spi2)]
+            Self::Spi2 => crate::peripherals::SPI2::regs(),
+            #[cfg(soc_has_spi3)]
+            Self::Spi3 => crate::peripherals::SPI3::regs(),
+        }
+    }
+
+    pub(crate) fn enable_sck_impl(self, _clocks: &mut ClockTree, _enable: bool) {
+        // SCK has no independent gate.
+    }
+
+    pub(crate) fn configure_sck_impl(
+        self,
+        _clocks: &mut ClockTree,
+        _old_config: Option<SpiSckConfig>,
+        config: SpiSckConfig,
+    ) {
+        let n = config.n();
+        // SAFETY: SpiSckConfig bounds the divider fields for this chip.
+        unsafe {
+            self.regs().clock().write_with_zero(|w| {
+                if n == 1 {
+                    w.clk_equ_sysclk().set_bit();
+                } else {
+                    let count = (n - 1) as u8;
+                    w.clkcnt_l().bits(count);
+                    w.clkcnt_h().bits((n / 2 - 1) as u8);
+                    w.clkcnt_n().bits(count);
+                    w.clkdiv_pre().bits((config.pre() - 1) as _);
+                }
+                w
+            });
+        }
+    }
+}
 
 /// SPI errors
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

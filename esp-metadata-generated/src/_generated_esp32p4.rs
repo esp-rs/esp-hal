@@ -804,6 +804,12 @@ macro_rules! property {
     ("clock_tree.spi.function_clock.div_num") => {
         (0, 255)
     };
+    ("clock_tree.spi.sck.n") => {
+        (1, 64)
+    };
+    ("clock_tree.spi.sck.pre") => {
+        (1, 16)
+    };
     ("clock_tree.i2s.tx_clk.sclk") => {
         [crate ::soc::clocks::I2sClkSclk::Xtal, crate
         ::soc::clocks::I2sClkSclk::PllF160m]
@@ -2240,6 +2246,21 @@ macro_rules! for_each_sw_interrupt {
 ///     ) {
 ///         todo!()
 ///     }
+///
+///     // SPI_SCK
+///
+///     fn enable_sck_impl(self, _clocks: &mut ClockTree, _en: bool) {
+///         todo!()
+///     }
+///
+///     fn configure_sck_impl(
+///         self,
+///         _clocks: &mut ClockTree,
+///         _old_config: Option<SpiSckConfig>,
+///         _new_config: SpiSckConfig,
+///     ) {
+///         todo!()
+///     }
 /// }
 /// impl I2cInstance {
 ///     // I2C_FUNCTION_CLOCK
@@ -2965,6 +2986,43 @@ macro_rules! define_clock_tree_types {
                 self.div_num as u32
             }
         }
+        /// Configures the `SPI2_SCK` clock node.
+        ///
+        /// The output is calculated as `OUTPUT = FUNCTION_CLOCK / (n * pre)`.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+        pub struct SpiSckConfig {
+            n: u32,
+            pre: u32,
+        }
+        impl SpiSckConfig {
+            /// Creates a new configuration for the SCK clock node.
+            ///
+            /// ## Panics
+            ///
+            /// Panics if the n value is outside the
+            /// valid range (1 ..= 64).
+            ///
+            /// Panics if the pre value is outside the
+            /// valid range (1 ..= 16).
+            pub const fn new(n: u32, pre: u32) -> Self {
+                ::core::assert!(
+                    n >= 1 && n <= 64,
+                    "`SPI2_SCK` n must be between 1 and 64 (inclusive)."
+                );
+                ::core::assert!(
+                    pre >= 1 && pre <= 16,
+                    "`SPI2_SCK` pre must be between 1 and 16 (inclusive)."
+                );
+                Self { n, pre }
+            }
+            pub fn n(self) -> u32 {
+                self.n as u32
+            }
+            pub fn pre(self) -> u32 {
+                self.pre as u32
+            }
+        }
         #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
         #[cfg_attr(feature = "defmt", derive(defmt::Format))]
         pub enum I2cFunctionClockSclk {
@@ -3376,6 +3434,7 @@ macro_rules! define_clock_tree_types {
             uart_function_clock: [Option<UartFunctionClockConfig>; 5],
             uart_baud_rate_generator: [Option<UartBaudRateGeneratorConfig>; 5],
             spi_function_clock: [Option<SpiFunctionClockConfig>; 2],
+            spi_sck: [Option<SpiSckConfig>; 2],
             i2c_function_clock: [Option<I2cFunctionClockConfig>; 2],
             i2s_tx_clk: [Option<I2sClkConfig>; 3],
             i2s_rx_clk: [Option<I2sClkConfig>; 3],
@@ -3411,6 +3470,7 @@ macro_rules! define_clock_tree_types {
             pub(crate) uart_function_clock_refcount: [u32; 5],
             pub(crate) uart_baud_rate_generator_refcount: [u32; 5],
             pub(crate) spi_function_clock_refcount: [u32; 2],
+            pub(crate) spi_sck_refcount: [u32; 2],
             pub(crate) i2c_function_clock_refcount: [u32; 2],
             pub(crate) i2s_tx_clk_refcount: [u32; 3],
             pub(crate) i2s_rx_clk_refcount: [u32; 3],
@@ -3553,9 +3613,17 @@ macro_rules! define_clock_tree_types {
             pub fn spi2_function_clock(&self) -> Option<SpiFunctionClockConfig> {
                 self.spi_function_clock[SpiInstance::Spi2 as usize]
             }
+            /// Returns the current configuration of the SPI2_SCK clock tree node
+            pub fn spi2_sck(&self) -> Option<SpiSckConfig> {
+                self.spi_sck[SpiInstance::Spi2 as usize]
+            }
             /// Returns the current configuration of the SPI3_FUNCTION_CLOCK clock tree node
             pub fn spi3_function_clock(&self) -> Option<SpiFunctionClockConfig> {
                 self.spi_function_clock[SpiInstance::Spi3 as usize]
+            }
+            /// Returns the current configuration of the SPI3_SCK clock tree node
+            pub fn spi3_sck(&self) -> Option<SpiSckConfig> {
+                self.spi_sck[SpiInstance::Spi3 as usize]
             }
             /// Returns the current configuration of the I2C0_FUNCTION_CLOCK clock tree node
             pub fn i2c0_function_clock(&self) -> Option<I2cFunctionClockConfig> {
@@ -3658,6 +3726,7 @@ macro_rules! define_clock_tree_types {
                 uart_function_clock: [None; 5],
                 uart_baud_rate_generator: [None; 5],
                 spi_function_clock: [None; 2],
+                spi_sck: [None; 2],
                 i2c_function_clock: [None; 2],
                 i2s_tx_clk: [None; 3],
                 i2s_rx_clk: [None; 3],
@@ -3693,6 +3762,7 @@ macro_rules! define_clock_tree_types {
                 uart_function_clock_refcount: [0; 5],
                 uart_baud_rate_generator_refcount: [0; 5],
                 spi_function_clock_refcount: [0; 2],
+                spi_sck_refcount: [0; 2],
                 i2c_function_clock_refcount: [0; 2],
                 i2s_tx_clk_refcount: [0; 3],
                 i2s_rx_clk_refcount: [0; 3],
@@ -3743,6 +3813,8 @@ macro_rules! define_clock_tree_types {
         static UART_BAUD_RATE_GENERATOR_FREQ_CACHE: [::core::sync::atomic::AtomicU32; 5] =
             [const { ::core::sync::atomic::AtomicU32::new(0) }; 5];
         static SPI_FUNCTION_CLOCK_FREQ_CACHE: [::core::sync::atomic::AtomicU32; 2] =
+            [const { ::core::sync::atomic::AtomicU32::new(0) }; 2];
+        static SPI_SCK_FREQ_CACHE: [::core::sync::atomic::AtomicU32; 2] =
             [const { ::core::sync::atomic::AtomicU32::new(0) }; 2];
         static I2C_FUNCTION_CLOCK_FREQ_CACHE: [::core::sync::atomic::AtomicU32; 2] =
             [const { ::core::sync::atomic::AtomicU32::new(0) }; 2];
@@ -5236,6 +5308,41 @@ macro_rules! define_clock_tree_types {
                     SpiFunctionClockSclk::Spll => spll_clk_frequency(),
                 }
             }
+            pub fn configure_sck(self, clocks: &mut ClockTree, config: SpiSckConfig) {
+                assert!(
+                    !((config.n() == 1) && (config.pre() != 1)),
+                    "Invalid `SPI2_SCK` configuration: `n == 1 && pre != 1`"
+                );
+                let old_config = clocks.spi_sck[self as usize].replace(config);
+                refresh_spi_sck_downstream(clocks, self);
+                self.configure_sck_impl(clocks, old_config, config);
+            }
+            pub fn sck_config(self, clocks: &mut ClockTree) -> Option<SpiSckConfig> {
+                clocks.spi_sck[self as usize]
+            }
+            pub fn request_sck(self, clocks: &mut ClockTree) {
+                trace!("Requesting {:?}::SCK", self);
+                if increment_reference_count(&mut clocks.spi_sck_refcount[self as usize]) {
+                    trace!("Enabling {:?}::SCK", self);
+                    self.request_function_clock(clocks);
+                    self.enable_sck_impl(clocks, true);
+                }
+            }
+            pub fn release_sck(self, clocks: &mut ClockTree) {
+                trace!("Releasing {:?}::SCK", self);
+                if decrement_reference_count(&mut clocks.spi_sck_refcount[self as usize]) {
+                    trace!("Disabling {:?}::SCK", self);
+                    self.enable_sck_impl(clocks, false);
+                    self.release_function_clock(clocks);
+                }
+            }
+            pub fn sck_config_frequency(self, config: SpiSckConfig) -> u32 {
+                (self.function_clock_frequency() / (config.n() * config.pre()))
+            }
+            #[inline(always)]
+            pub fn sck_frequency(self) -> u32 {
+                SPI_SCK_FREQ_CACHE[self as usize].load(::core::sync::atomic::Ordering::Acquire)
+            }
         }
         impl I2cInstance {
             pub fn configure_function_clock(
@@ -6558,6 +6665,15 @@ macro_rules! define_clock_tree_types {
             if let Some(config) = clocks.spi_function_clock[instance as usize] {
                 SPI_FUNCTION_CLOCK_FREQ_CACHE[instance as usize].store(
                     SpiInstance::function_clock_config_frequency(config),
+                    ::core::sync::atomic::Ordering::Release,
+                );
+            }
+            refresh_spi_sck_downstream(clocks, instance);
+        }
+        fn refresh_spi_sck_downstream(clocks: &mut ClockTree, instance: SpiInstance) {
+            if let Some(config) = clocks.spi_sck[instance as usize] {
+                SPI_SCK_FREQ_CACHE[instance as usize].store(
+                    instance.sck_config_frequency(config),
                     ::core::sync::atomic::Ordering::Release,
                 );
             }
