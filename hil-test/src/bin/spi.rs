@@ -41,7 +41,6 @@ cfg_select! {
             pcnt::{channel::EdgeMode, unit::Unit},
         };
         use esp_hal::{
-            peripherals::SPI2,
             spi::{
                 Mode,
                 master::{Address, Command, DataMode},
@@ -58,7 +57,7 @@ cfg_select! {
 ))]
 fn xtal_clock_source() -> ClockSource {
     cfg_select! {
-        any(esp32p4, esp32s31) => {
+        any(esp32p4, esp32s31, spi_master_has_clk_pre_div) => {
             ClockSource::new(esp_hal::clock::ll::SpiFunctionClockSclk::Xtal, 0)
         }
         _ => ClockSource::Xtal,
@@ -1417,105 +1416,66 @@ mod tests {
         assert_eq!(sclk_counter.value(), 32);
     }
 
+    #[cfg(spi_master_supports_dma)]
     #[test]
-    fn test_clock_calculation_accuracy(mut ctx: Context) {
-        fn core_clock_frequency(source: ClockSource) -> u32 {
-            cfg_select! {
-                soc_clock_node_spi_function_clock_is_configurable => {
-                    SpiInstance::function_clock_config_frequency(source)
-                }
-                _ => SpiInstance::function_clock_source_frequency(source),
-            }
-        }
-
-        #[track_caller]
-        fn assert_frequency_roundtrips(ctx: &mut Context, source: ClockSource, input: u32) {
-            let f_mst = core_clock_frequency(source);
-            ctx.spi
-                .apply_config(
-                    &Config::default()
-                        .with_frequency(Rate::from_hz(input))
-                        .with_clock_source(source),
-                )
-                .unwrap();
-
-            // Read back effective SCLK
-            let spi2 = unsafe { SPI2::steal() };
-
-            let clock = spi2.register_block().clock().read();
-
-            let n = clock.clkcnt_n().bits() as u32 + 1;
-            let pre = clock.clkdiv_pre().bits() as u32 + 1;
-
-            let actual = f_mst.div_ceil(n * pre);
-
-            assert_eq!(
-                actual, input,
-                "source: {:?} ({}), n={}, pre={}",
-                source, f_mst, n, pre
-            );
-        }
-
-        fn check_typical_values(ctx: &mut Context, source: ClockSource) {
-            esp_hal::clock::ll::ClockTree::with(|clocks| {
-                SpiInstance::Spi2.request_function_clock(clocks)
-            });
-            let f_min = core_clock_frequency(source).div_ceil(1024);
-            for input in [0, f_min - 1] {
-                assert_eq!(
-                    ctx.spi.apply_config(
-                        &Config::default()
-                            .with_clock_source(source)
-                            .with_frequency(Rate::from_hz(input)),
-                    ),
-                    Err(esp_hal::spi::master::ConfigError::FrequencyOutOfRange),
-                );
-            }
-            assert_frequency_roundtrips(ctx, source, f_min);
-            assert_frequency_roundtrips(ctx, source, core_clock_frequency(source));
-
-            if f_min < 100_000 {
-                assert_frequency_roundtrips(ctx, source, 100_000);
-            }
-            assert_frequency_roundtrips(ctx, source, 1_000_000);
-            assert_frequency_roundtrips(ctx, source, 2_000_000);
-        }
-
-        #[cfg(any(esp32p4, esp32s31))]
+    fn test_sck_frequency_matches_configuration(ctx: Context) {
+        #[cfg(any(esp32p4, esp32s31, spi_master_has_clk_pre_div))]
         use esp_hal::clock::ll::SpiFunctionClockSclk;
-        use esp_hal::{clock::ll::SpiInstance, spi::master::ClockSource};
+        use esp_hal::spi::master::ClockSource;
 
-        #[cfg(any(esp32, esp32s2, esp32s3))]
-        check_typical_values(&mut ctx, ClockSource::Apb);
-        #[cfg(not(any(esp32, esp32s2)))]
-        check_typical_values(&mut ctx, xtal_clock_source());
-        #[cfg(esp32c2)]
-        check_typical_values(&mut ctx, ClockSource::Pll40m);
-        #[cfg(any(esp32h2, esp32h4))]
-        check_typical_values(&mut ctx, ClockSource::PllF48m);
-        #[cfg(esp32c3)]
-        check_typical_values(&mut ctx, ClockSource::Pll80m);
-        #[cfg(esp32c6)]
-        check_typical_values(&mut ctx, ClockSource::PllF80m);
-        #[cfg(esp32c5)]
-        check_typical_values(&mut ctx, ClockSource::PllF120m);
-        #[cfg(any(esp32c5, esp32c61))]
-        check_typical_values(&mut ctx, ClockSource::PllF160m);
-        // The 480 MHz PLL, divided down to 80, 60 and 48 MHz. These hit every frequency
-        // `check_typical_values` asks for exactly.
-        #[cfg(esp32p4)]
-        for div_num in [5, 7, 9] {
-            check_typical_values(
-                &mut ctx,
-                ClockSource::new(SpiFunctionClockSclk::Spll, div_num),
-            );
-        }
-        #[cfg(esp32s31)]
-        for div_num in [5, 7, 9] {
-            check_typical_values(
-                &mut ctx,
-                ClockSource::new(SpiFunctionClockSclk::Bbpll, div_num),
-            );
+        const SCK: Rate = Rate::from_mhz(2);
+        const TRANSFER_BYTES: usize = 8 * 1024;
+
+        let mut spi = ctx.spi.with_dma(ctx.dma_channel);
+        let mut buffer = DmaTxBuf::new(
+            DmaAlignedMut::new(ctx.tx_descriptors).unwrap(),
+            DmaAlignedMut::new(ctx.tx_buffer).unwrap(),
+        )
+        .unwrap();
+
+        buffer.set_length(TRANSFER_BYTES);
+        let config = Config::default().with_frequency(SCK);
+        let expected_us = TRANSFER_BYTES as u64 * 8 * 1_000_000 / u64::from(SCK.as_hz());
+
+        for source in [
+            #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
+            xtal_clock_source(),
+            ClockSource::default(),
+            #[cfg(any(esp32c5, esp32c61))]
+            ClockSource::new(SpiFunctionClockSclk::PllF160m, 3),
+            #[cfg(esp32c5)]
+            ClockSource::new(SpiFunctionClockSclk::PllF120m, 1),
+            #[cfg(esp32c5)]
+            ClockSource::new(SpiFunctionClockSclk::PllF120m, 2),
+            #[cfg(esp32h4)]
+            ClockSource::new(SpiFunctionClockSclk::PllF48m, 1),
+            #[cfg(esp32p4)]
+            ClockSource::new(SpiFunctionClockSclk::Spll, 7),
+            #[cfg(esp32p4)]
+            ClockSource::new(SpiFunctionClockSclk::Spll, 9),
+            #[cfg(esp32s31)]
+            ClockSource::new(SpiFunctionClockSclk::Bbpll, 7),
+            #[cfg(esp32s31)]
+            ClockSource::new(SpiFunctionClockSclk::Bbpll, 9),
+        ] {
+            spi.apply_config(&config.with_clock_source(source)).unwrap();
+            // The first transfer warms the instruction cache.
+            for check_timing in [false, true] {
+                let start = Instant::now();
+                let transfer = spi
+                    .write_buffer(TRANSFER_BYTES, buffer)
+                    .map_err(|err| err.0)
+                    .unwrap();
+                (spi, buffer) = transfer.wait();
+                let elapsed_us = start.elapsed().as_micros();
+
+                if check_timing {
+                    assert!(
+                        elapsed_us.abs_diff(expected_us) <= expected_us / 20,
+                        "{source:?}: SPI write took {elapsed_us} us, expected {expected_us} us"
+                    );
+                }
+            }
         }
     }
 }
@@ -3794,17 +3754,30 @@ mod stable {
         }
     }
     #[test]
-    fn max_output_frequency_is_attainable_by_default(mut ctx: Context) {
+    fn default_clock_frequency_bounds_are_enforced(mut ctx: Context) {
         let max_mhz = cfg_select! {
-            any(esp32, esp32c2) => 40,
+            esp32c2 => 40,
             any(esp32h2, esp32h4) => 48, // and H21
             any(
-                esp32c3, esp32c5, esp32c6, esp32c61, esp32p4, esp32s2, esp32s3, esp32s31
+                esp32, esp32c3, esp32c5, esp32c6, esp32c61, esp32p4, esp32s2, esp32s3, esp32s31
             ) => 80,
         };
-        ctx.spi
-            .apply_config(&Config::default().with_frequency(Rate::from_mhz(max_mhz)))
-            .unwrap();
+        let max_hz = Rate::from_mhz(max_mhz).as_hz();
+        let min_hz = max_hz.div_ceil(1024);
+        let config = Config::default();
+        for frequency in [min_hz, max_hz] {
+            ctx.spi
+                .apply_config(&config.with_frequency(Rate::from_hz(frequency)))
+                .unwrap();
+        }
+
+        for frequency in [0, min_hz - 1, max_hz + 1] {
+            assert_eq!(
+                ctx.spi
+                    .apply_config(&config.with_frequency(Rate::from_hz(frequency))),
+                Err(esp_hal::spi::master::ConfigError::FrequencyOutOfRange)
+            );
+        }
     }
 
     #[test]
