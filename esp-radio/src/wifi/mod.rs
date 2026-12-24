@@ -1268,7 +1268,7 @@ fn set_mac_time_update_cb(_wifi: crate::hal::peripherals::WIFI<'_>) {
 }
 
 fn wifi_init_feature_caps() -> u64 {
-    let caps = unsafe { internal::__ESP_RADIO_G_WIFI_FEATURE_CAPS };
+    let caps = internal::WIFI_FEATURE_CAPS;
 
     // ESP-IDF disables the FTM initiator on ESP32-C6 v0.0 and v0.1.
     #[cfg(all(esp32c6, wifi_ftm_enable))]

@@ -1,12 +1,11 @@
 #![allow(dead_code)]
 
+#[cfg(feature = "wifi")]
+use crate::sys::include::{esp_event_base_t, timeval};
 use crate::{
     compat::{common::*, semaphore::*},
     hal::{self, ram},
-    sys::{
-        c_types::{c_char, c_int, c_ulong, c_void},
-        include::{esp_event_base_t, timeval},
-    },
+    sys::c_types::{c_char, c_int, c_ulong, c_void},
     time::blob_ticks_to_micros,
 };
 
@@ -180,6 +179,7 @@ pub unsafe extern "C" fn __esp_radio_puts(s: *const c_char) {
 }
 
 // #define ESP_EVENT_DEFINE_BASE(id) esp_event_base_t id = #id
+#[cfg(feature = "wifi")]
 #[unsafe(no_mangle)]
 static mut __ESP_RADIO_WIFI_EVENT: esp_event_base_t = c"WIFI_EVENT".as_ptr();
 
@@ -218,11 +218,12 @@ pub unsafe extern "C" fn ets_timer_arm_us(timer: *mut c_void, us: u32, repeat: b
     crate::compat::timer_compat::compat_timer_arm_us(timer.cast(), us, repeat);
 }
 
+#[cfg(feature = "wifi")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __esp_radio_gettimeofday(tv: *mut timeval, _tz: *mut ()) -> i32 {
     if !tv.is_null() {
         unsafe {
-            let microseconds = __esp_radio_esp_timer_get_time();
+            let microseconds = esp_timer_get_time();
             (*tv).tv_sec = (microseconds / 1_000_000) as u64;
             (*tv).tv_usec = (microseconds % 1_000_000) as u32;
         }
@@ -241,22 +242,13 @@ pub unsafe extern "C" fn __esp_radio_gettimeofday(tv: *mut timeval, _tz: *mut ()
 ///   System time in micros
 ///
 /// *************************************************************************
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __esp_radio_esp_timer_get_time() -> i64 {
+#[cfg(feature = "wifi")]
+pub unsafe extern "C" fn esp_timer_get_time() -> i64 {
     trace!("esp_timer_get_time");
-    // Just using IEEE802.15.4 doesn't need the current time. If we don't use `preempt::now`, users
-    // will not need to have a scheduler in their firmware.
-    cfg_select! {
-        any(feature = "wifi", feature = "ble") => crate::preempt::now() as i64,
-        _ => {
-            // In this case we don't have a scheduler, we can return esp-hal's timestamp.
-            esp_hal::time::Instant::now()
-                .duration_since_epoch()
-                .as_micros() as i64
-        }
-    }
+    crate::preempt::now() as i64
 }
 
+#[cfg(feature = "wifi")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __esp_radio_esp_fill_random(dst: *mut u8, len: u32) {
     trace!("esp_fill_random");
@@ -271,34 +263,38 @@ pub unsafe extern "C" fn __esp_radio_esp_fill_random(dst: *mut u8, len: u32) {
     }
 }
 
+#[cfg(feature = "wifi")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __esp_radio_strrchr(_s: *const (), _c: u32) -> *const u8 {
     todo!("strrchr");
 }
 
+// For some reason these are only necessary on Xtensa chips.
+#[cfg(all(xtensa, feature = "wifi"))]
 #[unsafe(no_mangle)]
 static mut __ESP_RADIO_G_LOG_LEVEL: i32 = 0;
 
+#[cfg(all(xtensa, feature = "wifi"))]
 #[unsafe(no_mangle)]
 pub static mut __ESP_RADIO_G_MISC_NVS: *mut u32 = &raw mut NVS as *mut u32;
 
+#[cfg(all(xtensa, feature = "wifi"))]
 pub static mut NVS: [u32; 15] = [0u32; 15];
 
-// For some reason these are only necessary on Xtensa chips.
-#[cfg(xtensa)]
+#[cfg(all(xtensa, feature = "wifi"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn __esp_radio_misc_nvs_deinit() {
     trace!("misc_nvs_deinit")
 }
 
-#[cfg(xtensa)]
+#[cfg(all(xtensa, feature = "wifi"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn __esp_radio_misc_nvs_init() -> i32 {
     trace!("misc_nvs_init");
     0
 }
 
-#[cfg(xtensa)]
+#[cfg(all(xtensa, feature = "wifi"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn __esp_radio_misc_nvs_restore() -> i32 {
     todo!("misc_nvs_restore")
@@ -634,7 +630,7 @@ pub unsafe extern "C" fn queue_msg_waiting(queue: *mut c_void) -> u32 {
     crate::compat::queue::queue_messages_waiting(queue.cast())
 }
 
-#[allow(unused)]
+#[cfg(feature = "wifi")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __esp_radio_esp_event_post(
     event_base: *const c_char,
@@ -643,8 +639,7 @@ pub unsafe extern "C" fn __esp_radio_esp_event_post(
     event_data_size: usize,
     ticks_to_wait: u32,
 ) -> i32 {
-    #[cfg(feature = "wifi")]
-    return unsafe {
+    unsafe {
         crate::wifi::event_post(
             event_base,
             event_id,
@@ -652,12 +647,10 @@ pub unsafe extern "C" fn __esp_radio_esp_event_post(
             event_data_size,
             ticks_to_wait,
         )
-    };
-
-    #[cfg(not(feature = "wifi"))]
-    return -1;
+    }
 }
 
+#[cfg(feature = "wifi")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __esp_radio_vTaskDelay(ticks: u32) {
     unsafe {
