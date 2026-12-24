@@ -24,7 +24,7 @@ use esp_sync::NonReentrantMutex;
 use ieee802154::mac::{self, FooterMode, FrameSerDesContext};
 
 use self::{
-    frame::FRAME_SIZE,
+    frame::{FRAME_SIZE, MAX_PSDU_SIZE, frame_is_security_enabled},
     pib::{CONFIG_IEEE802154_CCA_THRESHOLD, IEEE802154_FRAME_EXT_ADDR_SIZE},
     raw::*,
 };
@@ -114,6 +114,35 @@ impl Default for Config {
             ext_addr: None,
             rx_queue_size: 10,
         }
+    }
+}
+
+/// The key and the address with which the hardware secures a transmitted frame.
+///
+/// See [`Ieee802154::transmit_raw_secured`].
+#[derive(Clone, Copy)]
+#[instability::unstable]
+pub struct TransmitSecurity {
+    /// The AES-128 key.
+    pub key: [u8; 16],
+    /// The extended address of the device that secures the frame. It is part of the CCM* nonce, so
+    /// the receiver needs it to decrypt the frame.
+    pub ext_addr: u64,
+}
+
+// Implemented by hand to keep the key out of logs.
+impl core::fmt::Debug for TransmitSecurity {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("TransmitSecurity")
+            .field("ext_addr", &self.ext_addr)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for TransmitSecurity {
+    fn format(&self, f: defmt::Formatter<'_>) {
+        defmt::write!(f, "TransmitSecurity {{ ext_addr: {}, .. }}", self.ext_addr)
     }
 }
 
@@ -317,7 +346,7 @@ Panics when the scheduler is not initialized."
             .unwrap();
         self.transmit_buffer[0] = (offset - 1) as u8;
 
-        ieee802154_transmit(self.transmit_buffer.as_ptr(), cca);
+        ieee802154_transmit(self.transmit_buffer.as_ptr(), cca, None);
 
         Ok(())
     }
@@ -331,7 +360,64 @@ Panics when the scheduler is not initialized."
         self.transmit_buffer[1..][..frame.len()].copy_from_slice(frame);
         self.transmit_buffer[0] = frame.len() as u8;
 
-        ieee802154_transmit(self.transmit_buffer.as_ptr(), cca);
+        ieee802154_transmit(self.transmit_buffer.as_ptr(), cca, None);
+
+        Ok(())
+    }
+
+    /// Transmit a raw frame, and let the hardware secure it with AES-CCM*.
+    ///
+    /// The hardware encrypts the payload and adds the message integrity code (MIC). It reads the
+    /// security level and the frame counter from the auxiliary security header of the frame.
+    /// The hardware does not decrypt received frames.
+    ///
+    /// `frame` contains, in this order:
+    /// - The MAC header, with the Security Enabled bit set.
+    /// - The auxiliary security header.
+    /// - The payload, not encrypted.
+    /// - Space for the MIC: 4, 8 or 16 bytes, as the security level requires.
+    /// - Space for the frame check sequence: 2 bytes.
+    ///
+    /// `payload_offset` is the index in `frame` of the first byte to encrypt. The hardware
+    /// authenticates the bytes before it, but does not encrypt them.
+    ///
+    /// Do not use a frame counter value more than once with the same key and extended address, or
+    /// the encryption is not secure.
+    ///
+    /// If `cca` is true, a Clear Channel Assessment is performed before
+    /// transmitting. The transmission is aborted if the channel is busy.
+    ///
+    /// # Errors
+    ///
+    /// - [`Ieee802154Error::Incomplete`] when `frame` is longer than 127 bytes, or when
+    ///   `payload_offset` is not in `frame`.
+    /// - [`Ieee802154Error::BadInput`] when the Security Enabled bit is not set.
+    #[instability::unstable]
+    pub fn transmit_raw_secured(
+        &mut self,
+        frame: &[u8],
+        payload_offset: usize,
+        security: &TransmitSecurity,
+        cca: bool,
+    ) -> Result<(), Ieee802154Error> {
+        if frame.len() > MAX_PSDU_SIZE || payload_offset >= frame.len() {
+            return Err(Ieee802154Error::Incomplete);
+        }
+        if !frame_is_security_enabled(frame) {
+            return Err(Ieee802154Error::BadInput);
+        }
+
+        self.transmit_buffer[1..][..frame.len()].copy_from_slice(frame);
+        self.transmit_buffer[0] = frame.len() as u8;
+
+        ieee802154_transmit(
+            self.transmit_buffer.as_ptr(),
+            cca,
+            Some(TxSecurity {
+                params: *security,
+                payload_offset: payload_offset as u8,
+            }),
+        );
 
         Ok(())
     }
