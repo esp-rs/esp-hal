@@ -401,6 +401,8 @@ instances = [
 support_status = { status = "partial", issue = 6765 }
 version = 3
 channel_count = 6
+timer_count = 4
+timer_bit_width = 20
 [device.mcpwm]
 support_status = { status = "partial", issue = 6768 }
 [device.pcnt]
