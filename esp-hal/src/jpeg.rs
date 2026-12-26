@@ -22,7 +22,7 @@ use core::{
 use self::format::{InputLayout, Sampling};
 pub use self::format::{PixelFormat, Subsampling};
 use crate::{
-    dma::aligned::{PSRAM_CACHE_LINE, region_dma_alignment},
+    dma::aligned::{DmaAlignedMut, PSRAM_CACHE_LINE, region_dma_alignment},
     dma2d::{AnyDma2dRxChannel, BURST_128_BYTES, Channels, invalidate, writeback},
     pac::jpeg::int_raw::R as InterruptStatus,
     peripherals::{DMA2D, DMA2D_TX_CH0, JPEG},
@@ -137,12 +137,10 @@ impl<'d> Encoder<'d> {
     ///
     /// The input must be in SRAM or initialized PSRAM.
     /// RGB565, BGR565, and YCbCr 4:2:2 input must be aligned to two bytes.
-    ///
-    /// The output address and length must be multiples of
-    #[doc = cfg_select! {
-        esp32p4 => "64 bytes in cached SRAM, 4 bytes in uncached SRAM, or 128 bytes in PSRAM.",
-        esp32s31 => "4 bytes in SRAM or 64 bytes in PSRAM.",
-    }]
+    #[cfg_attr(
+        esp32p4,
+        doc = "In uncached SRAM, the output address and length must be multiples of 4 bytes."
+    )]
     /// PSRAM configurations that require strictly aligned memory transactions, such as encryption
     /// or ECC, are unsupported.
     /// Output contents are unspecified on error.
@@ -151,8 +149,8 @@ impl<'d> Encoder<'d> {
     ///
     /// - [`Error::InvalidInput`] when dimensions or quality are invalid, or the input is too short.
     /// - [`Error::UnsupportedFormat`] when the input format and subsampling are incompatible.
-    /// - [`Error::InvalidBuffer`] when a buffer is inaccessible or unaligned, or the output payload
-    ///   capacity exceeds the DMA descriptor limit.
+    /// - [`Error::InvalidBuffer`] when the input is inaccessible, a buffer is unaligned, or the
+    ///   output payload capacity exceeds the DMA descriptor limit.
     /// - [`Error::OutputTooSmall`] when the JPEG does not fit.
     /// - [`Error::Timeout`] when the configured completion wait expires.
     /// - [`Error::Hardware`] on a JPEG or DMA2D error.
@@ -160,7 +158,7 @@ impl<'d> Encoder<'d> {
     pub fn encode<'o>(
         &mut self,
         input: &[u8],
-        output: &'o mut [MaybeUninit<u8>],
+        output: DmaAlignedMut<'o, [MaybeUninit<u8>]>,
         config: EncodeConfig,
     ) -> Result<&'o mut [u8], Error> {
         let EncodeConfig {
@@ -180,6 +178,7 @@ impl<'d> Encoder<'d> {
         }
         let layout = InputLayout::new(input_format, subsampling, width_usize, height_usize)?;
         let input = input.get(..layout.len).ok_or(Error::InvalidInput)?;
+        let output = output.into_inner();
         if output.len() <= header::LEN {
             return Err(Error::OutputTooSmall);
         }
@@ -187,10 +186,9 @@ impl<'d> Encoder<'d> {
             .ok_or(Error::InvalidBuffer)?
             .max(RX_BUFFER_ALIGNMENT);
         if !(is_slice_in_dram(input) || is_slice_in_psram(input))
-            || !(is_slice_in_dram(output) || is_slice_in_psram(output))
             || !(input.as_ptr() as usize).is_multiple_of(layout.alignment)
-            || !(output.as_ptr() as usize).is_multiple_of(output_alignment)
-            || !output.len().is_multiple_of(output_alignment)
+            || !(output.as_ptr() as usize).is_multiple_of(RX_BUFFER_ALIGNMENT)
+            || !output.len().is_multiple_of(RX_BUFFER_ALIGNMENT)
             || output.len() - header::LEN > MAX_PAYLOAD
         {
             return Err(Error::InvalidBuffer);
