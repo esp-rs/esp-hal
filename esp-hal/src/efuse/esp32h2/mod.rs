@@ -46,6 +46,21 @@ pub fn temperature_sensor_calibration() -> Option<i16> {
     Some(super::sign_magnitude(u32::from(value), 8) as i16)
 }
 
+/// Returns the voltage level of the low-power regulator during deep sleep.
+///
+/// See <https://github.com/espressif/esp-idf/blob/4a3d9c600b7e06f2745ee9f43dd48f5cb7cb117b/components/esp_hw_support/port/esp32h2/pmu_sleep.c#L31-L49>.
+pub(crate) fn deep_sleep_lp_dbias() -> u8 {
+    const UNCALIBRATED: u8 = 6;
+
+    if block_version() < (0, 3) {
+        return UNCALIBRATED;
+    }
+    match super::read_field_le::<u8>(DSLP_DBIAS) {
+        0 => UNCALIBRATED,
+        dbias => dbias,
+    }
+}
+
 /// Returns the version of RTC calibration block.
 ///
 /// See: <https://github.com/espressif/esp-idf/blob/027613140/components/efuse/esp32h2/esp_efuse_rtc_calib.c#L20>
