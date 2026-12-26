@@ -46,10 +46,11 @@ pub fn encode(
         let mut jpeg = Vec::new_in(DmaCompatibleExternalMemory);
         jpeg.try_reserve_exact(capacity)
             .map_err(|_| EncodeError::OutOfMemory)?;
-        jpeg.resize(capacity, 0);
-        match encoder.encode(pixels, &mut jpeg, config) {
-            Ok(size) => {
-                jpeg.truncate(size);
+        match encoder.encode(pixels, &mut jpeg.spare_capacity_mut()[..capacity], config) {
+            Ok(encoded) => {
+                let size = encoded.len();
+                // SAFETY: The encoder initialized the first `size` bytes.
+                unsafe { jpeg.set_len(size) };
                 return Ok(jpeg);
             }
             Err(Error::OutputTooSmall) => capacity *= 2,

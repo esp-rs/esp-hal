@@ -14,6 +14,7 @@ mod format;
 mod header;
 
 use core::{
+    mem::MaybeUninit,
     ptr,
     sync::atomic::{Ordering, compiler_fence},
 };
@@ -128,7 +129,8 @@ impl<'d> Encoder<'d> {
         self.timeout = timeout;
     }
 
-    /// Encodes a tightly packed image and returns the JPEG length in bytes.
+    /// Encodes a tightly packed image and returns the JPEG, which starts at the beginning of
+    /// `output`.
     ///
     /// See [supported formats](crate::jpeg#supported-formats) for valid format combinations
     /// and [`PixelFormat`] for input layout requirements.
@@ -155,12 +157,12 @@ impl<'d> Encoder<'d> {
     /// - [`Error::Timeout`] when the configured completion wait expires.
     /// - [`Error::Hardware`] on a JPEG or DMA2D error.
     #[instability::unstable]
-    pub fn encode(
+    pub fn encode<'o>(
         &mut self,
         input: &[u8],
-        output: &mut [u8],
+        output: &'o mut [MaybeUninit<u8>],
         config: EncodeConfig,
-    ) -> Result<usize, Error> {
+    ) -> Result<&'o mut [u8], Error> {
         let EncodeConfig {
             width,
             height,
@@ -335,7 +337,9 @@ impl<'d> Encoder<'d> {
         if length < 2 || length > capacity {
             return Err(Error::Hardware);
         }
-        Ok(header::LEN + length as usize)
+        let jpeg = &mut output[..header::LEN + length as usize];
+        // SAFETY: `header::write` initialized the header. The DMA wrote the next `length` bytes.
+        Ok(unsafe { jpeg.assume_init_mut() })
     }
 
     fn wait_for_completion(&self) -> Result<(), Error> {

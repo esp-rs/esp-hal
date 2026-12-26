@@ -1,5 +1,7 @@
 mod tables;
 
+use core::mem::MaybeUninit;
+
 use self::tables::{
     CHROMINANCE_AC_COEFFICIENTS,
     CHROMINANCE_AC_VALUES,
@@ -41,7 +43,7 @@ pub(super) fn quantization_tables(
 }
 
 pub(super) fn write(
-    output: &mut [u8; LEN],
+    output: &mut [MaybeUninit<u8>; LEN],
     width: u16,
     height: u16,
     sampling: &Sampling,
@@ -104,20 +106,21 @@ pub(super) fn write(
     let padding = LEN - header.len - scan.len() - 2 * SEGMENT_OVERHEAD;
     header.bytes(&[0xff, 0xfe]);
     header.bytes(&((padding + 2) as u16).to_be_bytes());
-    header.output[header.len..][..padding].fill(0);
+    header.output[header.len..][..padding].fill(MaybeUninit::new(0));
     header.len += padding;
     header.segment(0xda, &[scan]);
+    debug_assert_eq!(header.len, LEN);
 }
 
 struct Header<'a> {
-    output: &'a mut [u8; LEN],
+    output: &'a mut [MaybeUninit<u8>; LEN],
     len: usize,
 }
 
 impl Header<'_> {
     fn bytes(&mut self, bytes: &[u8]) {
         let end = self.len + bytes.len();
-        self.output[self.len..end].copy_from_slice(bytes);
+        self.output[self.len..end].write_copy_of_slice(bytes);
         self.len = end;
     }
 
