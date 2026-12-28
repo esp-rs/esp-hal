@@ -300,113 +300,8 @@ extern "C" fn esp_bootloader_default_init() {}
 mod xtensa {
     use core::arch::{global_asm, naked_asm};
 
-    extern "C" fn __init_persistent() -> bool {
-        matches!(
-            crate::system::reset_reason(),
-            None | Some(crate::rtc_cntl::SocResetReason::ChipPowerOn)
-        )
-    }
-
     unsafe extern "C" {
-        static _dram2_uninit_bss_start: u32;
-        static _dram2_uninit_bss_end: u32;
-        static _rtc_fast_bss_start: u32;
-        static _rtc_fast_bss_end: u32;
-        static _rtc_fast_persistent_end: u32;
-        static _rtc_fast_persistent_start: u32;
-
-        static _rtc_slow_bss_start: u32;
-        static _rtc_slow_bss_end: u32;
-        static _rtc_slow_persistent_end: u32;
-        static _rtc_slow_persistent_start: u32;
-
-        fn _xtensa_lx_rt_zero_fill(s: *mut u32, e: *mut u32);
-
         static mut __stack_chk_guard: u32;
-    }
-
-    // `.literal` goes to the literal pool of the *current* section. With full LTO the
-    // module assembly of all crates is one stream, so which section is current here
-    // depends on the crate order. Select `.text` explicitly so the table always lands in
-    // the bare `.literal` pool in flash, where the linker script puts it next to
-    // `__post_init`.
-    global_asm!(
-        "
-        .pushsection .text,\"ax\",@progbits
-        .literal sym_init_persistent, {__init_persistent}
-        .literal sym_xtensa_lx_rt_zero_fill, {_xtensa_lx_rt_zero_fill}
-
-        .literal sym_dram2_uninit_bss_start, {_dram2_uninit_bss_start}
-        .literal sym_dram2_uninit_bss_end, {_dram2_uninit_bss_end}
-
-        .literal sym_rtc_fast_bss_start, {_rtc_fast_bss_start}
-        .literal sym_rtc_fast_bss_end, {_rtc_fast_bss_end}
-        .literal sym_rtc_fast_persistent_end, {_rtc_fast_persistent_end}
-        .literal sym_rtc_fast_persistent_start, {_rtc_fast_persistent_start}
-
-        .literal sym_rtc_slow_bss_start, {_rtc_slow_bss_start}
-        .literal sym_rtc_slow_bss_end, {_rtc_slow_bss_end}
-        .literal sym_rtc_slow_persistent_end, {_rtc_slow_persistent_end}
-        .literal sym_rtc_slow_persistent_start, {_rtc_slow_persistent_start}
-
-        .popsection
-        ",
-        __init_persistent = sym __init_persistent,
-        _xtensa_lx_rt_zero_fill = sym _xtensa_lx_rt_zero_fill,
-
-        _dram2_uninit_bss_end = sym _dram2_uninit_bss_end,
-        _dram2_uninit_bss_start = sym _dram2_uninit_bss_start,
-
-        _rtc_fast_bss_end = sym _rtc_fast_bss_end,
-        _rtc_fast_bss_start = sym _rtc_fast_bss_start,
-        _rtc_fast_persistent_end = sym _rtc_fast_persistent_end,
-        _rtc_fast_persistent_start = sym _rtc_fast_persistent_start,
-
-        _rtc_slow_bss_end = sym _rtc_slow_bss_end,
-        _rtc_slow_bss_start = sym _rtc_slow_bss_start,
-        _rtc_slow_persistent_end = sym _rtc_slow_persistent_end,
-        _rtc_slow_persistent_start = sym _rtc_slow_persistent_start,
-
-    );
-
-    #[unsafe(export_name = "__post_init")]
-    #[unsafe(naked)]
-    #[allow(named_asm_labels)]
-    extern "C" fn post_init() {
-        naked_asm!(
-            "
-            entry  a1, 0x10                            // 4 words for callx4 spill area
-
-            l32r   a2, sym_xtensa_lx_rt_zero_fill      // Pre-load address of zero-fill function
-
-            l32r   a6, sym_dram2_uninit_bss_start      // Set input range to .dram2_uninit.bss
-            l32r   a7, sym_dram2_uninit_bss_end        //
-            callx4 a2                                  // Zero-fill
-
-            l32r   a6, sym_rtc_fast_bss_start          // Set input range to .rtc_fast.bss
-            l32r   a7, sym_rtc_fast_bss_end            //
-            callx4 a2                                  // Zero-fill
-
-            l32r   a6, sym_rtc_slow_bss_start          // Set input range to .rtc_slow.bss
-            l32r   a7, sym_rtc_slow_bss_end            //
-            callx4 a2                                  // Zero-fill
-
-            l32r   a3, sym_init_persistent             // Do we need to initialize persistent data?
-            callx4 a3
-            beqz   a6, .Lpost_init_return              // If not, skip initialization
-
-            l32r   a6, sym_rtc_fast_persistent_start   // Set input range to .rtc_fast.persistent
-            l32r   a7, sym_rtc_fast_persistent_end     //
-            callx4 a2                                  // Zero-fill
-
-            l32r   a6, sym_rtc_slow_persistent_start   // Set input range to .rtc_slow.persistent
-            l32r   a7, sym_rtc_slow_persistent_end     //
-            callx4 a2                                  // Zero-fill
-
-        .Lpost_init_return:
-            retw.n
-        ",
-        )
     }
 
     // The section switch must stay in the same block as the literals: rustc does not emit
@@ -456,6 +351,7 @@ mod xtensa {
     fn esp32_init() {
         unsafe {
             super::configure_cpu_caches();
+            super::init_ram();
         }
     }
 
@@ -510,9 +406,11 @@ unsafe extern "C" fn __esp_hal_pre_init() {
 }
 
 // Before ordinary .bss and .data, this code can only use the stack, linker symbols and ROM.
-#[cfg(all(feature = "rt", riscv))]
-#[unsafe(link_section = ".init")]
+#[cfg(feature = "rt")]
+#[cfg_attr(riscv, unsafe(link_section = ".init"))]
 unsafe extern "C" fn init_ram() {
+    use crate::rtc_cntl::SocResetReason;
+
     unsafe extern "C" {
         static _dram2_uninit_bss_start: u8;
         static _dram2_uninit_bss_end: u8;
@@ -522,13 +420,31 @@ unsafe extern "C" fn init_ram() {
         static _rtc_fast_persistent_end: u8;
     }
 
-    #[inline(always)]
-    unsafe fn zero(start: *const u8, end: *const u8) {
-        // The linker pads each range to a whole word, but the end symbol can precede the padding.
-        let mut addr = start as usize;
-        while addr < end as usize {
-            unsafe { crate::private::panic_free::store_word(addr as *mut u32, 0) };
-            addr = addr.wrapping_add(4);
+    #[cfg(xtensa)]
+    unsafe extern "C" {
+        static _rtc_slow_bss_start: u8;
+        static _rtc_slow_bss_end: u8;
+        static _rtc_slow_persistent_start: u8;
+        static _rtc_slow_persistent_end: u8;
+    }
+
+    cfg_select! {
+        riscv => {
+            #[inline(always)]
+            unsafe fn zero(start: *const u8, end: *const u8) {
+                // The end symbol can precede the padding to a whole word.
+                let mut addr = start as usize;
+                while addr < end as usize {
+                    unsafe { crate::private::panic_free::store_word(addr as *mut u32, 0) };
+                    addr = addr.wrapping_add(4);
+                }
+            }
+        }
+        xtensa => {
+            unsafe extern "C" {
+                #[link_name = "_xtensa_lx_rt_zero_fill"]
+                fn zero(start: *const u8, end: *const u8);
+            }
         }
     }
 
@@ -538,13 +454,28 @@ unsafe extern "C" fn init_ram() {
             &raw const _dram2_uninit_bss_end,
         );
         zero(&raw const _rtc_fast_bss_start, &raw const _rtc_fast_bss_end);
-        if &raw const _rtc_fast_persistent_start < &raw const _rtc_fast_persistent_end
-            && crate::rom::rtc_get_reset_reason(0)
-                == crate::rtc_cntl::SocResetReason::ChipPowerOn as u32
-        {
+        #[cfg(xtensa)]
+        zero(&raw const _rtc_slow_bss_start, &raw const _rtc_slow_bss_end);
+
+        let clear_persistent = cfg_select! {
+            riscv => {
+                &raw const _rtc_fast_persistent_start < &raw const _rtc_fast_persistent_end
+                    && crate::rom::rtc_get_reset_reason(0) == SocResetReason::ChipPowerOn as u32
+            }
+            xtensa => matches!(
+                crate::system::reset_reason(),
+                None | Some(SocResetReason::ChipPowerOn)
+            ),
+        };
+        if clear_persistent {
             zero(
                 &raw const _rtc_fast_persistent_start,
                 &raw const _rtc_fast_persistent_end,
+            );
+            #[cfg(xtensa)]
+            zero(
+                &raw const _rtc_slow_persistent_start,
+                &raw const _rtc_slow_persistent_end,
             );
         }
     }
