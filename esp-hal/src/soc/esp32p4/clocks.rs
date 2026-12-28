@@ -521,7 +521,7 @@ fn configure_lp_fast_clk_impl(
         .modify(|_, w| unsafe {
             w.lp_aonclkrst_fast_clk_sel().bits(match new_selector {
                 LpFastClkConfig::RcFast => 0,
-                LpFastClkConfig::XtalD2 => 1,
+                LpFastClkConfig::Xtal => 1,
             })
         });
 }
@@ -792,8 +792,6 @@ fn enable_osc_slow_clk_impl(_clocks: &mut ClockTree, _en: bool) {}
 fn enable_rc_slow_clk_impl(_clocks: &mut ClockTree, _en: bool) {}
 fn enable_rc32k_clk_impl(_clocks: &mut ClockTree, _en: bool) {}
 fn enable_xtal_d2_clk_impl(_clocks: &mut ClockTree, _en: bool) {}
-fn enable_spll_d3_clock_impl(_clocks: &mut ClockTree, _en: bool) {}
-
 // CRYPTO_CLK
 
 fn enable_crypto_clk_impl(_clocks: &mut ClockTree, en: bool) {

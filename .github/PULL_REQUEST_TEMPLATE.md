@@ -1,24 +1,17 @@
 ## Thank you for your contribution!
 
 We appreciate the time and effort you've put into this pull request.
-To help us review it efficiently, please ensure you've gone through the following checklist:
+To help us review it efficiently, please make sure your PR complies with the guidelines:
 
-### Submission Checklist 📝
-- [ ] I have updated existing examples or added new ones (if applicable).
-- [ ] I have used `cargo xtask fmt` command to ensure that all changed code is formatted correctly.
-- [ ] I have added changelog entries and/or migration guide notes in the sections below, or I will ask a maintainer to add the `skip-changelog` or `manual-changelog` label as appropriate.
-- [ ] My changes are in accordance to the [esp-rs developer guidelines](https://github.com/esp-rs/esp-hal/blob/main/documentation/DEVELOPER-GUIDELINES.md)
-
-#### Extra:
-- [ ] I have read the [CONTRIBUTING.md guide](https://github.com/esp-rs/esp-hal/blob/main/documentation/CONTRIBUTING.md) and followed its instructions.
-
-### Pull Request Details 📖
+- [Pull Request Guidelines](https://github.com/esp-rs/esp-hal/blob/main/documentation/PULL-REQUESTS.md)
+- [Developer Guidelines](https://github.com/esp-rs/esp-hal/blob/main/documentation/DEVELOPER-GUIDELINES.md)
+- [Contributing Guide](https://github.com/esp-rs/esp-hal/blob/main/documentation/CONTRIBUTING.md)
 
 #### Description
-Please provide a clear and concise description of your changes, including the motivation behind these changes. The context is crucial for the reviewers.
+Please provide a clear and concise description of your changes, including motivation. Link any related issues (`Closes #1234`).
 
 #### Testing
-Describe how you tested your changes.
+Describe how you tested your changes (chip, board, example or HIL test). Leave out CI checks like `cargo xtask fmt`.
 
 ---
 

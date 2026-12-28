@@ -100,6 +100,7 @@ mod tests {
         // TODO: Assert decoded `capacity` against this board's known flash size.
         // Checking only that decode succeeded can pass with the JEDEC byte order reversed.
         assert_eq!(info.capacity, flash.capacity());
+        assert!(flash.capacity() <= 16 * 1024 * 1024);
         assert_eq!(info.sector_size, Flash::SECTOR_SIZE);
         assert_eq!(info.block_size, Flash::BLOCK_SIZE);
         assert_eq!(info.page_size, Flash::PAGE_SIZE);

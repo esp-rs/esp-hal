@@ -7,6 +7,12 @@
 //! Use [enable_phy] to enable the PHY. Drop the returned [PhyInitGuard] to disable the PHY.
 //! Enabling / disabling the PHY is ref-counted so these actions need to be balanced.
 //!
+//! ## Calibration
+//! The first [`enable_phy`] calibrates the PHY. The calibration runs in thread context with
+//! interrupts enabled, except on the ESP32 and ESP32-S2. A mutex serializes the calibration.
+//! Every library that enables the PHY sets one with [`set_calibration_lock`] before its first
+//! [`enable_phy`], and the first call sets the mutex for all libraries.
+//!
 //! ## Backing Up and Restoring PHY Calibration Data
 //! If the PHY has already been calibrated, you can use [backup_phy_calibration_data] to persist
 //! calibration data elsewhere (e.g. in flash). Using [set_phy_calibration_data] you can restore
@@ -25,7 +31,6 @@ pub(crate) mod reg_access;
 
 use core::marker::PhantomData;
 
-use esp_hal::system::Cpu;
 #[cfg(esp32)]
 use esp_hal::time::{Duration, Instant};
 use esp_sync::{NonReentrantMutex, RawMutex};
@@ -110,9 +115,22 @@ pub(crate) mod sys {
     pub use esp_wifi_sys_esp32s31::*;
 }
 
+mod calibration;
 mod common_adapter;
 mod phy_clocks;
 mod phy_init_data;
+
+pub use calibration::{
+    CalibrationDataAlreadySetError,
+    CalibrationResult,
+    NoCalibrationDataError,
+    PhyMutex,
+    SpinMutex,
+    backup_phy_calibration_data,
+    last_calibration_result,
+    set_calibration_lock,
+    set_phy_calibration_data,
+};
 
 /// Length of the PHY calibration data.
 pub const PHY_CALIBRATION_DATA_LENGTH: usize =
@@ -139,15 +157,6 @@ static ESP_PHY_LOCK: RawMutex = RawMutex::new();
 struct PhyState {
     /// Number of references to the PHY.
     ref_count: usize,
-    /// The calibration data used for initialization.
-    ///
-    /// If this is [None], when `PhyController::enable_phy` is called, it will be initialized to
-    /// zero and a full calibration is performed.
-    calibration_data: Option<PhyCalibrationData>,
-    /// Has the PHY been calibrated since the chip was powered up.
-    calibrated: bool,
-    /// Last calibration result code.
-    calibration_result: i32,
 
     #[cfg(phy_backed_up_digital_register_count_is_set)]
     /// Backup of the digital PHY registers.
@@ -187,9 +196,6 @@ impl PhyState {
     pub const fn new() -> Self {
         Self {
             ref_count: 0,
-            calibration_data: None,
-            calibrated: false,
-            calibration_result: 0,
             rf_hooks: None,
 
             #[cfg(phy_backed_up_digital_register_count_is_set)]
@@ -202,72 +208,6 @@ impl PhyState {
             #[cfg(esp32)]
             mac_time_update_cb: None,
         }
-    }
-
-    /// Get a reference to the calibration data.
-    ///
-    /// If no calibration data is available, it will be initialized to zero.
-    pub fn calibration_data(&mut self) -> &mut PhyCalibrationData {
-        self.calibration_data
-            .get_or_insert([0u8; PHY_CALIBRATION_DATA_LENGTH])
-    }
-
-    /// Calibrate the PHY.
-    fn calibrate(&mut self) {
-        #[cfg(esp32s2)]
-        unsafe {
-            sys::include::phy_eco_version_sel(esp_hal::efuse::chip_revision().major);
-        }
-        // For a combo module, PHY enable will not put the
-        // radio into the Wi-Fi RX state by default; the Wi-Fi driver is then responsible for
-        // turning Wi-Fi RX on/off via `set_wifi_rx_enabled` when it enables/disables the PHY.
-        // This mirrors `esp_phy_load_cal_and_init` in ESP-IDF.
-        cfg_select! {
-            phy_combo_module => unsafe {
-                sys::include::phy_init_param_set(1);
-            },
-            _ => {}
-        }
-
-        #[cfg(phy_enable_usb)]
-        unsafe {
-            // FIXME: we should be using from esp-wifi-sys, but the function is missing for C6
-            // (CONFIG_ESP_PHY_ENABLE_USB is not defined)
-            unsafe extern "C" {
-                fn phy_bbpll_en_usb(param: bool);
-            }
-            phy_bbpll_en_usb(true);
-        }
-
-        let calibration_data_available = self.calibration_data.is_some();
-        let calibration_mode = if calibration_data_available {
-            // If the SOC just woke up from deep sleep and
-            // `phy_skip_calibration_after_deep_sleep` is enabled, no calibration will be
-            // performed.
-            if cfg!(phy_skip_calibration_after_deep_sleep) && is_reset_from_deepsleep() {
-                sys::include::esp_phy_calibration_mode_t_PHY_RF_CAL_NONE
-            } else if cfg!(phy_full_calibration) {
-                sys::include::esp_phy_calibration_mode_t_PHY_RF_CAL_FULL
-            } else {
-                sys::include::esp_phy_calibration_mode_t_PHY_RF_CAL_PARTIAL
-            }
-        } else {
-            sys::include::esp_phy_calibration_mode_t_PHY_RF_CAL_FULL
-        };
-        let init_data = &phy_init_data::PHY_INIT_DATA_DEFAULT;
-        let calibration_data = self.calibration_data() as *mut PhyCalibrationData as *mut _;
-
-        // The ESP32 and ESP32-S2 PHY libraries do not call `phy_i2c_enter_critical`, so the whole
-        // calibration holds the lock.
-        self.calibration_result = cfg_select! {
-            any(esp32, esp32s2) => common_adapter::with_regi2c_lock(|| unsafe {
-                sys::include::register_chipv7_phy(init_data, calibration_data, calibration_mode)
-            }),
-            _ => unsafe {
-                sys::include::register_chipv7_phy(init_data, calibration_data, calibration_mode)
-            },
-        };
-        self.calibrated = true;
     }
 
     #[cfg(phy_backed_up_digital_register_count_is_set)]
@@ -300,8 +240,8 @@ impl PhyState {
 
     /// Increase the number of references to the PHY.
     ///
-    /// If the ref count was zero, the PHY will be initialized.
-    pub fn increase_ref_count(&mut self) {
+    /// If the reference count was zero, `power_up` says how the PHY comes up.
+    pub fn increase_ref_count(&mut self, power_up: PowerUp) {
         if self.ref_count == 0 {
             #[cfg(esp32)]
             {
@@ -310,8 +250,8 @@ impl PhyState {
                 self.phy_clock_state_transition_timestamp = now;
                 self.mac_clock_delta_since_last_call += delta;
             }
-            phy_clocks::with_calibration_clocks(|| {
-                if self.calibrated {
+            if let PowerUp::Wake = power_up {
+                phy_clocks::with_calibration_clocks(|| {
                     if !self.rf_hooks.is_some_and(|hooks| (hooks.turn_on)()) {
                         unsafe {
                             sys::include::phy_wakeup_init();
@@ -319,11 +259,8 @@ impl PhyState {
                     }
                     #[cfg(phy_backed_up_digital_register_count_is_set)]
                     self.restore_digital_regs();
-                } else {
-                    self.calibrate();
-                    self.calibrated = true;
-                }
-            });
+                });
+            }
         }
         #[cfg(esp32)]
         if let Some(cb) = self.mac_time_update_cb {
@@ -366,6 +303,15 @@ impl PhyState {
     }
 }
 
+/// What brings the PHY up when its reference count leaves zero.
+#[derive(Clone, Copy)]
+enum PowerUp {
+    /// The PHY library wakes the PHY up (`phy_wakeup_init`), or the [`RfHooks`] turn the RF on.
+    Wake,
+    /// The calibration that runs next brings the PHY up.
+    Calibrated,
+}
+
 /// Disables the PHY and the RF, and powers down the PHY temperature sensor.
 fn power_down_rf() {
     unsafe {
@@ -389,23 +335,6 @@ extern "C" fn __esp_phy_deep_sleep_prepare() {
             power_down_rf();
         }
     });
-}
-
-fn is_reset_from_deepsleep() -> bool {
-    // feature gated to avoid forgetting to double check the correct value for future chips
-    #[cfg(any(
-        esp32, esp32c2, esp32c3, esp32c5, esp32c6, esp32c61, esp32h2, esp32h4, esp32s2, esp32s3,
-        esp32s31
-    ))]
-    const CORE_DEEP_SLEEP: u32 = 5;
-
-    unsafe extern "C" {
-        fn rtc_get_reset_reason(cpu_num: u32) -> u32;
-    }
-
-    let reason = unsafe { rtc_get_reset_reason(Cpu::current() as u32) };
-
-    reason == CORE_DEEP_SLEEP
 }
 
 /// Global PHY initialization state
@@ -437,17 +366,27 @@ impl Drop for PhyInitGuard<'_> {
     }
 }
 
-/// Enable the PHY.
+/// Enables the PHY.
 ///
-/// If no other [PhyInitGuard] is currently alive, this will also initialize the PHY, which
-/// will involve a full RF calibration, unless you loaded previously backed up calibration
-/// data with [set_phy_calibration_data].
+/// The first call calibrates the PHY. The calibration is a full RF calibration, unless
+/// [`set_phy_calibration_data`] loaded saved calibration data. A call while the PHY calibrates
+/// waits for the calibration, so it must run in thread context.
+///
+/// # Panics
+///
+/// Panics when the PHY is not calibrated and no calibration lock is set (see
+/// [`set_calibration_lock`]).
 pub fn enable_phy<'d>() -> PhyInitGuard<'d> {
     // In esp-idf, this is done after calculating the MAC time delta, but it shouldn't make
     // much of a difference.
     let _phy_clock_guard = enable_phy_clock();
 
-    PHY_STATE.with(|phy_state| phy_state.increase_ref_count());
+    let calibrated = calibration::calibrate_once(|| {
+        PHY_STATE.with(|phy_state| phy_state.increase_ref_count(PowerUp::Calibrated))
+    });
+    if !calibrated {
+        PHY_STATE.with(|phy_state| phy_state.increase_ref_count(PowerUp::Wake));
+    }
 
     PhyInitGuard { _phy_clock_guard }
 }
@@ -523,73 +462,4 @@ pub fn set_mac_time_update_cb(mac_time_update_cb: MacTimeUpdateCb) {
 #[doc(hidden)]
 pub fn set_rf_hooks(rf_hooks: Option<RfHooks>) {
     PHY_STATE.with(|phy_state| phy_state.rf_hooks = rf_hooks);
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-/// Calibration data was already set.
-pub struct CalibrationDataAlreadySetError;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-/// No calibration data is available.
-pub struct NoCalibrationDataError;
-
-/// Result of the PHY calibration.
-#[derive(Debug, Clone, Copy)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[non_exhaustive]
-pub enum CalibrationResult {
-    /// The calibration data was valid and was used for calibration.
-    Ok,
-
-    /// The calibration data checksum check failed, or the calibration data was outdated.
-    DataCheckFailed,
-}
-
-/// Load previously backed up PHY calibration data.
-pub fn set_phy_calibration_data(
-    calibration_data: &PhyCalibrationData,
-) -> Result<(), CalibrationDataAlreadySetError> {
-    PHY_STATE.with(|phy_state| {
-        if phy_state.calibration_data.is_some() {
-            Err(CalibrationDataAlreadySetError)
-        } else {
-            phy_state.calibration_data = Some(*calibration_data);
-            Ok(())
-        }
-    })
-}
-
-/// Backup the PHY calibration data to the provided slice.
-pub fn backup_phy_calibration_data(
-    buffer: &mut PhyCalibrationData,
-) -> Result<(), NoCalibrationDataError> {
-    PHY_STATE.with(|phy_state| {
-        phy_state
-            .calibration_data
-            .as_mut()
-            .ok_or(NoCalibrationDataError)
-            .map(|calibration_data| buffer.copy_from_slice(calibration_data.as_slice()))
-    })
-}
-
-/// Get the last calibration result.
-///
-/// This can be used to know if any previously persisted calibration data is outdated/invalid and
-/// needs to get updated.
-pub fn last_calibration_result() -> Option<CalibrationResult> {
-    PHY_STATE.with(|phy_state| {
-        if phy_state.calibrated {
-            Some(
-                if phy_state.calibration_result == sys::include::ESP_CAL_DATA_CHECK_FAIL as i32 {
-                    CalibrationResult::DataCheckFailed
-                } else {
-                    CalibrationResult::Ok
-                },
-            )
-        } else {
-            None
-        }
-    })
 }

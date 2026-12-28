@@ -32,7 +32,8 @@
 //! When the option is enabled, the bootloader and the application coordinate
 //! through [`OtaImageState`]:
 //!
-//! - The application sets [`OtaImageState::New`] when activating the image.
+//! - The application passes [`OtaImageState::New`] to [`Ota::set_current_app_partition`] or
+//!   [`crate::ota_updater::OtaUpdater::activate_next_partition`] when activating the image.
 //! - On the first boot, the bootloader changes the state to [`OtaImageState::PendingVerify`] and
 //!   starts the image.
 //! - The application must set [`OtaImageState::Valid`] if the image operates correctly, or
@@ -341,15 +342,26 @@ impl<'a, 'd> Ota<'a, 'd> {
         }
     }
 
-    /// Sets the currently active OTA-slot.
+    /// Sets the currently active OTA-slot and its [`OtaImageState`].
     ///
-    /// Passing [AppPartitionSubType::Factory] will reset the OTA-data.
+    /// The state goes into the same flash write as the slot switch, so a reset
+    /// can't leave the new slot selected with a stale state. Pass
+    /// [`OtaImageState::New`] to start a [rollback](crate::ota#application-rollback)
+    /// trial, otherwise [`OtaImageState::Undefined`].
+    ///
+    /// If `app` is already selected, only its state is written.
+    ///
+    /// Passing [AppPartitionSubType::Factory] will reset the OTA-data and ignore `state`.
     ///
     /// # Errors
     ///
     /// [Error::InvalidArgument] if `app` is neither [AppPartitionSubType::Factory] nor an OTA app
     /// partition, or if the OTA app partition number exceeds the value given to the constructor.
-    pub fn set_current_app_partition(&mut self, app: AppPartitionSubType) -> Result<(), Error> {
+    pub fn set_current_app_partition(
+        &mut self,
+        app: AppPartitionSubType,
+        state: OtaImageState,
+    ) -> Result<(), Error> {
         if app == AppPartitionSubType::Factory {
             write_slot(&mut self.flash, SLOT0_DATA_OFFSET, &[0xffu8; 0x20])?;
             write_slot(&mut self.flash, SLOT1_DATA_OFFSET, &[0xffu8; 0x20])?;
@@ -415,8 +427,12 @@ impl<'a, 'd> Ota<'a, 'd> {
             let mut buffer = OtaSelectEntry::read_valid(&mut self.flash, slot.offset())?
                 .unwrap_or(OtaSelectEntry::EMPTY);
             buffer.ota_seq = new_seq;
+            buffer.ota_state = state;
             buffer.crc = checksum;
             buffer.write(&mut self.flash, slot.offset())?;
+        } else {
+            // The caller still asked for `state`; it's one write to the current entry either way.
+            self.set_current_ota_state(state)?;
         }
 
         Ok(())
@@ -553,7 +569,7 @@ mod tests {
             Err(crate::partitions::Error::InvalidState)
         );
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota0)
+        sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::Undefined)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
@@ -581,9 +597,8 @@ mod tests {
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Valid));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota1)
+        sut.set_current_app_partition(AppPartitionSubType::Ota1, OtaImageState::New)
             .unwrap();
-        sut.set_current_ota_state(OtaImageState::New).unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
             AppPartitionSubType::Ota1
@@ -592,6 +607,29 @@ mod tests {
 
         assert_eq!(&read_slot(&mut flash, 0x0000)[..], SLOT_COUNT_1_VALID);
         assert_eq!(&read_slot(&mut flash, 0x1000)[..], SLOT_COUNT_2_NEW);
+    }
+
+    #[test]
+    fn test_activate_current_partition_sets_state() {
+        let mut flash = FlashStorage::new();
+        init_ota_flash(&mut flash);
+        flash.write(0x0000, SLOT_COUNT_1_VALID).unwrap();
+        flash.write(0x1000, SLOT_INITIAL).unwrap();
+
+        let mock_region = ota_region(&mut flash, PARTITION_RAW);
+
+        let mut sut = Ota::new(mock_region, 2).unwrap();
+        sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::Undefined)
+            .unwrap();
+        assert_eq!(
+            sut.current_app_partition().unwrap(),
+            AppPartitionSubType::Ota0
+        );
+        assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Undefined));
+
+        // only the state changes: same slot, same sequence number
+        assert_eq!(&read_slot(&mut flash, 0x0000)[..], SLOT_COUNT_1_UNDEFINED);
+        assert_eq!(&read_slot(&mut flash, 0x1000)[..], SLOT_INITIAL);
     }
 
     #[test]
@@ -610,9 +648,7 @@ mod tests {
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::New));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota0)
-            .unwrap();
-        sut.set_current_ota_state(OtaImageState::PendingVerify)
+        sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::PendingVerify)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
@@ -641,9 +677,7 @@ mod tests {
             Err(crate::partitions::Error::InvalidState)
         );
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota0)
-            .unwrap();
-        sut.set_current_ota_state(OtaImageState::PendingVerify)
+        sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::PendingVerify)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
@@ -651,18 +685,16 @@ mod tests {
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::PendingVerify));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota1)
+        sut.set_current_app_partition(AppPartitionSubType::Ota1, OtaImageState::New)
             .unwrap();
-        sut.set_current_ota_state(OtaImageState::New).unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
             AppPartitionSubType::Ota1
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::New));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota0)
+        sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::Aborted)
             .unwrap();
-        sut.set_current_ota_state(OtaImageState::Aborted).unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
             AppPartitionSubType::Ota0
@@ -670,9 +702,8 @@ mod tests {
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Aborted));
 
         // setting same app partition again
-        sut.set_current_app_partition(AppPartitionSubType::Ota0)
+        sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::Valid)
             .unwrap();
-        sut.set_current_ota_state(OtaImageState::Valid).unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
             AppPartitionSubType::Ota0
@@ -697,9 +728,7 @@ mod tests {
             Err(crate::partitions::Error::InvalidState)
         );
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota0)
-            .unwrap();
-        sut.set_current_ota_state(OtaImageState::PendingVerify)
+        sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::PendingVerify)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
@@ -707,27 +736,24 @@ mod tests {
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::PendingVerify));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota1)
+        sut.set_current_app_partition(AppPartitionSubType::Ota1, OtaImageState::New)
             .unwrap();
-        sut.set_current_ota_state(OtaImageState::New).unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
             AppPartitionSubType::Ota1
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::New));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota2)
+        sut.set_current_app_partition(AppPartitionSubType::Ota2, OtaImageState::Aborted)
             .unwrap();
-        sut.set_current_ota_state(OtaImageState::Aborted).unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
             AppPartitionSubType::Ota2
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Aborted));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota3)
+        sut.set_current_app_partition(AppPartitionSubType::Ota3, OtaImageState::Valid)
             .unwrap();
-        sut.set_current_ota_state(OtaImageState::Valid).unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
             AppPartitionSubType::Ota3
@@ -735,9 +761,8 @@ mod tests {
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Valid));
 
         // going back to a previous app image
-        sut.set_current_app_partition(AppPartitionSubType::Ota2)
+        sut.set_current_app_partition(AppPartitionSubType::Ota2, OtaImageState::Invalid)
             .unwrap();
-        sut.set_current_ota_state(OtaImageState::Invalid).unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
             AppPartitionSubType::Ota2
@@ -745,17 +770,17 @@ mod tests {
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Invalid));
 
         assert_eq!(
-            sut.set_current_app_partition(AppPartitionSubType::Ota5),
+            sut.set_current_app_partition(AppPartitionSubType::Ota5, OtaImageState::Undefined),
             Err(crate::partitions::Error::InvalidArgument)
         );
 
         assert_eq!(
-            sut.set_current_app_partition(AppPartitionSubType::Test),
+            sut.set_current_app_partition(AppPartitionSubType::Test, OtaImageState::Undefined),
             Err(crate::partitions::Error::InvalidArgument)
         );
 
         assert_eq!(
-            sut.set_current_app_partition(AppPartitionSubType::Tee0),
+            sut.set_current_app_partition(AppPartitionSubType::Tee0, OtaImageState::Undefined),
             Err(crate::partitions::Error::InvalidArgument)
         );
     }
@@ -777,7 +802,7 @@ mod tests {
             Err(crate::partitions::Error::InvalidState)
         );
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota10)
+        sut.set_current_app_partition(AppPartitionSubType::Ota10, OtaImageState::Undefined)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
@@ -785,7 +810,7 @@ mod tests {
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Undefined));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota14)
+        sut.set_current_app_partition(AppPartitionSubType::Ota14, OtaImageState::Undefined)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
@@ -793,7 +818,7 @@ mod tests {
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Undefined));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota5)
+        sut.set_current_app_partition(AppPartitionSubType::Ota5, OtaImageState::Undefined)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
@@ -922,7 +947,7 @@ mod tests {
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::New));
 
         // the switch overwrites the corrupt slot
-        sut.set_current_app_partition(AppPartitionSubType::Ota0)
+        sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::Undefined)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
@@ -949,9 +974,8 @@ mod tests {
         );
         assert_eq!(sut.current_ota_state(), Ok(OtaImageState::Valid));
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota1)
+        sut.set_current_app_partition(AppPartitionSubType::Ota1, OtaImageState::New)
             .unwrap();
-        sut.set_current_ota_state(OtaImageState::New).unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
             AppPartitionSubType::Ota1
@@ -975,7 +999,7 @@ mod tests {
             AppPartitionSubType::Factory
         );
 
-        sut.set_current_app_partition(AppPartitionSubType::Ota0)
+        sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::Undefined)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),
@@ -1002,7 +1026,7 @@ mod tests {
             Err(crate::partitions::Error::Invalid)
         );
         assert_eq!(
-            sut.set_current_app_partition(AppPartitionSubType::Ota0),
+            sut.set_current_app_partition(AppPartitionSubType::Ota0, OtaImageState::Undefined),
             Err(crate::partitions::Error::Invalid)
         );
     }
@@ -1021,7 +1045,7 @@ mod tests {
             Err(crate::partitions::Error::Invalid)
         );
 
-        sut.set_current_app_partition(AppPartitionSubType::Factory)
+        sut.set_current_app_partition(AppPartitionSubType::Factory, OtaImageState::Undefined)
             .unwrap();
         assert_eq!(
             sut.current_app_partition().unwrap(),

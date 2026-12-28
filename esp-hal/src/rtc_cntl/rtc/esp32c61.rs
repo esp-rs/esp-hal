@@ -1017,6 +1017,10 @@ pub(crate) fn init(config: &ClockConfig) {
 
     calibrate_ocode();
 
+    // The pre-init sets the clock maps for the active state only, so the full map must run
+    // after it.
+    modem_clk_domain_active_state_icg_map_preinit();
+
     // esp_perip_clk_init()
     modem_clock_domain_power_state_icg_map_init();
 
@@ -1030,7 +1034,6 @@ pub(crate) fn init(config: &ClockConfig) {
     let lpclk_src = config.lp_slow_clk.unwrap_or(LpSlowClkConfig::RcSlow);
 
     modem_clock_select_lp_clock_source_wifi(ModemClockLpclkSource::from(lpclk_src), 0);
-    modem_clk_domain_active_state_icg_map_preinit();
 
     PCR::regs()
         .ctrl_32k_conf()

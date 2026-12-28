@@ -52,6 +52,19 @@ cfg_select! {
     _ => {}
 }
 
+#[cfg(all(
+    soc_clock_node_spi_function_clock_is_configurable,
+    feature = "unstable"
+))]
+fn xtal_clock_source() -> ClockSource {
+    cfg_select! {
+        any(esp32p4, esp32s31) => {
+            ClockSource::new(esp_hal::clock::ll::SpiFunctionClockSclk::Xtal, 0)
+        }
+        _ => ClockSource::Xtal,
+    }
+}
+
 #[cfg(feature = "unstable")]
 fn half_duplex_config() -> Config {
     let config = Config::default()
@@ -59,7 +72,7 @@ fn half_duplex_config() -> Config {
         .with_mode(Mode::_0);
 
     #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-    let config = config.with_clock_source(ClockSource::Xtal);
+    let config = config.with_clock_source(xtal_clock_source());
 
     config
 }
@@ -561,7 +574,7 @@ mod tests {
         spi.apply_config(&{
             let config = Config::default().with_frequency(Rate::from_khz(80));
             #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-            let config = config.with_clock_source(ClockSource::Xtal);
+            let config = config.with_clock_source(xtal_clock_source());
             config
         })
         .expect("Apply config failed");
@@ -1432,7 +1445,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(100));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1509,7 +1522,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(80));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1546,7 +1559,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(80));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1660,7 +1673,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(80));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1750,7 +1763,7 @@ mod tests {
             .apply_config(&{
                 let config = Config::default().with_frequency(Rate::from_khz(80));
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(ClockSource::Xtal);
+                let config = config.with_clock_source(xtal_clock_source());
                 config
             })
             .unwrap();
@@ -1811,13 +1824,18 @@ mod tests {
 
     #[test]
     fn test_clock_calculation_accuracy(mut ctx: Context) {
+        fn core_clock_frequency(source: ClockSource) -> u32 {
+            cfg_select! {
+                soc_clock_node_spi_function_clock_is_configurable => {
+                    SpiInstance::function_clock_config_frequency(source)
+                }
+                _ => SpiInstance::function_clock_source_frequency(source),
+            }
+        }
+
         #[track_caller]
-        fn assert_frequency_roundtrips(
-            ctx: &mut Context,
-            source: SpiFunctionClockConfig,
-            input: u32,
-        ) {
-            let f_mst = SpiInstance::function_clock_source_frequency(source);
+        fn assert_frequency_roundtrips(ctx: &mut Context, source: ClockSource, input: u32) {
+            let f_mst = core_clock_frequency(source);
             ctx.spi
                 .apply_config(
                     &Config::default()
@@ -1843,11 +1861,11 @@ mod tests {
             );
         }
 
-        fn check_typical_values(ctx: &mut Context, source: SpiFunctionClockConfig) {
+        fn check_typical_values(ctx: &mut Context, source: ClockSource) {
             esp_hal::clock::ll::ClockTree::with(|clocks| {
                 SpiInstance::Spi2.request_function_clock(clocks)
             });
-            let f_min = SpiInstance::function_clock_source_frequency(source).div_ceil(1024);
+            let f_min = core_clock_frequency(source).div_ceil(1024);
             for input in [0, f_min - 1] {
                 assert_eq!(
                     ctx.spi.apply_config(
@@ -1859,11 +1877,7 @@ mod tests {
                 );
             }
             assert_frequency_roundtrips(ctx, source, f_min);
-            assert_frequency_roundtrips(
-                ctx,
-                source,
-                SpiInstance::function_clock_source_frequency(source),
-            );
+            assert_frequency_roundtrips(ctx, source, core_clock_frequency(source));
 
             if f_min < 100_000 {
                 assert_frequency_roundtrips(ctx, source, 100_000);
@@ -1872,28 +1886,42 @@ mod tests {
             assert_frequency_roundtrips(ctx, source, 2_000_000);
         }
 
-        use esp_hal::clock::ll::{SpiFunctionClockConfig, SpiInstance};
+        #[cfg(any(esp32p4, esp32s31))]
+        use esp_hal::clock::ll::SpiFunctionClockSclk;
+        use esp_hal::{clock::ll::SpiInstance, spi::master::ClockSource};
 
         #[cfg(any(esp32, esp32s2, esp32s3))]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Apb);
+        check_typical_values(&mut ctx, ClockSource::Apb);
         #[cfg(not(any(esp32, esp32s2)))]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Xtal);
+        check_typical_values(&mut ctx, xtal_clock_source());
         #[cfg(esp32c2)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Pll40m);
+        check_typical_values(&mut ctx, ClockSource::Pll40m);
         #[cfg(any(esp32h2, esp32h4))]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::PllF48m);
+        check_typical_values(&mut ctx, ClockSource::PllF48m);
         #[cfg(esp32c3)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Pll80m);
+        check_typical_values(&mut ctx, ClockSource::Pll80m);
         #[cfg(esp32c6)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::PllF80m);
+        check_typical_values(&mut ctx, ClockSource::PllF80m);
         #[cfg(esp32c5)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::PllF120m);
+        check_typical_values(&mut ctx, ClockSource::PllF120m);
         #[cfg(any(esp32c5, esp32c61))]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::PllF160m);
+        check_typical_values(&mut ctx, ClockSource::PllF160m);
+        // The 480 MHz PLL, divided down to 80, 60 and 48 MHz. These hit every frequency
+        // `check_typical_values` asks for exactly.
         #[cfg(esp32p4)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Spll);
+        for div_num in [5, 7, 9] {
+            check_typical_values(
+                &mut ctx,
+                ClockSource::new(SpiFunctionClockSclk::Spll, div_num),
+            );
+        }
         #[cfg(esp32s31)]
-        check_typical_values(&mut ctx, SpiFunctionClockConfig::Bbpll);
+        for div_num in [5, 7, 9] {
+            check_typical_values(
+                &mut ctx,
+                ClockSource::new(SpiFunctionClockSclk::Bbpll, div_num),
+            );
+        }
     }
 }
 
@@ -2630,6 +2658,7 @@ mod write {
         // Connecting an input through the GPIO matrix selects the GPIO function of the pin. Where
         // the pin has SCLK as IO MUX function, this must happen before the SPI driver selects it.
         let sclk_unit = Unit::new(peripherals.PCNT0_UNIT2);
+        sclk_unit.set_filter(Some(10)).unwrap();
         sclk_unit.channel0.set_edge_signal(sclk.peripheral_input());
         sclk_unit
             .channel0
@@ -2679,9 +2708,9 @@ mod write {
         }
 
         #[track_caller]
-        fn assert_command_address_write(&self, data_bytes: usize) {
+        fn assert_command_address_write(&self, data_bytes: usize, dummy: u8) {
             let bytes = COMMAND_ADDRESS_BYTES + data_bytes;
-            assert_eq!(self.sclk.value(), (8 * bytes) as _);
+            assert_eq!(self.sclk.value(), (8 * bytes + dummy as usize) as _);
             assert_eq!(self.mosi.value(), (PATTERN_EDGES * bytes) as _);
             assert_eq!(self.cs.value(), 1);
         }
@@ -2724,11 +2753,19 @@ mod write {
         } = ctx.into_parts();
         let tx_buf = [PATTERN; 145];
 
-        for data_bytes in [0, 1, tx_buf.len()] {
-            counters.clear();
-            spi.half_duplex_write(mode, command(mode), address(mode), 0, &tx_buf[..data_bytes])
+        for dummy in [0, 4] {
+            for data_bytes in [0, 1, tx_buf.len()] {
+                counters.clear();
+                spi.half_duplex_write(
+                    mode,
+                    command(mode),
+                    address(mode),
+                    dummy,
+                    &tx_buf[..data_bytes],
+                )
                 .unwrap();
-            counters.assert_command_address_write(data_bytes);
+                counters.assert_command_address_write(data_bytes, dummy);
+            }
         }
     }
 
@@ -2740,18 +2777,20 @@ mod write {
         let mut spi = spi.into_async();
         let tx_buf = [PATTERN; 145];
 
-        for data_bytes in [0, 1, tx_buf.len()] {
-            counters.clear();
-            spi.half_duplex_write_async(
-                mode,
-                command(mode),
-                address(mode),
-                0,
-                &tx_buf[..data_bytes],
-            )
-            .await
-            .unwrap();
-            counters.assert_command_address_write(data_bytes);
+        for dummy in [0, 4] {
+            for data_bytes in [0, 1, tx_buf.len()] {
+                counters.clear();
+                spi.half_duplex_write_async(
+                    mode,
+                    command(mode),
+                    address(mode),
+                    dummy,
+                    &tx_buf[..data_bytes],
+                )
+                .await
+                .unwrap();
+                counters.assert_command_address_write(data_bytes, dummy);
+            }
         }
     }
 
@@ -2768,22 +2807,24 @@ mod write {
         let mut dma_tx_buf = dma_tx_buffer!(DMA_BUFFER_SIZE).unwrap();
         dma_tx_buf.fill(&[PATTERN; DMA_BUFFER_SIZE]);
 
-        for data_bytes in [0, 1, DMA_BUFFER_SIZE] {
-            dma_tx_buf.set_length(data_bytes);
-            counters.clear();
-            let transfer = spi
-                .half_duplex_write_buffer(
-                    mode,
-                    command(mode),
-                    address(mode),
-                    0,
-                    data_bytes,
-                    dma_tx_buf,
-                )
-                .map_err(|e| e.0)
-                .unwrap();
-            (spi, dma_tx_buf) = transfer.wait();
-            counters.assert_command_address_write(data_bytes);
+        for dummy in [0, 4] {
+            for data_bytes in [0, 1, DMA_BUFFER_SIZE] {
+                dma_tx_buf.set_length(data_bytes);
+                counters.clear();
+                let transfer = spi
+                    .half_duplex_write_buffer(
+                        mode,
+                        command(mode),
+                        address(mode),
+                        dummy,
+                        data_bytes,
+                        dma_tx_buf,
+                    )
+                    .map_err(|e| e.0)
+                    .unwrap();
+                (spi, dma_tx_buf) = transfer.wait();
+                counters.assert_command_address_write(data_bytes, dummy);
+            }
         }
     }
 
@@ -3010,6 +3051,89 @@ mod write {
     #[cfg(spi_master_supports_dma)]
     fn test_spidma_command_address_writes_are_correctly_by_pcnt_single(ctx: Context) {
         perform_spidma_command_address_writes_are_correctly_by_pcnt(ctx, DataMode::Single);
+    }
+
+    #[test]
+    fn test_spi_quad_address_dummy_without_data_by_pcnt(ctx: Context) {
+        let Parts {
+            mut spi, counters, ..
+        } = ctx.into_parts();
+        let cmd = Command::_8Bit(PATTERN as u16, DataMode::SingleTwoDataLines);
+        let addr = Address::_24Bit(0x10_10_10, DataMode::Quad);
+
+        for dummy in [0, 5] {
+            counters.clear();
+            spi.half_duplex_write(DataMode::Quad, cmd, addr, dummy, &[])
+                .unwrap();
+            // 8 SCLK cycles for 1-line command + 6 SCLK cycles for 24-bit quad address + dummy.
+            assert_eq!(counters.sclk.value(), (8 + 6 + dummy as usize) as _);
+            assert_eq!(counters.cs.value(), 1);
+        }
+    }
+
+    #[test]
+    async fn test_spi_quad_address_dummy_without_data_by_pcnt_async(ctx: Context) {
+        let Parts { spi, counters, .. } = ctx.into_parts();
+        let mut spi = spi.into_async();
+        let cmd = Command::_8Bit(PATTERN as u16, DataMode::SingleTwoDataLines);
+        let addr = Address::_24Bit(0x10_10_10, DataMode::Quad);
+
+        for dummy in [0, 5] {
+            counters.clear();
+            spi.half_duplex_write_async(DataMode::Quad, cmd, addr, dummy, &[])
+                .await
+                .unwrap();
+            assert_eq!(counters.sclk.value(), (8 + 6 + dummy as usize) as _);
+            assert_eq!(counters.cs.value(), 1);
+        }
+    }
+
+    #[test]
+    #[cfg(spi_master_supports_dma)]
+    fn test_spidma_quad_address_dummy_without_data_by_pcnt(ctx: Context) {
+        let Parts {
+            spi,
+            counters,
+            dma_channel,
+        } = ctx.into_parts();
+        let mut spi = spi.with_dma(dma_channel);
+        let mut dma_tx_buf = dma_tx_buffer!(4).unwrap();
+        dma_tx_buf.set_length(0);
+        let cmd = Command::_8Bit(PATTERN as u16, DataMode::SingleTwoDataLines);
+        let addr = Address::_24Bit(0x10_10_10, DataMode::Quad);
+
+        for dummy in [0, 5] {
+            counters.clear();
+            let transfer = spi
+                .half_duplex_write_buffer(DataMode::Quad, cmd, addr, dummy, 0, dma_tx_buf)
+                .map_err(|e| e.0)
+                .unwrap();
+            (spi, dma_tx_buf) = transfer.wait();
+            assert_eq!(counters.sclk.value(), (8 + 6 + dummy as usize) as _);
+            assert_eq!(counters.cs.value(), 1);
+        }
+    }
+
+    #[test]
+    #[cfg(spi_master_supports_dma)]
+    async fn test_spidma_quad_address_dummy_without_data_by_pcnt_async(ctx: Context) {
+        let Parts {
+            spi,
+            counters,
+            dma_channel,
+        } = ctx.into_parts();
+        let mut spi = spi.with_dma(dma_channel).into_async();
+        let cmd = Command::_8Bit(PATTERN as u16, DataMode::SingleTwoDataLines);
+        let addr = Address::_24Bit(0x10_10_10, DataMode::Quad);
+
+        for dummy in [0, 5] {
+            counters.clear();
+            spi.half_duplex_write_async(DataMode::Quad, cmd, addr, dummy, &[])
+                .await
+                .unwrap();
+            assert_eq!(counters.sclk.value(), (8 + 6 + dummy as usize) as _);
+            assert_eq!(counters.cs.value(), 1);
+        }
     }
 }
 

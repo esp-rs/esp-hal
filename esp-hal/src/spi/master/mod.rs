@@ -522,9 +522,14 @@ impl Config {
     }
 
     fn clock_source_freq_hz(&self) -> Rate {
-        Rate::from_hz(
-            crate::soc::clocks::SpiInstance::function_clock_source_frequency(self.clock_source),
-        )
+        Rate::from_hz(cfg_select! {
+            soc_clock_node_spi_function_clock_is_configurable => {
+                crate::soc::clocks::SpiInstance::function_clock_config_frequency(self.clock_source)
+            }
+            _ => {
+                crate::soc::clocks::SpiInstance::function_clock_source_frequency(self.clock_source)
+            }
+        })
     }
 
     fn recalculate(&self) -> Result<u32, ConfigError> {
@@ -931,10 +936,6 @@ impl<'d> Spi<'d, Async> {
     ///
     /// [`Error::Unsupported`] for unsupported combinations of command, address,
     /// dummy, and data modes.
-    #[cfg_attr(
-        esp32,
-        doc = "Dummy phase configuration is currently not supported, only value `0` is valid (see issue [#2240](https://github.com/esp-rs/esp-hal/issues/2240))."
-    )]
     #[instability::unstable]
     pub async fn half_duplex_write_async(
         &mut self,
@@ -1343,10 +1344,6 @@ where
     ///
     /// [`Error::Unsupported`] for unsupported combinations of command, address,
     /// dummy, and data modes.
-    #[cfg_attr(
-        esp32,
-        doc = "Dummy phase configuration is currently not supported, only value `0` is valid (see issue [#2240](https://github.com/esp-rs/esp-hal/issues/2240))."
-    )]
     #[instability::unstable]
     pub fn half_duplex_write(
         &mut self,

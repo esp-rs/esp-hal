@@ -1,7 +1,6 @@
-//! This example shows how to configure a pin as a touch pad.
+//! This example shows how to configure pins as touch pads.
 //!
-//! The touch pad reading for GPIO pin 2 is manually read twice a second,
-//! whereas GPIO pin 4 is configured to raise an interrupt upon touch.
+//! The touch pad readings for GPIO pins 2 and 4 are read twice a second.
 //!
 //! GPIO pins 2 and 4 must be connected to a touch pad (usually a larger copper
 //! pad on a PCB).
@@ -11,41 +10,14 @@
 #![no_std]
 #![no_main]
 
-use core::cell::RefCell;
-
-use critical_section::Mutex;
 use esp_backtrace as _;
 use esp_hal::{
-    Blocking,
     delay::Delay,
-    handler,
     main,
-    peripherals::GPIO4,
-    ram,
-    rtc_cntl::Rtc,
-    touch::{Continuous, Touch, TouchConfig, TouchPad},
+    touch::{Config, Touch},
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
-
-static TOUCH1: Mutex<RefCell<Option<TouchPad<GPIO4<'static>, Continuous, Blocking>>>> =
-    Mutex::new(RefCell::new(None));
-
-#[handler]
-#[ram]
-fn interrupt_handler() {
-    critical_section::with(|cs| {
-        let mut touch1 = TOUCH1.borrow_ref_mut(cs);
-        let touch1 = touch1.as_mut().unwrap();
-        if touch1.is_interrupt_set() {
-            log::info!("touch 1 pin interrupt");
-            touch1.clear_interrupt();
-            // We disable the interrupt until the next loop iteration to avoid massive
-            // retriggering.
-            touch1.unlisten();
-        }
-    });
-}
 
 #[main]
 fn main() -> ! {
@@ -53,42 +25,18 @@ fn main() -> ! {
 
     esp_log::init_uart!(peripherals);
 
-    let mut rtc = Rtc::new(peripherals.RTC_TIMER);
-    rtc.set_interrupt_handler(interrupt_handler);
-
-    let touch_pin0 = peripherals.GPIO2;
-    let touch_pin1 = peripherals.GPIO4;
-
-    let touch_cfg = Some(TouchConfig {
-        measurement_duration: Some(0x2000),
-        ..Default::default()
-    });
-
-    let touch = Touch::continuous_mode(peripherals.TOUCH, touch_cfg);
-    let mut touch0 = TouchPad::new(touch_pin0, &touch);
-    let mut touch1 = TouchPad::new(touch_pin1, &touch);
+    let touch = Touch::new(peripherals.TOUCH, Config::default()).unwrap();
+    let mut touch0 = touch.pad(peripherals.GPIO2);
+    let mut touch1 = touch.pad(peripherals.GPIO4);
 
     let delay = Delay::new();
 
-    let touch1_baseline = touch1.read();
-
-    critical_section::with(|cs| {
-        // A good threshold is 2/3 of the reading when the pad is not touched.
-        touch1.listen(touch1_baseline * 2 / 3);
-        TOUCH1.borrow_ref_mut(cs).replace(touch1)
-    });
-
     loop {
-        let touch_reading = touch0.read();
-        log::info!("touch pad measurement: {touch_reading:?}");
+        log::info!(
+            "touch pad measurements: {} {}",
+            touch0.read(),
+            touch1.read()
+        );
         delay.delay_millis(500);
-
-        critical_section::with(|cs| {
-            TOUCH1
-                .borrow_ref_mut(cs)
-                .as_mut()
-                .unwrap()
-                .listen(touch1_baseline * 2 / 3);
-        });
     }
 }

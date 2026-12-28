@@ -231,7 +231,15 @@ pub fn tests(
     }
 
     let mut failed = Vec::new();
-    let built_commands = commands.build(false);
+    let mut built_commands = commands.build(false);
+    if action == CargoAction::Run {
+        // A serial test that fails can leave the chip asleep, where probe-rs cannot reach it.
+        built_commands.sort_by_key(|c| {
+            artifact_meta
+                .get(&c.artifact_name)
+                .is_some_and(firmware::Metadata::is_serial_test)
+        });
+    }
     let built_artifacts = artifact_meta.keys().cloned().collect::<Vec<_>>();
 
     let mut built_harness = HashMap::<String, PathBuf>::new();
@@ -249,6 +257,27 @@ pub fn tests(
         // for whichever DUT requests it via `HARNESS-FIRMWARE`.
         if matches!(action, CargoAction::Run) && radio_meta.is_some_and(is_support_firmware) {
             log::info!("Skipping support firmware '{}' as DUT", c.artifact_name);
+            continue;
+        }
+
+        if matches!(action, CargoAction::Run)
+            && let Some(meta) = artifact_meta.get(&c.artifact_name)
+            && meta.is_serial_test()
+        {
+            let elf = || {
+                build_release(
+                    workspace,
+                    &package_path,
+                    chip,
+                    &target,
+                    toolchain,
+                    timings,
+                    meta,
+                )
+            };
+            if crate::serial_runner::run_test(&c.artifact_name, chip, repeat, elf).is_err() {
+                failed.push(c.artifact_name.clone());
+            }
             continue;
         }
 
@@ -331,11 +360,31 @@ pub fn tests(
             .with_context(|| format!("Failed to write {}", path.display()))?;
     }
 
+    if let CargoAction::Build(Some(out_dir)) = &action {
+        let chip_dir = out_dir.join(chip.to_string());
+        // The ELFs of earlier builds stay in the directory.
+        let mut serial_tests = super::run::load_names(&chip_dir, SERIAL_TESTS_FILENAME)?;
+        serial_tests.extend(
+            built_artifacts
+                .iter()
+                .filter(|artifact| artifact_meta[*artifact].is_serial_test())
+                .cloned(),
+        );
+        if !serial_tests.is_empty() {
+            let path = chip_dir.join(SERIAL_TESTS_FILENAME);
+            std::fs::write(&path, serde_json::to_string(&serial_tests)?)
+                .with_context(|| format!("Failed to write {}", path.display()))?;
+        }
+    }
+
     Ok(())
 }
 
 /// Lists the selectors that `elfs` may leave unmatched, because they have no test for the chip.
 pub(crate) const SKIPPED_SELECTORS_FILENAME: &str = "skipped-selectors.json";
+
+/// Lists the tests that `elfs` runs with the serial test runner.
+pub(crate) const SERIAL_TESTS_FILENAME: &str = "serial-tests.json";
 
 const RADIO_ELF_MANIFEST_FILENAME: &str = "radio-elfs.json";
 
@@ -398,11 +447,35 @@ fn build_radio_harness(
         return Ok(path.clone());
     }
 
+    let path = build_release(
+        workspace,
+        package_path,
+        chip,
+        target,
+        toolchain,
+        timings,
+        harness,
+    )?;
+    built_harness.insert(artifact_name, path.clone());
+    Ok(path)
+}
+
+/// Builds `firmware` in release mode, and returns the path of its ELF.
+fn build_release(
+    workspace: &Path,
+    package_path: &Path,
+    chip: Chip,
+    target: &str,
+    toolchain: Option<&str>,
+    timings: bool,
+    firmware: &firmware::Metadata,
+) -> Result<PathBuf> {
+    let artifact_name = firmware.output_file_name();
     let builder = crate::generate_build_command(
         package_path,
         chip,
         target,
-        harness,
+        firmware,
         CargoAction::Build(None),
         false,
         toolchain,
@@ -411,22 +484,20 @@ fn build_radio_harness(
     )?;
     let built = CargoCommandBatcher::build_one_for_cargo(&builder);
     log::info!(
-        "Building harness firmware: cargo {}",
+        "Building '{artifact_name}': cargo {}",
         built.command.join(" ")
     );
     built
         .run(false)
-        .with_context(|| format!("Failed to build harness firmware '{artifact_name}'"))?;
+        .with_context(|| format!("Failed to build '{artifact_name}'"))?;
 
     let path = crate::radio_hil_runner::resolve_release_binary(workspace, target, &artifact_name);
     if !path.exists() {
         bail!(
-            "Harness firmware '{artifact_name}' built successfully but binary not found at {}",
+            "'{artifact_name}' built successfully but binary not found at {}",
             path.display()
         );
     }
-
-    built_harness.insert(artifact_name, path.clone());
     Ok(path)
 }
 

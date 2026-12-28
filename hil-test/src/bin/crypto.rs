@@ -43,6 +43,7 @@ mod rng;
 mod hmac;
 
 // The contexts can move to and be shared with another thread.
+#[cfg(any(aes_driver_supported, rsa_driver_supported, sha_driver_supported))]
 const _: () = {
     const fn send_sync<T: Send + Sync>() {}
     #[cfg(aes_driver_supported)]

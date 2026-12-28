@@ -69,7 +69,13 @@ async fn main(spawner: Spawner) {
 
     // This example drives UART0, so it logs on USB-Serial-JTAG. The ESP32, C2 and S2 don't have one
     // and print nothing.
-    #[cfg(not(any(feature = "esp32", feature = "esp32c2", feature = "esp32s2")))]
+    // TODO: log on the ESP32-H21 too, once its USB-Serial-JTAG is supported.
+    #[cfg(not(any(
+        feature = "esp32",
+        feature = "esp32c2",
+        feature = "esp32h21",
+        feature = "esp32s2"
+    )))]
     esp_log::init_usb!(peripherals);
 
     log::info!("Init!");
@@ -86,6 +92,7 @@ async fn main(spawner: Spawner) {
         feature = "esp32c6" => (peripherals.GPIO16, peripherals.GPIO17),
         feature = "esp32c61" => (peripherals.GPIO11, peripherals.GPIO10),
         feature = "esp32h2" => (peripherals.GPIO24, peripherals.GPIO23),
+        feature = "esp32h21" => (peripherals.GPIO16, peripherals.GPIO15),
         feature = "esp32h4" => (peripherals.GPIO24, peripherals.GPIO23),
         feature = "esp32p4" => (peripherals.GPIO6, peripherals.GPIO5),
         feature = "esp32s31" => (peripherals.GPIO3, peripherals.GPIO2),

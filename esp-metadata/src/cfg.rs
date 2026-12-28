@@ -3,6 +3,7 @@ pub(crate) mod canfd;
 pub(crate) mod dac;
 pub(crate) mod dma;
 pub(crate) mod ecc;
+pub(crate) mod etm;
 pub(crate) mod gpio;
 pub(crate) mod i2c_master;
 pub(crate) mod i2s;
@@ -28,6 +29,7 @@ pub(crate) use canfd::*;
 pub(crate) use dac::*;
 pub(crate) use dma::*;
 pub(crate) use ecc::*;
+pub(crate) use etm::*;
 pub(crate) use gpio::*;
 pub(crate) use i2c_master::*;
 pub(crate) use i2s::*;
@@ -951,7 +953,14 @@ driver_configs![
         TouchProperties {
             driver: touch,
             name: "Touch",
-            properties: {}
+            properties: {
+                /// Generation of the touch sensor hardware.
+                ///
+                /// `1` counts charge cycles in a fixed time; `2` times a fixed number of charge
+                /// cycles.
+                #[serde(default)]
+                version: u32,
+            }
         },
     ]
 
@@ -1192,7 +1201,13 @@ driver_configs![
         EtmProperties {
             driver: etm,
             name: "ETM",
-            properties: {}
+            properties: {
+                /// Number of ETM channels.
+                channel_count: EtmChannels,
+
+                #[serde(flatten)]
+                signals: EtmSignals,
+            }
         },
         InterruptProperties {
             driver: interrupts,
@@ -1261,6 +1276,16 @@ driver_configs![
                 has_md5_mbedtls: bool,
                 #[serde(default)]
                 no_libgcc: bool,
+                /// Flash offset of the 2nd-stage bootloader that the ROM loads.
+                /// ESP-IDF: `ESP_ROM_BOOTLOADER_OFFSET_FLASH`.
+                bootloader_offset: u32,
+                /// The ROM loads the recovery bootloader at the offset in eFuse when the primary
+                /// bootloader fails to load. ESP-IDF: `SOC_RECOVERY_BOOTLOADER_SUPPORTED`.
+                #[serde(default)]
+                has_recovery_bootloader: bool,
+                /// The ROM leaves PMA entries enabled, which a 2nd-stage bootloader must replace.
+                #[serde(default)]
+                configures_pma: bool,
             }
         },
         SocProperties {
@@ -1289,6 +1314,10 @@ driver_configs![
                 /// cache lines.
                 #[serde(default)]
                 cpu_powers_down_cache: bool,
+                /// Whether a single cache write-back pass can miss dirty lines on concurrent
+                /// writes and therefore requires two consecutive sync passes.
+                #[serde(default)]
+                cache_writeback_needs_sync_twice: bool,
                 #[serde(default)]
                 has_swd_watchdog: bool,
                 /// New CPU and bus clock dividers take effect only after a shared update signal.

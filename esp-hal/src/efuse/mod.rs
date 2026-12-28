@@ -48,6 +48,7 @@ use portable_atomic::AtomicU8;
 #[cfg_attr(esp32c6, path = "esp32c6/mod.rs")]
 #[cfg_attr(esp32c61, path = "esp32c61/mod.rs")]
 #[cfg_attr(esp32h2, path = "esp32h2/mod.rs")]
+#[cfg_attr(esp32h21, path = "esp32h21/mod.rs")]
 #[cfg_attr(esp32h4, path = "esp32h4/mod.rs")]
 #[cfg_attr(esp32p4, path = "esp32p4/mod.rs")]
 #[cfg_attr(esp32s2, path = "esp32s2/mod.rs")]
@@ -258,11 +259,14 @@ pub fn base_mac_address() -> MacAddress {
 ///
 /// Each chip is programmed with a unique base MAC address during manufacturing.
 /// Different interfaces (Wi-Fi Station, SoftAP, Bluetooth, etc.) each use a
-/// MAC address derived from this base address. The Station interface uses
-/// the base MAC directly, while others use locally administered variants
-/// produced by modifying the first octet to set the local-admin bit; some
-/// interfaces (such as Bluetooth) additionally adjust the last octet to
-/// obtain a distinct address.
+/// MAC address derived from this base address:
+///
+/// - Station uses the base MAC.
+/// - SoftAP uses a locally administered variant of the base MAC. The first octet changes to set the
+///   local-admin bit.
+/// - Bluetooth uses the base MAC on chips without Wi-Fi. On chips with Wi-Fi, it uses the base MAC
+///   with a number added to the last octet, without a carry. The number is 1 on the ESP32-S31 and 2
+///   on other chips.
 ///
 /// # Examples
 ///
@@ -293,9 +297,16 @@ pub fn interface_mac_address(kind: InterfaceMacAddress) -> MacAddress {
         }
         #[cfg(soc_has_bt)]
         InterfaceMacAddress::Bluetooth => {
-            derive_local_mac(&mut mac);
-
-            mac.0[5] = mac.0[5].wrapping_add(1);
+            // The controller uses this as its public address, so it must stay universally
+            // administered. The ESP32-S31 has two universal addresses, and Bluetooth uses the
+            // second. Other chips with Wi-Fi have four, and Bluetooth uses the third. A chip
+            // without Wi-Fi has one, and Bluetooth uses it.
+            // See <https://github.com/espressif/esp-idf/blob/0e6b480f858c69862ffb6001d96e9eef74599a6e/components/esp_hw_support/mac_addr.c#L391-L399>
+            // and <https://github.com/espressif/esp-idf/blob/fff9895c82d744c7237be8847347bdd1b07c6643/components/esp_hw_support/port/esp32s31/Kconfig.mac#L16-L18>.
+            if cfg!(soc_has_wifi) {
+                let offset = if cfg!(esp32s31) { 1 } else { 2 };
+                mac.0[5] = mac.0[5].wrapping_add(offset);
+            }
         }
     }
     mac
@@ -318,6 +329,21 @@ pub fn chip_revision() -> ChipRevision {
         major: major_chip_version(),
         minor: minor_chip_version(),
     }
+}
+
+/// Returns the flash offset of the recovery bootloader.
+///
+/// The ROM loads the recovery bootloader when the primary bootloader does not load. Returns `None`
+/// when the `RECOVERY_BOOTLOADER_FLASH_SECTOR` eFuse disables the recovery bootloader.
+///
+/// See <https://github.com/espressif/esp-idf/blob/63cfb033de58/components/hal/efuse_hal.c#L61-L74>.
+#[cfg(rom_has_recovery_bootloader)]
+#[instability::unstable]
+pub fn recovery_bootloader_offset() -> Option<u32> {
+    const FLASH_SECTOR_SIZE: u32 = 0x1000;
+    // 0 and 0xFFF (all 12 bits set) disable the recovery bootloader.
+    let sector = u32::from(recovery_bootloader_sector());
+    (sector != 0 && sector != 0xFFF).then_some(sector * FLASH_SECTOR_SIZE)
 }
 
 #[doc_replace]
@@ -464,7 +490,7 @@ impl core::error::Error for SetMacError {}
 /// Helper function.
 /// Serves to derive a local MAC by adjusting the first octet of the given base MAC.
 /// See https://github.com/esp-rs/esp-hal/blob/0881d747c53e43ee847bef3068076a48ce8d27f0/esp-radio/src/common_adapter.rs#L151-L159
-#[cfg(any(soc_has_wifi, soc_has_bt))]
+#[cfg(soc_has_wifi)]
 fn derive_local_mac(mac: &mut MacAddress) {
     let bytes = &mut mac.0;
     let base = bytes[0];

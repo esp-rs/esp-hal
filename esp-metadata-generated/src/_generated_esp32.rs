@@ -430,6 +430,12 @@ macro_rules! property {
     ("dac.resolution", str) => {
         stringify!(8)
     };
+    ("touch.version") => {
+        1
+    };
+    ("touch.version", str) => {
+        stringify!(1)
+    };
     ("ledc.version") => {
         1
     };
@@ -586,6 +592,18 @@ macro_rules! property {
     ("rom.no_libgcc") => {
         false
     };
+    ("rom.bootloader_offset") => {
+        4096
+    };
+    ("rom.bootloader_offset", str) => {
+        stringify!(4096)
+    };
+    ("rom.has_recovery_bootloader") => {
+        false
+    };
+    ("rom.configures_pma") => {
+        false
+    };
     ("soc.cpu_has_branch_predictor") => {
         false
     };
@@ -605,6 +623,9 @@ macro_rules! property {
         false
     };
     ("soc.cpu_powers_down_cache") => {
+        false
+    };
+    ("soc.cache_writeback_needs_sync_twice") => {
         false
     };
     ("soc.has_swd_watchdog") => {

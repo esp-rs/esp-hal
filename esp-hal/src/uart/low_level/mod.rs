@@ -858,6 +858,7 @@ impl Info {
         Ok(to_read)
     }
 
+    #[cfg(sleep_driver_supported)]
     fn in_use(&self, clocks: &mut ClockTree) -> bool {
         let clock = self.clock_instance;
         // A console can use UART0 without a driver. The UART0 bus clock stays on, and UART0

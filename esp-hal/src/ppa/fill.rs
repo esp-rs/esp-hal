@@ -1,0 +1,283 @@
+#![cfg_attr(docsrs, procmacros::doc_replace(
+    "output_alignment" => {
+        cfg(soc_internal_memory_cached) => "Destination addresses and buffer lengths must be multiples of 64 bytes in internal RAM and 128 bytes in PSRAM.",
+        _ => "PSRAM destination addresses and buffer lengths must be multiples of 64 bytes."
+    }
+))]
+//! # Solid Color Fill
+//!
+//! ## Overview
+//!
+//! The pixel processing accelerator (PPA) fill engine writes a constant pixel value into a
+//! rectangular region of a destination image using the PPA blending unit and a single 2D-DMA
+//! receive channel.
+//!
+//! ## Configuration
+//!
+//! [`Color`] selects the pixel format and constant color value. [`Output`] describes the
+//! destination image buffer and target rectangle.
+//!
+//! Destination buffers must meet the following requirements:
+//!
+//! - The buffer must contain at least `color.buffer_len(output.size)` bytes.
+//! - The buffer must be entirely within internal RAM or initialized PSRAM.
+//! - __output_alignment__
+//!
+//! PSRAM encryption and ECC configurations requiring strictly aligned memory transactions are
+//! not supported.
+//!
+//! ## Examples
+//!
+//! ### Filling a rectangle in an RGB565 image
+//!
+//! ```rust, no_run
+//! # {before_snippet}
+//! use esp_hal::ppa::{
+//!     Offset,
+//!     Size,
+//!     fill::{Color, Fill, Output},
+//! };
+//!
+//! let mut destination = [0u8; 32 * 32 * 2];
+//! let mut fill = Fill::new(peripherals.PPA, peripherals.DMA2D_RX_CH0);
+//! fill.run(
+//!     Output {
+//!         data: &mut destination,
+//!         size: Size {
+//!             width: 32,
+//!             height: 32,
+//!         },
+//!         offset: Offset { x: 4, y: 4 },
+//!         fill_size: Size {
+//!             width: 16,
+//!             height: 16,
+//!         },
+//!     },
+//!     Color::Rgb565(0xf800),
+//! )?;
+//! # {after_snippet}
+//! ```
+
+use core::marker::PhantomData;
+
+use super::{
+    BLEND_RX_TRIGGER,
+    BlendMode,
+    Descriptor,
+    DescriptorMode,
+    Error,
+    FormatSpec,
+    Offset,
+    PpaPeripheral,
+    Size,
+    configure_dma_channels,
+    validate_output_memory,
+    validate_region,
+    wait_blend_transfer,
+};
+use crate::{
+    Blocking,
+    DriverMode,
+    dma2d::{AnyDma2dRxChannel, Channels, invalidate, writeback},
+    peripherals::PPA,
+};
+
+/// Pixel format and constant color value for a PPA fill operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[non_exhaustive]
+#[instability::unstable]
+pub enum Color {
+    /// ARGB8888, stored as B, G, R, A bytes.
+    Argb8888 {
+        /// Alpha channel.
+        a: u8,
+        /// Red channel.
+        r: u8,
+        /// Green channel.
+        g: u8,
+        /// Blue channel.
+        b: u8,
+    },
+    /// RGB888, stored as B, G, R bytes.
+    Rgb888 {
+        /// Red channel.
+        r: u8,
+        /// Green channel.
+        g: u8,
+        /// Blue channel.
+        b: u8,
+    },
+    /// RGB565 in native byte order (`0bRRRRR_GGGGGG_BBBBB`).
+    Rgb565(u16),
+    /// Packed UYVY 4:2:2 (stored as U, Y, V, Y per pixel pair).
+    ///
+    /// Image width, horizontal offset, and fill width must all be even.
+    Uyvy422 {
+        /// Luminance channel.
+        y: u8,
+        /// Cb chrominance channel.
+        u: u8,
+        /// Cr chrominance channel.
+        v: u8,
+    },
+    /// 8-bit grayscale.
+    Gray8(u8),
+}
+
+impl Color {
+    /// Returns the number of bits per pixel.
+    #[instability::unstable]
+    pub fn bits_per_pixel(self) -> usize {
+        self.spec().bits_per_pixel
+    }
+
+    /// Returns the minimum buffer length in bytes for an image of `size`, or `None` if the
+    /// dimensions do not satisfy the format's alignment requirements or the length overflows.
+    #[instability::unstable]
+    pub fn buffer_len(self, size: Size) -> Option<usize> {
+        self.spec().buffer_len(size)
+    }
+
+    const fn spec(self) -> FormatSpec {
+        match self {
+            Self::Argb8888 { .. } => FormatSpec::ARGB8888,
+            Self::Rgb888 { .. } => FormatSpec::RGB888,
+            Self::Rgb565(_) => FormatSpec::RGB565,
+            Self::Uyvy422 { .. } => FormatSpec::UYVY422,
+            Self::Gray8(_) => FormatSpec::GRAY8,
+        }
+    }
+
+    fn fixed_pixel(self) -> u32 {
+        match self {
+            Self::Argb8888 { a, r, g, b } => {
+                ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+            }
+            Self::Rgb888 { r, g, b } => ((r as u32) << 16) | ((g as u32) << 8) | (b as u32),
+            Self::Rgb565(v) => {
+                // Hardware reads `blend_tx_fix_pixel` as 8-bit R, G, and B channels and truncates
+                // to RGB565 when `blend_tx_cm` is RGB565.
+                let r = (((v >> 11) & 0x1f) as u32) << 3;
+                let g = (((v >> 5) & 0x3f) as u32) << 2;
+                let b = ((v & 0x1f) as u32) << 3;
+                (r << 16) | (g << 8) | b
+            }
+            Self::Uyvy422 { y, u, v } => {
+                ((y as u32) << 24) | ((v as u32) << 16) | ((y as u32) << 8) | (u as u32)
+            }
+            Self::Gray8(v) => v as u32,
+        }
+    }
+}
+
+/// Destination image and target rectangle for a fill operation.
+///
+/// [`Self::fill_size`] must fit within [`Self::size`] at [`Self::offset`].
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub struct Output<'a> {
+    /// Destination pixels. See the [buffer requirements][self].
+    pub data: &'a mut [u8],
+    /// Full destination image dimensions.
+    pub size: Size,
+    /// Position of the filled rectangle within the destination, in pixels.
+    pub offset: Offset,
+    /// Dimensions of the filled rectangle, in pixels.
+    pub fill_size: Size,
+}
+
+/// PPA solid color fill driver.
+///
+/// The driver owns the PPA and one DMA2D receive channel.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[instability::unstable]
+pub struct Fill<'d, Dm: DriverMode> {
+    ppa: PpaPeripheral<'d>,
+    channels: Channels<'d, 0>,
+    _mode: PhantomData<Dm>,
+}
+
+impl<'d> Fill<'d, Blocking> {
+    /// Creates a new blocking fill driver with a DMA2D receive channel.
+    #[instability::unstable]
+    pub fn new(ppa: PPA<'d>, rx: impl Into<AnyDma2dRxChannel<'d>>) -> Self {
+        let channels = Channels::new([], rx);
+        Self {
+            ppa: PpaPeripheral::new(ppa),
+            channels,
+            _mode: PhantomData,
+        }
+    }
+}
+
+impl<Dm: DriverMode> Fill<'_, Dm> {
+    /// Fills a rectangular region of `output` with a constant `color`.
+    ///
+    /// On success, pixels outside the target rectangle are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidSize`] when the image size, offset, fill size, or buffer length is
+    ///   invalid.
+    /// - [`Error::UnalignedBuffer`] when the destination address or length is unaligned.
+    /// - [`Error::UnsupportedMemoryRegion`] when the buffer is outside internal RAM or initialized
+    ///   PSRAM.
+    /// - [`Error::Hardware`] on a peripheral error.
+    ///
+    /// The destination contents are unspecified after a hardware error.
+    #[instability::unstable]
+    pub fn run(&mut self, output: Output<'_>, color: Color) -> Result<(), Error> {
+        let spec = color.spec();
+        validate_region(
+            output.size,
+            output.fill_size,
+            output.offset,
+            output.data.len(),
+            spec,
+        )?;
+        validate_output_memory(output.data)?;
+
+        let mut rx_desc = Descriptor::new(
+            output.data.as_mut_ptr(),
+            output.size,
+            output.fill_size,
+            output.offset,
+            spec.dma_pixel_size,
+        );
+        self.reset_for_transfer();
+
+        self.channels.connect([], BLEND_RX_TRIGGER);
+        configure_dma_channels(&mut self.channels, DescriptorMode::Block);
+
+        let ppa = self.ppa.regs();
+        ppa.blend_color_mode()
+            .write(|w| unsafe { w.blend_tx_cm().bits(spec.color_mode) });
+        ppa.blend_fix_pixel()
+            .write(|w| unsafe { w.blend_tx_fix_pixel().bits(color.fixed_pixel()) });
+
+        writeback(output.data);
+        writeback(core::slice::from_ref(&rx_desc));
+        // SAFETY: The descriptor and buffer stay live through channel cleanup.
+        unsafe { self.channels.start([], (&raw mut rx_desc) as u32) };
+        self.ppa
+            .start_blend_engine(output.fill_size, BlendMode::Fill);
+
+        let result = wait_blend_transfer(&self.ppa, &self.channels);
+        self.channels.reset();
+        if result.is_err() {
+            self.ppa.reset();
+        }
+        // RX can write the destination before reporting an error.
+        // SAFETY: A cached destination covers whole cache lines because of the alignment check.
+        unsafe { invalidate(output.data) };
+        result
+    }
+
+    fn reset_for_transfer(&mut self) {
+        self.channels.reset();
+        self.ppa.reset_blend_engine();
+    }
+}

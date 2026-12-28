@@ -345,17 +345,21 @@ const I2C_MASTER_CLOCK_NODES: &[(u16, bool, bool)] = cfg_select! {
 // See `sleep_clock.c` of each chip in
 // <https://github.com/espressif/esp-idf/tree/4d80c1b29ae/components/esp_hw_support/lowpower/port>.
 const MODEM_STATE_CLOCK: &[LinkConfig] = cfg_select! {
-    // Light sleep powers the BBPLL down. The nodes power it up and calibrate it.
-    esp32s31 => &[
-        LinkConfig::write(0x0600, 0x2070_40f4, 0x1100_0000, 0x1100_0000, MODEM_ENTRY),
-        LinkConfig::write(0x0601, 0x2070_40f4, 0x0010_0000, 0x0010_0000, MODEM_ENTRY),
-        LinkConfig::write(0x0602, 0x2058_9000, 0x4000_0000, 0x4000_0000, MODEM_ENTRY),
-        LinkConfig::write(0x0603, 0x2070_401c, 0x1100_0000, 0x1100_0000, MODEM_ENTRY),
-        LinkConfig::write(0x0604, 0x2071_0018, 0x4000_0000, 0x4000_0000, MODEM_ENTRY),
-        LinkConfig::write(0x0605, 0x2058_7174, 0, 0x80, MODEM_ENTRY),
-        LinkConfig::wait(0x0606, 0x2058_7174, 0x40, 0x40, MODEM_ENTRY),
-        LinkConfig::write(0x0607, 0x2058_7174, 0x80, 0x80, MODEM_ENTRY),
-    ],
+    // Light sleep powers the BBPLL down. The nodes power it up and calibrate it on each wakeup,
+    // also to the active state, because the modem registers that restore after them need it.
+    esp32s31 => {{
+        const PLL: u32 = regdma::SLEEP_ENTRY | MODEM_ENTRY;
+        &[
+            LinkConfig::write(0x0600, 0x2070_40f4, 0x1100_0000, 0x1100_0000, PLL),
+            LinkConfig::write(0x0601, 0x2070_40f4, 0x0010_0000, 0x0010_0000, PLL),
+            LinkConfig::write(0x0602, 0x2058_9000, 0x4000_0000, 0x4000_0000, PLL),
+            LinkConfig::write(0x0603, 0x2070_401c, 0x1100_0000, 0x1100_0000, PLL),
+            LinkConfig::write(0x0604, 0x2071_0018, 0x4000_0000, 0x4000_0000, PLL),
+            LinkConfig::write(0x0605, 0x2058_7174, 0, 0x80, PLL),
+            LinkConfig::wait(0x0606, 0x2058_7174, 0x40, 0x40, PLL),
+            LinkConfig::write(0x0607, 0x2058_7174, 0x80, 0x80, PLL),
+        ]
+    }}
     _ => &[],
 };
 

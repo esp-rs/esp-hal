@@ -10,7 +10,7 @@ use clap::Args;
 use serde::Deserialize;
 use strum::IntoEnumIterator as _;
 
-use super::tests::SKIPPED_SELECTORS_FILENAME;
+use super::tests::{SERIAL_TESTS_FILENAME, SKIPPED_SELECTORS_FILENAME};
 use crate::{
     Package,
     cargo::{CargoAction, CargoArgsBuilder},
@@ -44,7 +44,7 @@ pub struct DocTestArgs {
 #[cfg_attr(
     feature = "mcp",
     xtask_mcp_macros::mcp_tool(
-        description = "Run all ELFs in a folder using probe-rs. Use --filter binary or binary::test_name to select which ELFs/tests run.",
+        description = "Run all ELFs in a folder using probe-rs, or espflash for serial tests. Use --filter binary or binary::test_name to select which ELFs/tests run.",
         command = "elfs"
     )
 )]
@@ -155,7 +155,7 @@ pub fn run_doc_tests_for_package(workspace: &Path, package: Package, chip: Chip)
     Ok(success)
 }
 
-/// Run all (or filtered) ELFs in the specified folder using `probe-rs`.
+/// Run all (or filtered) ELFs in the folder using `probe-rs`, or espflash for serial tests.
 pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
     let mut failed: Vec<String> = Vec::new();
     let filters = parse_elf_filters(&args.filter)?;
@@ -173,6 +173,7 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
         if path.file_name().is_some_and(|name| {
             name == std::ffi::OsStr::new(RADIO_ELF_MANIFEST_FILENAME)
                 || name == std::ffi::OsStr::new(SKIPPED_SELECTORS_FILENAME)
+                || name == std::ffi::OsStr::new(SERIAL_TESTS_FILENAME)
         }) {
             continue;
         }
@@ -185,6 +186,9 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
             .to_string();
         elfs.push((elf_name, path));
     }
+    let serial_tests = load_names(&args.path, SERIAL_TESTS_FILENAME)?;
+    // A serial test that fails can leave the chip asleep, where probe-rs cannot reach it.
+    elfs.sort_by_key(|(name, _)| (serial_tests.contains(name), name.clone()));
 
     let radio_manifest = load_radio_test_manifest(&args.path)?;
     let radio_tests = if radio_manifest.is_some() {
@@ -231,6 +235,13 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
         } else {
             test_filters
         };
+
+        if serial_tests.contains(&elf_name) {
+            if crate::serial_runner::run_test(&elf_name, args.chip, 1, || Ok(elf_path)).is_err() {
+                failed.push(elf_name);
+            }
+            continue;
+        }
 
         for test_filter in test_filters {
             log::info!("Running test '{}' for '{}'", elf_name, args.chip);
@@ -321,7 +332,7 @@ pub fn run_elfs(args: RunElfsArgs) -> Result<()> {
         .filter(|(_, matched)| !**matched)
         .map(|(filter, _)| filter.raw.as_str())
         .collect::<Vec<_>>();
-    let skipped_selectors = load_skipped_selectors(&args.path)?;
+    let skipped_selectors = load_names(&args.path, SKIPPED_SELECTORS_FILENAME)?;
     let (skipped, unmatched): (Vec<_>, Vec<_>) = unmatched.into_iter().partition(|raw| {
         let raw = raw.to_lowercase();
         skipped_selectors
@@ -440,16 +451,16 @@ fn load_radio_test_manifest(path: &Path) -> Result<Option<HashMap<String, RadioE
     Ok(Some(by_artifact))
 }
 
-fn load_skipped_selectors(path: &Path) -> Result<HashSet<String>> {
-    let skipped_path = path.join(SKIPPED_SELECTORS_FILENAME);
-    if !skipped_path.exists() {
+pub(crate) fn load_names(path: &Path, file_name: &str) -> Result<HashSet<String>> {
+    let list_path = path.join(file_name);
+    if !list_path.exists() {
         return Ok(HashSet::new());
     }
 
-    let content = fs::read_to_string(&skipped_path)
-        .with_context(|| format!("Failed to read {}", skipped_path.display()))?;
+    let content = fs::read_to_string(&list_path)
+        .with_context(|| format!("Failed to read {}", list_path.display()))?;
     serde_json::from_str(&content)
-        .with_context(|| format!("Failed to parse {}", skipped_path.display()))
+        .with_context(|| format!("Failed to parse {}", list_path.display()))
 }
 
 fn resolve_harness_binary_path(elfs: &[(String, PathBuf)], harness_name: &str) -> Option<PathBuf> {

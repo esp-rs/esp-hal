@@ -23,6 +23,7 @@ pub struct Metadata {
     description: Option<String>,
     harness_firmware: Option<String>,
     support_firmware: bool,
+    serial_test: bool,
     default_features: bool,
     env_vars: HashMap<String, String>,
     cargo_config: Vec<String>,
@@ -121,6 +122,11 @@ impl Metadata {
         self.default_features
     }
 
+    /// True if the serial test runner runs this test instead of probe-rs.
+    pub fn is_serial_test(&self) -> bool {
+        self.serial_test
+    }
+
     /// Check if the example matches the given filter.
     pub fn matches(&self, filter: Option<&str>) -> bool {
         let Some(filter) = filter else {
@@ -184,6 +190,7 @@ pub struct Configuration {
     tag: Option<String>,
     harness_firmware: Option<String>,
     support_firmware: Option<bool>,
+    serial_test: Option<bool>,
     default_features: Option<bool>,
 }
 
@@ -375,6 +382,12 @@ pub fn load(path: &Path) -> Result<Vec<Metadata>> {
                     })?;
                     relevant_metadata.apply(|meta| meta.support_firmware = Some(support));
                 }
+                // Run the test with the serial test runner instead of probe-rs.
+                "SERIAL-TEST" => {
+                    let serial = parse_bool(&meta_line.value)
+                        .context("SERIAL-TEST metadata must be true/false")?;
+                    relevant_metadata.apply(|meta| meta.serial_test = Some(serial));
+                }
                 // Disable the package's default features.
                 "DEFAULT-FEATURES" => {
                     let enabled = parse_bool(&meta_line.value)
@@ -407,6 +420,10 @@ pub fn load(path: &Path) -> Result<Vec<Metadata>> {
                 meta.support_firmware = all_configuration.support_firmware;
             }
 
+            if meta.serial_test.is_none() {
+                meta.serial_test = all_configuration.serial_test;
+            }
+
             if meta.default_features.is_none() {
                 meta.default_features = all_configuration.default_features;
             }
@@ -427,6 +444,10 @@ pub fn load(path: &Path) -> Result<Vec<Metadata>> {
         // Generate metadata
 
         for configuration in configurations.values_mut() {
+            if configuration.serial_test == Some(true) {
+                configuration.features.push("serial-test".to_string());
+            }
+
             // Sort the features so they are in a deterministic order:
             configuration.features.sort();
 
@@ -459,6 +480,7 @@ pub fn load(path: &Path) -> Result<Vec<Metadata>> {
                     tag: configuration.tag.clone(),
                     harness_firmware: configuration.harness_firmware.clone(),
                     support_firmware: configuration.support_firmware.unwrap_or(false),
+                    serial_test: configuration.serial_test.unwrap_or(false),
                     default_features: configuration.default_features.unwrap_or(true),
                     env_vars,
                     cargo_config: configuration.cargo_config.clone(),
@@ -552,6 +574,7 @@ pub fn load_cargo_toml(examples_path: &Path) -> Result<Vec<Metadata>> {
                     description: description.clone(),
                     harness_firmware: None,
                     support_firmware: false,
+                    serial_test: false,
                     default_features: true,
                     env_vars: HashMap::new(),
                     cargo_config: Vec::new(),
@@ -594,6 +617,7 @@ pub fn load_cargo_toml(examples_path: &Path) -> Result<Vec<Metadata>> {
                 description: description.clone(),
                 harness_firmware: None,
                 support_firmware: false,
+                serial_test: false,
                 default_features: true,
                 env_vars: HashMap::new(),
                 cargo_config: Vec::new(),
@@ -1123,6 +1147,7 @@ mod tests {
             ),
             harness_firmware: None,
             support_firmware: false,
+            serial_test: false,
             default_features: true,
             env_vars: HashMap::new(),
             cargo_config: Vec::new(),

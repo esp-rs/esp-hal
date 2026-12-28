@@ -71,7 +71,7 @@ fn cache_l2_bus(addr: u32) -> u32 {
 
 /// Writes back a specific range of data in the cache.
 pub(crate) unsafe fn cache_writeback_addr(addr: u32, size: u32) {
-    if crate::soc::is_uncached_ram_address(addr as usize) {
+    if size == 0 || crate::soc::is_uncached_ram_address(addr as usize) {
         return;
     }
 
@@ -84,10 +84,22 @@ pub(crate) unsafe fn cache_writeback_addr(addr: u32, size: u32) {
 /// the code is in PSRAM.
 #[inline(always)]
 pub(crate) fn writeback_cache_addr_unprotected(addr: u32, size: u32) {
-    unsafe extern "C" {
-        fn Cache_WriteBack_Addr(bus: u32, addr: u32, size: u32);
+    if size == 0 {
+        return;
     }
-    unsafe { Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE | cache_l2_bus(addr), addr, size) };
+
+    unsafe extern "C" {
+        fn Cache_Get_L1_DCache_Line_Size() -> u32;
+        fn Cache_Get_L2_Cache_Line_Size() -> u32;
+    }
+
+    let l2 = cache_l2_bus(addr);
+    let mut line_size = unsafe { Cache_Get_L1_DCache_Line_Size() };
+    if l2 != 0 {
+        line_size = line_size.max(unsafe { Cache_Get_L2_Cache_Line_Size() });
+    }
+
+    super::cache_writeback_range_unprotected(CACHE_MAP_L1_DCACHE | l2, addr, size, line_size);
 }
 
 /// Invalidate a specific range of data in the cache.

@@ -14,7 +14,7 @@
 /// | ESP32-C2 | GPIO20 |
 /// | ESP32-C3 | GPIO21 |
 /// | ESP32-C5, ESP32-C61 | GPIO11 |
-/// | ESP32-C6 | GPIO16 |
+/// | ESP32-C6, ESP32-H21 | GPIO16 |
 /// | ESP32-H2, ESP32-H4 | GPIO24 |
 /// | ESP32-P4 | GPIO37 |
 /// | ESP32-S2, ESP32-S3 | GPIO43 |
@@ -57,6 +57,7 @@ macro_rules! init_uart {
 /// | ESP32-C6 | GPIO17 |
 /// | ESP32-C61 | GPIO10 |
 /// | ESP32-H2, ESP32-H4 | GPIO23 |
+/// | ESP32-H21 | GPIO15 |
 /// | ESP32-P4 | GPIO38 |
 /// | ESP32-S2, ESP32-S3 | GPIO44 |
 /// | ESP32-S31 | GPIO59 |
@@ -275,6 +276,18 @@ macro_rules! __uart0_pin {
     };
 }
 
+#[cfg(feature = "esp32h21")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __uart0_pin {
+    (tx, $p:expr) => {
+        $p.GPIO16
+    };
+    (rx, $p:expr) => {
+        $p.GPIO15
+    };
+}
+
 #[cfg(feature = "esp32p4")]
 #[doc(hidden)]
 #[macro_export]
@@ -319,6 +332,7 @@ macro_rules! __uart0_pin {
     feature = "esp32c6",
     feature = "esp32c61",
     feature = "esp32h2",
+    feature = "esp32h21",
     feature = "esp32h4",
     feature = "esp32p4",
     feature = "esp32s2",

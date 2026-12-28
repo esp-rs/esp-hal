@@ -23,6 +23,8 @@ has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
 
+bootloader_offset = 0x1000
+
 [device.soc]
 multi_core_enabled = true
 
@@ -403,6 +405,7 @@ slot_config = [
 support_status = "not_supported"
 [device.touch]
 support_status = { status = "partial", issue = 6780 }
+version = 1
 [device.twai]
 support_status = { status = "partial", issue = 6781 }
 

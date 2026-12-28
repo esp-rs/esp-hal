@@ -21,7 +21,8 @@ Enable the chip feature of this crate, and esp-hal's `unstable` feature: the mac
 UART and USB-Serial-JTAG drivers.
 
 Enable exactly one of the `log-04` and `defmt` features. With `log-04`, `init` filters records using
-the `ESP_LOG` environment variable at build time, for example `ESP_LOG=info,my_crate::net=debug`.
+the `ESP_LOG` environment variable at build time, for example `ESP_LOG=info,my_crate::net=debug`. Without `ESP_LOG`, the level is `info`.
+Set `ESP_LOG=off` to disable logging.
 `init_with_level` uses a single maximum level instead.
 
 The crate records the output format in the `.espressif.metadata` section, so espflash picks the

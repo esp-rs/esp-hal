@@ -5,7 +5,8 @@
 //!
 //! After a few seconds the chip enters deep sleep and wakes up again, so every other boot is a
 //! deep-sleep wakeup. Initialized RTC fast memory statics are loaded from flash after any other
-//! reset, and keep their values over deep sleep.
+//! reset, and keep their values over deep sleep. Chips without deep sleep support in esp-hal stay
+//! awake.
 
 //% CHIP_FILTER: !esp32 && !esp32s2
 
@@ -18,17 +19,15 @@ use core::{
 };
 
 use esp_backtrace as _;
+#[cfg(feature = "deep-sleep")]
+use esp_hal::rtc_cntl::sleep::{LowPower, RtcSleepConfig};
 use esp_hal::{
     handler,
     interrupt::software::SoftwareInterrupt,
     main,
     peripherals::FROM_CPU_INTR2,
     ram,
-    rtc_cntl::{
-        SocResetReason,
-        reset_reason,
-        sleep::{LowPower, RtcSleepConfig},
-    },
+    rtc_cntl::{SocResetReason, reset_reason},
     system::Cpu,
     time::{Duration, Instant},
 };
@@ -131,11 +130,19 @@ fn main() -> ! {
         while now.elapsed() < Duration::from_millis(5000) {}
     }
 
-    log::info!("Entering deep sleep for 5 seconds");
-    let mut lpwr = LowPower::new(peripherals.LPWR);
-    lpwr.set_wakeup_deadline(Instant::now() + Duration::from_secs(5));
-    // Let the UART finish the message.
-    let now = Instant::now();
-    while now.elapsed() < Duration::from_millis(100) {}
-    lpwr.sleep_deep(RtcSleepConfig::deep());
+    #[cfg(not(feature = "deep-sleep"))]
+    loop {
+        core::hint::spin_loop();
+    }
+
+    #[cfg(feature = "deep-sleep")]
+    {
+        log::info!("Entering deep sleep for 5 seconds");
+        let mut lpwr = LowPower::new(peripherals.LPWR);
+        lpwr.set_wakeup_deadline(Instant::now() + Duration::from_secs(5));
+        // Let the UART finish the message.
+        let now = Instant::now();
+        while now.elapsed() < Duration::from_millis(100) {}
+        lpwr.sleep_deep(RtcSleepConfig::deep());
+    }
 }

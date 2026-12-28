@@ -22,6 +22,8 @@ has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
 
+bootloader_offset = 0x0
+
 [device.soc]
 cpu_has_csr_pc = true
 cpu_csr_prv_mode = 0xC10
@@ -424,6 +426,8 @@ phy_pads = ["USJ"]
 ## Miscellaneous
 [device.etm]
 support_status = { status = "partial", issue = 6756 }
+channel_count = 50
+# {include etm.toml}
 [device.io_mux]
 support_status = { status = "partial", issue = 6758 }
 [device.systimer]

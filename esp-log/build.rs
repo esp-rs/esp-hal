@@ -14,8 +14,8 @@ fn main() {
         panic!("`ESP_LOGLEVEL` and `ESP_LOGFILTER` are not supported. Use `ESP_LOG` instead.");
     }
 
-    let spec = env::var("ESP_LOG").ok();
-    let table = generate_filter_table(spec.as_deref()).unwrap_or_else(|e| panic!("{e}"));
+    let spec = env::var("ESP_LOG").unwrap_or_else(|_| String::from("info"));
+    let table = generate_filter_table(&spec).unwrap_or_else(|e| panic!("{e}"));
     let out_dir = env::var_os("OUT_DIR").unwrap();
     std::fs::write(Path::new(&out_dir).join("log_filter.rs"), table).unwrap();
 
@@ -85,16 +85,7 @@ fn parse_spec(spec: &str) -> ParseResult {
 }
 
 /// Generates the Rust source of the filter table that `src/logger.rs` includes.
-fn generate_filter_table(spec: Option<&str>) -> Result<String, String> {
-    let Some(spec) = spec else {
-        // Without `ESP_LOG`, `init` installs a logger with every level disabled.
-        return Ok(table_source(
-            LevelFilter::Off,
-            &[],
-            Some(LevelFilter::Trace),
-        ));
-    };
-
+fn generate_filter_table(spec: &str) -> Result<String, String> {
     let res = parse_spec(spec);
     if !res.errors.is_empty() {
         return Err(format!("Error parsing `ESP_LOG`: {:?}", res.errors));

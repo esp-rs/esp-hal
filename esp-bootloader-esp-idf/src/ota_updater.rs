@@ -128,13 +128,17 @@ impl<'a, 'd> OtaUpdater<'a, 'd> {
         self.ota_data()?.set_current_ota_state(state)
     }
 
-    /// Selects the next active OTA-slot as current.
+    /// Selects the next active OTA-slot as current, with the given [`OtaImageState`].
+    ///
+    /// The state goes into the same flash write as the slot switch. Pass
+    /// [`OtaImageState::New`] to start a rollback trial, otherwise
+    /// [`OtaImageState::Undefined`]. See [`crate::ota::Ota::set_current_app_partition`].
     ///
     /// After calling this other functions referencing the current partition will use the newly
     /// activated partition.
-    pub fn activate_next_partition(&mut self) -> Result<(), Error> {
+    pub fn activate_next_partition(&mut self, state: OtaImageState) -> Result<(), Error> {
         let next_slot = self.next_ota_part()?;
-        self.ota_data()?.set_current_app_partition(next_slot)
+        self.ota_data()?.set_current_app_partition(next_slot, state)
     }
 
     /// Returns an [AutoFlashRegion] along with the [AppPartitionSubType] for the
@@ -164,6 +168,6 @@ impl<'a, 'd> OtaUpdater<'a, 'd> {
         // check if a FACTORY image is present and boot it,
         // will choose OTA0 otherwise
         self.ota_data()?
-            .set_current_app_partition(AppPartitionSubType::Factory)
+            .set_current_app_partition(AppPartitionSubType::Factory, OtaImageState::Undefined)
     }
 }

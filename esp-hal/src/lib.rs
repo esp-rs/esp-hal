@@ -98,8 +98,8 @@ let mut i2c = I2c::new(peripherals.I2C0, /* ... */);
 //! for the ESP32-C6, as follows:
 //!
 //! ```bash
-//! cargo install esp-generate
-//! esp-generate --chip=esp32c6 your-project
+//! cargo install esp-generate --locked
+//! esp-generate -o esp32c6 your-project
 //! ```
 #![cfg_attr(
     // Feature-gated so that this doesn't prevent gradual device bringup. Any
@@ -490,6 +490,7 @@ WARNING: use --release
 "}
 
 /// Panics if esp-hal is built at `opt-level` 0 or 1, because `operation` needs `opt-level` 2 or 3.
+#[cfg(any(flash_driver_supported, soc_has_psram, cpu_retention = "software"))]
 #[inline(always)]
 #[track_caller]
 pub(crate) fn needs_optimized_build(operation: &str) {

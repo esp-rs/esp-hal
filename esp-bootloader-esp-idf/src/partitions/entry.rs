@@ -1,3 +1,5 @@
+#[cfg(recovery_bootloader)]
+use super::{BootloaderPartitionSubType, RawPartitionType};
 use super::{DataPartitionSubType, Error, PartitionType, RAW_ENTRY_LEN};
 
 /// Represents a single partition entry.
@@ -9,6 +11,33 @@ pub struct PartitionEntry {
 impl PartitionEntry {
     pub(super) fn new(binary: &[u8; RAW_ENTRY_LEN]) -> Self {
         Self { binary: *binary }
+    }
+
+    /// Creates an entry for a bootloader partition that the partition table does not contain.
+    ///
+    /// The entry has the 32-byte layout of a partition table entry. `label` is 16 bytes or less.
+    #[cfg(recovery_bootloader)]
+    pub(crate) fn new_bootloader(
+        subtype: BootloaderPartitionSubType,
+        offset: u32,
+        len: u32,
+        label: &str,
+    ) -> Self {
+        // Bytes that are not set stay 0: the end of the label and the flags in bytes 28..32.
+        let mut binary = [0; RAW_ENTRY_LEN];
+        // Bytes 0..2: the magic number of a valid entry.
+        binary[..2].copy_from_slice(&super::table::ENTRY_MAGIC.to_le_bytes());
+        // Byte 2: the partition type.
+        binary[2] = RawPartitionType::Bootloader as u8;
+        // Byte 3: the subtype, primary or recovery.
+        binary[3] = subtype as u8;
+        // Bytes 4..8: the flash offset of the partition.
+        binary[4..][..4].copy_from_slice(&offset.to_le_bytes());
+        // Bytes 8..12: the size of the partition in bytes.
+        binary[8..][..4].copy_from_slice(&len.to_le_bytes());
+        // Bytes 12..28: the label.
+        binary[12..][..label.len()].copy_from_slice(label.as_bytes());
+        Self { binary }
     }
 
     /// Returns the magic value of the entry.

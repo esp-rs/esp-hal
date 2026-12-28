@@ -66,6 +66,38 @@ jobs:
           echo "Using target backport branch: $target"
           echo "target_branch=$target" >> "$GITHUB_OUTPUT"
 
+          # Copy the `# Changelog` section from the source PR body so the
+          # backport PR passes `check-pr-changelog` and feeds patch release notes.
+          # Read `$GITHUB_EVENT_PATH` directly (safe under `pull_request_target`).
+          changelog=$(jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" \
+            | tr -d '\r' \
+            | awk '
+                # Track fenced code blocks and HTML comments so headings inside them are ignored.
+                !in_comment && /^[ \t]*(```|~~~)/ { in_code = !in_code }
+                !in_code && /<!--/ && !/-->/ { in_comment = 1 }
+                !in_code && !in_comment && /^[ \t]*#[ \t]/ {
+                  if (tolower($0) ~ /^[ \t]*#[ \t]+changelog[ \t]*$/) { keep = 1 }
+                  else if (keep) { exit }
+                }
+                keep
+                in_comment && /-->/ { in_comment = 0 }
+              ')
+
+          # Write multiline `pull_description` with a random delimiter so the PR
+          # body cannot terminate the heredoc early. Single-quoted placeholders
+          # (`${pull_number}`, `${target_branch}`) are expanded by backport-action.
+          delim="EOF_$(openssl rand -hex 16)"
+          {
+            echo "pull_description<<$delim"
+            echo "# Description"
+            echo 'Backport of #${pull_number} to `${target_branch}`.'
+            if [ -n "$changelog" ]; then
+              echo
+              printf '%s\n' "$changelog"
+            fi
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Skip if nothing to do
         if: steps.detect.outputs.skip == 'true'
         run: echo "Skipping backport job."
@@ -77,4 +109,6 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           target_branches: ${{ steps.detect.outputs.target_branch }}
           label_pattern: ".*-backport$"
+          copy_labels_pattern: "^(skip|manual)-changelog$"
+          pull_description: ${{ steps.detect.outputs.pull_description }}
           experimental: '{"conflict_resolution": "draft_commit_conflicts"}'

@@ -62,6 +62,11 @@ pub fn minor_chip_version() -> u8 {
     super::read_field_le(WAFER_VERSION_MINOR)
 }
 
+/// Returns the `RECOVERY_BOOTLOADER_FLASH_SECTOR` eFuse value.
+pub(crate) fn recovery_bootloader_sector() -> u16 {
+    super::read_field_le(RECOVERY_BOOTLOADER_FLASH_SECTOR)
+}
+
 #[derive(Debug, Clone, Copy, strum::FromRepr)]
 #[repr(u32)]
 pub(crate) enum EfuseBlock {

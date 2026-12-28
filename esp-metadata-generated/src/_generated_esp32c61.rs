@@ -517,6 +517,18 @@ macro_rules! property {
     ("rom.no_libgcc") => {
         false
     };
+    ("rom.bootloader_offset") => {
+        0
+    };
+    ("rom.bootloader_offset", str) => {
+        stringify!(0)
+    };
+    ("rom.has_recovery_bootloader") => {
+        true
+    };
+    ("rom.configures_pma") => {
+        true
+    };
     ("soc.cpu_has_branch_predictor") => {
         true
     };
@@ -542,6 +554,9 @@ macro_rules! property {
         false
     };
     ("soc.cpu_powers_down_cache") => {
+        true
+    };
+    ("soc.cache_writeback_needs_sync_twice") => {
         true
     };
     ("soc.has_swd_watchdog") => {

@@ -14,6 +14,7 @@ use crate::efuse::ChipRevision;
 #[cfg_attr(esp32c6, path = "esp32c6/mod.rs")]
 #[cfg_attr(esp32c61, path = "esp32c61/mod.rs")]
 #[cfg_attr(esp32h2, path = "esp32h2/mod.rs")]
+#[cfg_attr(esp32h21, path = "esp32h21/mod.rs")]
 #[cfg_attr(esp32h4, path = "esp32h4/mod.rs")]
 #[cfg_attr(esp32p4, path = "esp32p4/mod.rs")]
 #[cfg_attr(esp32s2, path = "esp32s2/mod.rs")]
@@ -24,13 +25,16 @@ mod implementation;
 #[cfg(soc_cpu_has_branch_predictor)]
 pub(crate) mod branch_predictor;
 
-#[cfg(any(feature = "unstable", cpu_retention = "software"))]
+#[cfg(any(
+    all(feature = "unstable", flash_driver_supported),
+    cpu_retention = "software"
+))]
 pub(crate) mod cache;
 
 #[cfg(soc_has_xtal32k_pads)]
 pub(crate) mod xtal32k;
 
-#[cfg(soc_has_usb_device)]
+#[cfg(all(soc_has_usb_device, gpio_driver_supported))]
 pub(crate) mod usb_phy;
 
 /// Applies the CPU root clock and the CPU and bus dividers that the registers already hold.
@@ -100,6 +104,72 @@ cfg_select! {
 /// core's operation runs can discard either one.
 #[cfg(all(multi_core, not(esp32)))]
 pub(crate) static CACHE_SYNC_LOCK: esp_sync::RawMutex = esp_sync::RawMutex::new();
+
+#[cfg(soc_cache_writeback_needs_sync_twice)]
+#[inline(always)]
+fn cache_writeback_range_unprotected(map: u32, addr: u32, size: u32, line_size: u32) {
+    // Use wrapping/bitwise arithmetic so this function stays panic-free when inlined into
+    // `.init` during `code-in-psram` startup.
+    let mask = line_size.wrapping_sub(1);
+    let offset = addr & mask;
+    // Align up to `line_size`; fall back to a full-cache write-back (`addr = 0, size = 0`) on
+    // overflow.
+    let (addr, size) = match size.checked_add(offset).and_then(|s| s.checked_add(mask)) {
+        Some(aligned) => (addr & !mask, aligned & !mask),
+        None => (0, 0),
+    };
+
+    cache_writeback(map, addr, size);
+}
+
+// Conflicting writes can cause a single write-back pass to miss dirty lines.
+// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_rom/patches/esp_rom_cache_writeback_esp32p4_esp32s31.c#L39-L77>
+// and <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_rom/patches/esp_rom_cache_writeback_esp32c5_esp32c61_esp32h4.c#L35-L45>.
+#[cfg(soc_cache_writeback_needs_sync_twice)]
+#[inline(always)]
+fn cache_writeback(map: u32, addr: u32, size: u32) {
+    let cache = crate::peripherals::CACHE::regs();
+    cfg_select! {
+        // The ESP32-C61 PAC prefixes these CACHE sync registers and fields with `cache_`.
+        esp32c61 => {
+            cache.cache_sync_map().write(|w| unsafe { w.bits(map) });
+            cache.cache_sync_addr().write(|w| unsafe { w.bits(addr) });
+            cache.cache_sync_size().write(|w| unsafe { w.bits(size) });
+
+            for _ in 0..2 {
+                // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty
+                // lines.
+                unsafe {
+                    cache
+                        .cache_sync_ctrl()
+                        .write_with_zero(|w| w.cache_writeback_ena().set_bit())
+                };
+                while cache
+                    .cache_sync_ctrl()
+                    .read()
+                    .cache_sync_done()
+                    .bit_is_clear()
+                {}
+            }
+        }
+        _ => {
+            cache.sync_map().write(|w| unsafe { w.bits(map) });
+            cache.sync_addr().write(|w| unsafe { w.bits(addr) });
+            cache.sync_size().write(|w| unsafe { w.bits(size) });
+
+            for _ in 0..2 {
+                // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty
+                // lines.
+                unsafe {
+                    cache
+                        .sync_ctrl()
+                        .write_with_zero(|w| w.writeback_ena().set_bit())
+                };
+                while cache.sync_ctrl().read().sync_done().bit_is_clear() {}
+            }
+        }
+    }
+}
 
 #[allow(unused)]
 pub(crate) fn is_valid_ram_address(address: usize) -> bool {

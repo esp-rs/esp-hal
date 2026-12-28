@@ -113,6 +113,8 @@ include!("_generated_esp32c6.rs");
 include!("_generated_esp32c61.rs");
 #[cfg(feature = "esp32h2")]
 include!("_generated_esp32h2.rs");
+#[cfg(feature = "esp32h21")]
+include!("_generated_esp32h21.rs");
 #[cfg(feature = "esp32h4")]
 include!("_generated_esp32h4.rs");
 #[cfg(feature = "esp32p4")]

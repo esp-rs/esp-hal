@@ -97,7 +97,7 @@ pub struct EncodeConfig {
 pub struct Encoder<'d> {
     _peripheral: JPEG<'d>,
     _memory: MemoryPower,
-    channels: Channels<'d>,
+    channels: Channels<'d, 1>,
     _guard: GenericPeripheralGuard<{ Peripheral::Jpeg as u8 }>,
     timeout: Option<Duration>,
 }
@@ -112,7 +112,7 @@ impl<'d> Encoder<'d> {
     ) -> Self {
         Self {
             _peripheral: peripheral,
-            channels: Channels::new(tx, rx),
+            channels: Channels::new([tx.into()], rx),
             _guard: GenericPeripheralGuard::new(),
             _memory: MemoryPower::force_on(),
             timeout: None,
@@ -282,8 +282,8 @@ impl<'d> Encoder<'d> {
         }
 
         let dma = DMA2D::regs();
-        let (tx_channel, rx_channel) = self.channels.indices();
-        self.channels.connect(JPEG_TRIGGER);
+        let ([tx_channel], rx_channel) = self.channels.indices();
+        self.channels.connect([JPEG_TRIGGER], JPEG_TRIGGER);
         if layout.dma_swap_bytes {
             self.channels.swap_tx_pixel_bytes();
         }
@@ -309,7 +309,7 @@ impl<'d> Encoder<'d> {
         // and buffers stay live until the channels stop.
         unsafe {
             self.channels
-                .start((&raw mut tx) as u32, (&raw mut rx) as u32)
+                .start([(&raw mut tx) as u32], (&raw mut rx) as u32)
         };
         jpeg.config().modify(|_, w| w.jpeg_start().set_bit());
 
@@ -340,7 +340,7 @@ impl<'d> Encoder<'d> {
 
     fn wait_for_completion(&self) -> Result<(), Error> {
         let dma = DMA2D::regs();
-        let (tx_channel, rx_channel) = self.channels.indices();
+        let ([tx_channel], rx_channel) = self.channels.indices();
         let timeout = self.timeout.map(|timeout| (Instant::now(), timeout));
         loop {
             let rx = dma.in_int_raw_ch(rx_channel).read();

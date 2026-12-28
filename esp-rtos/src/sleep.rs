@@ -1,5 +1,7 @@
 //! Power management utilities.
 
+use core::mem::MaybeUninit;
+
 #[cfg(supports_tagmem_power_down)]
 use esp_hal::rtc_cntl::{CacheTagRetentionMemory, CacheTagRetentionMemoryError};
 #[cfg(supports_cpu_power_down)]
@@ -22,6 +24,9 @@ use crate::{run_queue::RunSchedulerOn, task};
 
 const LIGHT_SLEEP_MIN_US: u64 =
     esp_config::esp_config_int!(u32, "ESP_RTOS_CONFIG_LIGHT_SLEEP_MIN_US") as u64;
+
+/// The configuration of the automatic light sleep.
+static mut LIGHT_SLEEP_CONFIG: MaybeUninit<RtcSleepConfig> = MaybeUninit::uninit();
 
 /// Sleep handles.
 pub struct Sleep {
@@ -128,7 +133,8 @@ impl DeepSleep {
 /// two wins.
 ///
 /// The minimum-residency threshold is configurable via the
-/// `ESP_RTOS_CONFIG_LIGHT_SLEEP_MIN_US` build-time option (default `1000`).
+/// `ESP_RTOS_CONFIG_LIGHT_SLEEP_MIN_US` build-time option (default `1000`). The light sleep uses
+/// `RtcSleepConfig::default()`. Use [`configure_with`] for another configuration.
 #[doc = ""]
 #[doc = cfg_select! {
     supports_cpu_power_down => "Light sleep keeps the CPU domain powered, unless the program calls [`Sleep::enable_cpu_powerdown`].",
@@ -139,8 +145,20 @@ impl DeepSleep {
 ///
 /// [`start_with_idle_hook`]: crate::start_with_idle_hook
 pub fn configure(lpwr: LPWR<'static>) -> Sleep {
+    configure_with(lpwr, RtcSleepConfig::default())
+}
+
+/// Creates resources for managing light/deep sleep with `esp-rtos`, with the configuration that
+/// the automatic light sleep uses.
+///
+/// See [`configure`] for how the automatic light sleep works.
+pub fn configure_with(lpwr: LPWR<'static>, config: RtcSleepConfig) -> Sleep {
     #[cfg(not(sleep_deep_sleep))]
     let _ = lpwr;
+
+    // SAFETY: `lpwr` is a singleton, so this runs once, and the idle hook that reads the config
+    // does not exist before this returns.
+    unsafe { LIGHT_SLEEP_CONFIG = MaybeUninit::new(config) };
 
     Sleep {
         #[cfg(sleep_deep_sleep)]
@@ -218,13 +236,16 @@ extern "C" fn auto_light_sleep_hook() -> ! {
         });
 
         if sleep {
+            // SAFETY: the idle hook setup guarantees that the config is initialized before the
+            // first call to this hook.
+            let config = unsafe { LIGHT_SLEEP_CONFIG.assume_init() };
+
             // Each driver enables the wakeup source it owns. This hook does not know which
             // sources are enabled. `sleep_light_if` returns immediately when none are enabled.
             // It also returns immediately when a source refuses the sleep. Do not call it
             // again here. The refusal is still true, and a retry would spin. `WFI` below
             // waits for an interrupt.
-            let result = LowPower::new(unsafe { LPWR::steal() })
-                .sleep_light_if(RtcSleepConfig::default(), may_sleep);
+            let result = LowPower::new(unsafe { LPWR::steal() }).sleep_light_if(config, may_sleep);
 
             SCHEDULER.with(|scheduler| {
                 #[cfg(multi_core)]

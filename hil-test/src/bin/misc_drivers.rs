@@ -1,3 +1,4 @@
+//! ETM Tests
 //! Interrupt Tests
 //!     "Disabled" for now - see https://github.com/esp-rs/esp-hal/pull/1635#issuecomment-2137405251
 //! LEDC Tests
@@ -9,6 +10,7 @@
 //! TWAI Tests
 //! Debug Assist Tests
 //! Temperature Sensor Tests
+//! Touch Sensor Tests
 //% CHIP_FILTER: gpio_driver_supported
 //% FEATURES: unstable embassy
 
@@ -16,6 +18,182 @@
 #![no_main]
 
 use hil_test as _;
+
+#[cfg(touch_driver_supported)]
+#[embedded_test::tests(default_timeout = 3)]
+mod touch {
+    use esp_hal::{
+        delay::Delay,
+        gpio::{Input, InputConfig, Pull},
+        peripherals::Peripherals,
+        touch::{Config, Touch},
+    };
+    use hil_test::assert;
+
+    /// Returns a configuration whose readings are proportional to `scale`.
+    #[cfg(touch_version = "1")]
+    fn config(scale: u16) -> Config {
+        Config::default().with_measurement_duration(0x1000 * scale)
+    }
+
+    /// Returns a configuration whose readings are proportional to `scale`.
+    #[cfg(touch_version = "2")]
+    fn config(scale: u16) -> Config {
+        Config::default().with_charge_cycles(500 * scale)
+    }
+
+    #[init]
+    fn init() -> Peripherals {
+        esp_hal::init(esp_hal::Config::default())
+    }
+
+    #[test]
+    fn reading_is_proportional_to_the_configuration(mut p: Peripherals) {
+        let (mut pin, other_pin) = hil_test::common_test_pins!(p);
+        // The boards connect the two pins. On the ESP32, the other pin has a pull-down after
+        // reset, which stops the measurement.
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
+
+        let mut read = |scale| {
+            let touch = Touch::new(p.TOUCH.reborrow(), config(scale)).unwrap();
+            touch.pad(pin.reborrow()).read()
+        };
+
+        let short = read(1);
+        let long = read(2);
+
+        assert!(short > 0);
+        assert!((long * 10 / short).abs_diff(20) <= 2);
+    }
+
+    #[cfg(touch_version = "1")]
+    #[test]
+    fn first_reading_is_from_the_new_configuration(p: Peripherals) {
+        // The ESP32 board has no free second touch pin, so this test uses one pad.
+        let (mut pin, other_pin) = hil_test::common_test_pins!(p);
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
+        let mut touch = Touch::new(p.TOUCH, Config::default()).unwrap();
+
+        // A reading from the previous configuration differs by a factor of 2.
+        for scale in [1, 2, 1, 2] {
+            touch.apply_config(&config(scale)).unwrap();
+            let mut pad = touch.pad(pin.reborrow());
+
+            let first = pad.read();
+            Delay::new().delay_millis(50);
+            let settled = pad.read();
+
+            assert!(first.abs_diff(settled) * 10 < settled);
+        }
+    }
+
+    #[cfg(touch_version = "2")]
+    #[test]
+    fn first_reading_is_from_the_new_configuration(mut p: Peripherals) {
+        let (mut pin, _) = hil_test::common_test_pins!(p);
+        let mut touch = Touch::new(p.TOUCH, Config::default()).unwrap();
+
+        // A reading from the previous configuration differs by a factor of 2.
+        for (scale, low_pad_first) in [(1, true), (2, true), (1, false), (2, false)] {
+            touch.apply_config(&config(scale)).unwrap();
+            // On the ESP32-S2, the scan-done flag also rises before pad 14, the last pad.
+            // A restarted scan continues at the pad where it stopped, which skips a new lower pad.
+            let (mut low_pad, mut high_pad) = if low_pad_first {
+                let low_pad = touch.pad(pin.reborrow());
+                (low_pad, touch.pad(p.GPIO14.reborrow()))
+            } else {
+                let high_pad = touch.pad(p.GPIO14.reborrow());
+                (touch.pad(pin.reborrow()), high_pad)
+            };
+
+            let first = [low_pad.read(), high_pad.read()];
+            Delay::new().delay_millis(20);
+            let settled = [low_pad.read(), high_pad.read()];
+
+            for (first, settled) in first.into_iter().zip(settled) {
+                assert!(first.abs_diff(settled) * 10 < settled);
+            }
+        }
+    }
+
+    #[cfg(touch_version = "1")]
+    #[test]
+    fn interrupt_follows_the_threshold(p: Peripherals) {
+        let (pin, other_pin) = hil_test::common_test_pins!(p);
+        // Same as above: the connected pin must not keep a pull-down after reset.
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
+        let touch = Touch::new(p.TOUCH, Config::default()).unwrap();
+        let mut pad = touch.pad(pin);
+
+        // With `ThresholdMode::LessThan`, no reading is below 0, and every reading is below
+        // `u16::MAX`.
+        pad.listen(0);
+        Delay::new().delay_millis(50);
+        assert!(!pad.is_interrupt_set());
+
+        pad.listen(u16::MAX);
+        while !pad.is_interrupt_set() {}
+
+        pad.clear_interrupt();
+        pad.unlisten();
+    }
+}
+
+#[cfg(touch_version = "1")]
+#[embedded_test::tests(default_timeout = 3, executor = hil_test::Executor::new())]
+mod touch_async {
+    use embassy_futures::select::{Either, select};
+    use embassy_time::Timer;
+    use esp_hal::{
+        gpio::{Input, InputConfig, Pull},
+        peripherals::Peripherals,
+        timer::timg::TimerGroup,
+        touch::{Config, Touch},
+    };
+    use hil_test::assert;
+
+    #[init]
+    async fn init() -> Peripherals {
+        esp_hal::init(esp_hal::Config::default())
+    }
+
+    #[test]
+    async fn wait_for_touch_ends_below_the_threshold(p: Peripherals) {
+        let timg0 = TimerGroup::new(p.TIMG0);
+        esp_rtos::start(timg0.timer0);
+
+        let (pin, other_pin) = hil_test::common_test_pins!(p);
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
+        let touch = Touch::new(p.TOUCH, Config::default()).unwrap().into_async();
+        let mut pad = touch.pad(pin);
+
+        // With `ThresholdMode::LessThan`, every reading is below `u16::MAX`.
+        pad.wait_for_touch(u16::MAX).await;
+    }
+
+    #[test]
+    async fn wait_for_touch_ignores_earlier_touches(p: Peripherals) {
+        esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
+        let (mut pin, other_pin) = hil_test::common_test_pins!(p);
+        let _other_pin = Input::new(other_pin, InputConfig::default().with_pull(Pull::None));
+        let touch = Touch::new(p.TOUCH, Config::default()).unwrap();
+
+        // Leave the touch flag of the pad set and the touch interrupt pending.
+        {
+            let mut pad = touch.pad(pin.reborrow());
+            pad.listen(u16::MAX);
+            while !pad.is_interrupt_set() {}
+            pad.unlisten();
+        }
+
+        let touch = touch.into_async();
+        let mut pad = touch.pad(pin);
+
+        // No reading is below 0, so the wait must time out.
+        let result = select(pad.wait_for_touch(0), Timer::after_millis(300)).await;
+        assert!(matches!(result, Either::Second(())));
+    }
+}
 
 #[cfg(temp_sensor_driver_supported)]
 #[embedded_test::tests(default_timeout = 3)]
@@ -816,6 +994,7 @@ mod systimer {
         handler,
         time::{Duration, Instant},
         timer::{
+            Error,
             OneShotTimer,
             PeriodicTimer,
             systimer::{Alarm, SystemTimer, Unit},
@@ -1033,6 +1212,70 @@ mod systimer {
             SystemTimer::set_unit_value(Unit::Unit1, 1 << 32);
             assert!(SystemTimer::unit_value(Unit::Unit1) >= 1 << 32);
         }
+    }
+
+    #[test]
+    fn schedule_rejects_target_above_counter_limit(ctx: Context) {
+        let mut alarm0 = OneShotTimer::new(ctx.alarm0);
+
+        let ticks_per_us = SystemTimer::ticks_per_second() / 1_000_000;
+        let longest_delay = Duration::from_micros(SystemTimer::BIT_MASK / ticks_per_us);
+
+        assert_eq!(alarm0.schedule(longest_delay), Err(Error::InvalidTimeout));
+    }
+}
+
+#[cfg(etm_driver_supported)]
+#[embedded_test::tests(default_timeout = 3)]
+mod etm {
+    use esp_hal::{
+        delay::Delay,
+        etm::{Channel, Event, Task},
+        gpio::{
+            Input,
+            InputConfig,
+            etm::{Channels, OutputConfig},
+        },
+        peripherals::Peripherals,
+        timer::{OneShotTimer, systimer::SystemTimer},
+    };
+    use hil_test::assert;
+
+    #[init]
+    fn init() -> Peripherals {
+        esp_hal::init(esp_hal::Config::default())
+    }
+
+    // ETM_CH49 is in the second group of channel enable registers.
+    #[test]
+    fn channel_connects_event_to_task(p: Peripherals) {
+        hil_test::init_logger!(p);
+        let (output_pin, input_pin) = hil_test::common_test_pins!(p);
+        let input = Input::new(input_pin, InputConfig::default());
+        let gpio_etm = Channels::new(p.GPIO_SD);
+        let _task = gpio_etm
+            .channel0_task
+            .set(output_pin, OutputConfig::default());
+        let systimer = SystemTimer::new(p.SYSTIMER);
+        let mut alarm = OneShotTimer::new(systimer.alarm0);
+
+        let mut channel = Channel::new(p.ETM_CH49);
+        channel.set_event(Event::SYSTIMER_EVT_CNT_CMP0);
+        // SAFETY: The task drives a pin that only this test uses.
+        unsafe { channel.set_task(Task::GPIO_TASK_CH0_SET) };
+
+        alarm.delay_micros(100);
+        Delay::new().delay_micros(10);
+        assert!(input.is_low(), "a disabled channel triggered its task");
+
+        channel.enable();
+        assert!(channel.is_enabled());
+        alarm.delay_micros(100);
+        Delay::new().delay_micros(10);
+        assert!(input.is_high(), "the channel did not trigger its task");
+
+        channel.disable();
+        assert!(!channel.is_enabled());
     }
 }
 
@@ -1398,6 +1641,21 @@ mod lp_timekeeping {
             "RTC only advanced by {:?}",
             rtc_duration
         );
+
+        // Each gap spans several RTC ticks on every chip, so each read must be newer than the
+        // previous one. The varying gap moves the read across the slow-clock period.
+        let mut seed = 1u32;
+        let mut previous = rtc.time_since_power_up();
+        for _ in 0..2000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let gap = Duration::from_micros(50 + (seed >> 28) as u64);
+            let start = Instant::now();
+            while start.elapsed() < gap {}
+
+            let now = rtc.time_since_power_up();
+            assert!(now > previous, "stale RTC read: {:?}", now);
+            previous = now;
+        }
     }
 }
 

@@ -1,3 +1,8 @@
+use core::{
+    iter::{FusedIterator, Peekable},
+    ops::ControlFlow,
+};
+
 #[cfg(place_rmt_driver_in_ram)]
 use procmacros::ram;
 
@@ -24,15 +29,115 @@ pub(super) struct RmtWriter {
     state: WriterState,
 }
 
-// Copies `src` into the channel RAM ring, starting at `start` and wrapping at `memsize`.
-#[inline(always)]
-unsafe fn copy_to_ring(ram: *mut PulseCode, memsize: usize, start: usize, src: &[PulseCode]) {
-    let first = (memsize - start).min(src.len());
-    for (i, code) in src[..first].iter().enumerate() {
-        unsafe { ram.add(start + i).write_volatile(*code) };
+// The data of a transmission: a slice, or the codes of an iterator.
+pub(super) trait CodeSource {
+    // Removes the next code.
+    fn pop(&mut self) -> Option<PulseCode>;
+
+    // Removes up to `max_count` codes and writes them to the channel RAM ring, starting at
+    // `start` and wrapping at `memsize`. Stops after a code with a zero length. Returns the number
+    // of codes and whether the last one has a zero length.
+    //
+    // Safety: `ram` is the start of `memsize` codes of channel RAM, `start < memsize` and
+    // `max_count <= memsize`.
+    unsafe fn pop_to_ring(
+        &mut self,
+        ram: *mut PulseCode,
+        memsize: usize,
+        start: usize,
+        max_count: usize,
+    ) -> (usize, bool);
+
+    // Returns whether no code is left.
+    fn is_exhausted(&mut self) -> bool;
+}
+
+impl CodeSource for &[PulseCode] {
+    #[inline(always)]
+    fn pop(&mut self) -> Option<PulseCode> {
+        self.split_off_first().copied()
     }
-    for (i, code) in src[first..].iter().enumerate() {
-        unsafe { ram.add(i).write_volatile(*code) };
+
+    #[inline(always)]
+    unsafe fn pop_to_ring(
+        &mut self,
+        ram: *mut PulseCode,
+        memsize: usize,
+        start: usize,
+        max_count: usize,
+    ) -> (usize, bool) {
+        let mut count = self.len().min(max_count);
+        let end = self[..count].iter().position(|code| code.is_end_marker());
+        if let Some(index) = end {
+            count = index + 1;
+        }
+
+        // The panic can never trigger since count <= self.len()!
+        let src = self.split_off(..count).unwrap();
+        let first = (memsize - start).min(count);
+        for (i, code) in src[..first].iter().enumerate() {
+            unsafe { ram.add(start + i).write_volatile(*code) };
+        }
+        for (i, code) in src[first..].iter().enumerate() {
+            unsafe { ram.add(i).write_volatile(*code) };
+        }
+
+        (count, end.is_some())
+    }
+
+    #[inline(always)]
+    fn is_exhausted(&mut self) -> bool {
+        self.is_empty()
+    }
+}
+
+// `Peekable` tells whether the iterator has ended before the hardware reaches the end marker. A
+// fused iterator does not resume after its end.
+impl<I: FusedIterator<Item = PulseCode>> CodeSource for Peekable<I> {
+    #[inline(always)]
+    fn pop(&mut self) -> Option<PulseCode> {
+        self.next()
+    }
+
+    #[inline(always)]
+    unsafe fn pop_to_ring(
+        &mut self,
+        ram: *mut PulseCode,
+        memsize: usize,
+        start: usize,
+        max_count: usize,
+    ) -> (usize, bool) {
+        if max_count == 0 {
+            return (0, false);
+        }
+
+        // `try_fold` instead of `next`: nested iterators such as `flat_map` then run as nested
+        // loops, which is much faster than resuming them for each code.
+        let flow = self.try_fold((0, start), |(count, position), code| {
+            unsafe { ram.add(position).write_volatile(code) };
+            let count = count + 1;
+            let position = if position + 1 == memsize {
+                0
+            } else {
+                position + 1
+            };
+            if code.is_end_marker() {
+                ControlFlow::Break((count, true))
+            } else if count == max_count {
+                ControlFlow::Break((count, false))
+            } else {
+                ControlFlow::Continue((count, position))
+            }
+        });
+        match flow {
+            ControlFlow::Break(result) => result,
+            ControlFlow::Continue((count, _)) => (count, false),
+        }
+    }
+
+    #[inline(always)]
+    fn is_exhausted(&mut self) -> bool {
+        self.peek().is_none()
     }
 }
 
@@ -50,7 +155,7 @@ impl RmtWriter {
         self.state
     }
 
-    // Copies codes from `data` to the channel RAM and advances `data`.
+    // Copies codes from `data` to the channel RAM and removes them from `data`.
     //
     // An end marker always follows the last written code. If `initial` is set, this fills the
     // RAM except for that end marker. Otherwise, it appends half the RAM. The first new code
@@ -62,7 +167,7 @@ impl RmtWriter {
     #[cfg_attr(place_rmt_driver_in_ram, ram)]
     pub(super) fn write(
         &mut self,
-        data: &mut &[PulseCode],
+        data: &mut impl CodeSource,
         raw: DynChannelAccess<Tx>,
         initial: bool,
     ) {
@@ -76,34 +181,32 @@ impl RmtWriter {
         let memsize = raw.memsize().codes();
 
         let max_count = if initial { memsize - 1 } else { memsize / 2 };
-        let mut count = data.len().min(max_count);
-        let end = data[..count].iter().position(|code| code.is_end_marker());
-        if let Some(index) = end {
-            count = index + 1;
-        }
-
         let offset = self.offset as usize;
-        if count > 0 {
-            unsafe {
-                copy_to_ring(ram, memsize, (offset + 1) % memsize, &data[1..count]);
-                ram.add((offset + count) % memsize)
+
+        let (count, ended) = match data.pop() {
+            None => (0, false),
+            Some(first) => unsafe {
+                let (rest, ended) = if first.is_end_marker() {
+                    (0, true)
+                } else {
+                    data.pop_to_ring(ram, memsize, (offset + 1) % memsize, max_count - 1)
+                };
+                ram.add((offset + 1 + rest) % memsize)
                     .write_volatile(PulseCode::end_marker());
-                ram.add(offset).write_volatile(data[0]);
-            }
-        }
+                ram.add(offset).write_volatile(first);
+                (1 + rest, ended)
+            },
+        };
 
         let new_offset = (offset + count) % memsize;
         self.offset = new_offset as u16;
 
-        // The panic can never trigger since count <= data.len()!
-        data.split_off(..count).unwrap();
-
-        if end.is_some() || data.is_empty() {
+        if ended || data.is_exhausted() {
             self.state = WriterState::Done;
 
             // The hardware stops at the last copied code if it ends the data, otherwise at the
             // driver's end marker. After the stop, its read position is one code further.
-            let stop = if end.is_some() {
+            let stop = if ended {
                 (new_offset + memsize - 1) % memsize
             } else {
                 new_offset

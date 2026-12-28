@@ -22,6 +22,8 @@ has_crc_le  = true
 has_crc_be  = true
 has_md5_bsd = true
 
+bootloader_offset = 0x0
+
 [device.soc]
 cpu_has_csr_pc = true
 cpu_mcause_mask = 0x1f

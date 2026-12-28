@@ -427,7 +427,7 @@ mod interrupt_executor {
     }
 }
 
-#[cfg(any(soc_has_spi3, soc_has_i2s0))]
+#[cfg(all(spi_master_supports_dma, any(soc_has_spi3, i2s_driver_supported)))]
 #[embedded_test::tests(default_timeout = 3, executor = hil_test::Executor::new())]
 mod interrupt_spi_dma {
     use embassy_time::{Duration, Instant, Timer};
@@ -627,7 +627,13 @@ mod interrupt_spi_dma {
                     .with_mode(Mode::_0);
 
                 #[cfg(soc_clock_node_spi_function_clock_is_configurable)]
-                let config = config.with_clock_source(esp_hal::spi::master::ClockSource::Xtal);
+                let config = config.with_clock_source(cfg_select! {
+                    any(esp32p4, esp32s31) => esp_hal::spi::master::ClockSource::new(
+                        esp_hal::clock::ll::SpiFunctionClockSclk::Xtal,
+                        0,
+                    ),
+                    _ => esp_hal::spi::master::ClockSource::Xtal,
+                });
 
                 config
             })

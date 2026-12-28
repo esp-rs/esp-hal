@@ -14,6 +14,7 @@
 //! - ESP32-C6:  GPIO16 / GPIO17
 //! - ESP32-C61: GPIO3  / GPIO2
 //! - ESP32-H2:  GPIO24 / GPIO23
+//! - ESP32-H21: GPIO16 / GPIO15
 //! - ESP32-P4:  GPIO6  / GPIO5
 //! - ESP32-S2:  GPIO43 / GPIO44
 //! - ESP32-S3:  GPIO43 / GPIO44
@@ -51,7 +52,13 @@ fn main() -> ! {
 
     // This example drives the default UART0 pins, so it logs on USB-Serial-JTAG. The ESP32, C2 and
     // S2 don't have one and print nothing.
-    #[cfg(not(any(feature = "esp32", feature = "esp32c2", feature = "esp32s2")))]
+    // TODO: log on the ESP32-H21 too, once its USB-Serial-JTAG is supported.
+    #[cfg(not(any(
+        feature = "esp32",
+        feature = "esp32c2",
+        feature = "esp32h21",
+        feature = "esp32s2"
+    )))]
     esp_log::init_usb!(peripherals);
 
     let (tx_pin, rx_pin) = cfg_select! {
@@ -62,6 +69,7 @@ fn main() -> ! {
         feature = "esp32c6" => (peripherals.GPIO16, peripherals.GPIO17),
         feature = "esp32c61" => (peripherals.GPIO3, peripherals.GPIO2),
         feature = "esp32h2" => (peripherals.GPIO24, peripherals.GPIO23),
+        feature = "esp32h21" => (peripherals.GPIO16, peripherals.GPIO15),
         feature = "esp32h4" => (peripherals.GPIO24, peripherals.GPIO23),
         feature = "esp32p4" => (peripherals.GPIO6, peripherals.GPIO5),
         feature = "esp32s31" => (peripherals.GPIO3, peripherals.GPIO2),
