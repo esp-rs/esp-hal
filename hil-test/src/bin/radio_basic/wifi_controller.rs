@@ -30,6 +30,29 @@ mod tests {
         let _controller = esp_radio::wifi::WifiController::new(p.WIFI, Default::default()).unwrap();
     }
 
+    #[test]
+    async fn unused_tx_token_releases_buffer(p: Peripherals) {
+        use esp_radio::wifi::{Config, ControllerConfig, Interface, WifiController};
+
+        hil_test::init_logger!(p);
+        let timg0 = TimerGroup::new(p.TIMG0);
+        esp_rtos::start(timg0.timer0);
+
+        let config = ControllerConfig::default()
+            .with_initial_config(Config::AccessPoint(Default::default()));
+        let _controller = WifiController::new(p.WIFI, config).unwrap();
+        let mut ap = Interface::access_point();
+        let token = loop {
+            if let Some(token) = ap.transmit() {
+                break token;
+            }
+            Timer::after(Duration::from_millis(1)).await;
+        };
+        assert!(ap.transmit().is_none());
+        drop(token);
+        assert!(ap.transmit().is_some());
+    }
+
     // If this turns out to be too flaky or time-consuming,
     // we should consider converting this into a qa-test.
     #[test]

@@ -108,7 +108,7 @@ use esp_hal::system::Cpu;
 use esp_hal::time::{Duration, Instant};
 use esp_sync::NonReentrantMutex;
 use event::EVENT_CHANNEL;
-use portable_atomic::{AtomicU8, AtomicUsize, Ordering};
+use portable_atomic::{AtomicU8, Ordering};
 use procmacros::BuilderLite;
 
 #[cfg(wifi_softap_support)]
@@ -1075,8 +1075,6 @@ impl TryFrom<&[u8]> for Password {
     }
 }
 
-static TX_QUEUE_SIZE: AtomicUsize = AtomicUsize::new(0);
-
 /// A receive packet queue.
 ///
 /// This struct is to encapsulate the queue AND the waker, so waking the waker
@@ -1419,134 +1417,8 @@ unsafe extern "C" fn recv_cb_ap(
     }
 }
 
-pub(crate) static WIFI_TX_INFLIGHT: AtomicUsize = AtomicUsize::new(0);
-
-fn decrement_inflight_counter() {
-    unwrap!(
-        WIFI_TX_INFLIGHT.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |x| {
-            Some(x.saturating_sub(1))
-        })
-    );
-}
-
-#[cold]
-#[inline(never)]
-fn release_inflight_slot() {
-    decrement_inflight_counter();
-    // Without a frame in flight, no TX done callback wakes the network stack.
-    if WIFI_TX_INFLIGHT.load(Ordering::SeqCst) == 0 {
-        TRANSMIT_WAKER.wake();
-    }
-}
-
 #[cfg(wifi_tx_retry)]
-mod tx_retry {
-    use alloc::boxed::Box;
-
-    use portable_atomic::AtomicBool;
-
-    use super::*;
-
-    /// A frame that `esp_wifi_internal_tx` refused because the driver had no free memory.
-    pub(super) struct PendingTxFrame {
-        mode: InterfaceType,
-        len: usize,
-        data: Option<Box<[u8; MTU]>>,
-    }
-
-    impl PendingTxFrame {
-        pub(super) const fn new() -> Self {
-            Self {
-                mode: InterfaceType::Station,
-                len: 0,
-                data: None,
-            }
-        }
-    }
-
-    pub(super) fn init() -> Result<(), WifiError> {
-        state::locked(|state| {
-            let slot = &mut state.pending_tx.data;
-            if slot.is_none() {
-                let mut buf = Vec::new();
-                buf.try_reserve_exact(MTU)
-                    .map_err(|_| WifiError::OutOfMemory)?;
-                buf.resize(MTU, 0);
-                *slot = buf.try_into().ok();
-            }
-            Ok(())
-        })
-    }
-
-    // True while a refused frame waits in `State::pending_tx`. Only code under `state::locked`
-    // writes it. The driver gets TX memory back when a transmission ends. While a frame waits, the
-    // TX path accepts no new frames, so the network stack keeps its data.
-    static PENDING: AtomicBool = AtomicBool::new(false);
-
-    /// Sends a frame. If the driver has no free memory, keeps the frame in `pending`.
-    ///
-    /// The caller must hold the `state::locked` lock.
-    pub(super) fn send_frame(pending: &mut PendingTxFrame, mode: InterfaceType, data: &mut [u8]) {
-        if send_data_locked(mode, data) {
-            return;
-        }
-
-        if !PENDING.load(Ordering::Relaxed)
-            && let Some(buf) = pending.data.as_deref_mut()
-            && let Some(dst) = buf.get_mut(..data.len())
-        {
-            pending.mode = mode;
-            pending.len = data.len();
-            dst.copy_from_slice(data);
-            PENDING.store(true, Ordering::Relaxed);
-        } else {
-            warn!("Dropping a TX frame, the driver has no free memory");
-        }
-
-        release_inflight_slot();
-    }
-
-    /// Sends the pending frame again. Returns `true` if no frame is pending after the call.
-    #[inline]
-    pub(super) fn send_pending_frame() -> bool {
-        if !PENDING.load(Ordering::Relaxed) {
-            return true;
-        }
-
-        try_send_pending_frame()
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn try_send_pending_frame() -> bool {
-        state::locked(|state| {
-            if !PENDING.load(Ordering::Relaxed) {
-                return true;
-            }
-
-            let frame = &mut state.pending_tx;
-            let Some(buf) = frame.data.as_deref_mut() else {
-                PENDING.store(false, Ordering::Relaxed);
-                return true;
-            };
-
-            WIFI_TX_INFLIGHT.fetch_add(1, Ordering::SeqCst);
-            if send_data_locked(frame.mode, &mut buf[..frame.len.min(MTU)]) {
-                PENDING.store(false, Ordering::Relaxed);
-                true
-            } else {
-                release_inflight_slot();
-                false
-            }
-        })
-    }
-
-    /// The caller must hold the `state::locked` lock.
-    pub(super) fn deinit(pending: &mut PendingTxFrame) {
-        PENDING.store(false, Ordering::Relaxed);
-        pending.data = None;
-    }
-}
+mod tx_retry;
 
 #[ram]
 unsafe extern "C" fn esp_wifi_tx_done_cb(
@@ -1557,9 +1429,10 @@ unsafe extern "C" fn esp_wifi_tx_done_cb(
 ) {
     trace!("esp_wifi_tx_done_cb");
 
-    decrement_inflight_counter();
-
-    TRANSMIT_WAKER.wake();
+    cfg_select! {
+        wifi_tx_retry => tx_retry::notify(),
+        _ => wake_transmit(),
+    }
 }
 
 pub(crate) fn wifi_start_scan(
@@ -1700,38 +1573,25 @@ impl InterfaceType {
         }
     }
 
-    fn can_send(&self) -> bool {
-        #[cfg(wifi_tx_retry)]
-        if !tx_retry::send_pending_frame() {
-            return false;
-        }
-
-        WIFI_TX_INFLIGHT.load(Ordering::SeqCst) < TX_QUEUE_SIZE.load(Ordering::Relaxed)
-    }
-
-    fn increase_in_flight_counter(&self) {
-        WIFI_TX_INFLIGHT.fetch_add(1, Ordering::SeqCst);
-    }
-
     fn tx_token(&self) -> Option<WifiTxToken> {
-        if !self.can_send() {
-            // TODO: perhaps we can use a counting semaphore with a short blocking timeout
-            crate::preempt::yield_task();
+        if self.link_state() != LinkState::Up {
+            return None;
         }
-
-        if self.can_send() {
-            // even checking for !Uninitialized would be enough to not crash
-            if self.link_state() == LinkState::Up {
-                return Some(WifiTxToken { mode: *self });
-            }
-        }
-
-        None
+        Some(WifiTxToken {
+            mode: *self,
+            #[cfg(wifi_tx_retry)]
+            reservation: tx_retry::Reservation::take()?,
+        })
     }
 
     fn rx_token(&self) -> Option<(WifiRxToken, WifiTxToken)> {
         let is_empty = self.data_queue_rx().with(|q| q.is_empty());
-        if is_empty || !self.can_send() {
+        // A refused frame may be the last packet the stack wants to send.
+        #[cfg(wifi_tx_retry)]
+        if is_empty {
+            tx_retry::available();
+        }
+        if is_empty {
             // TODO: use an OS queue with a short timeout
             crate::preempt::yield_task();
         }
@@ -1754,7 +1614,11 @@ impl InterfaceType {
     }
 
     fn register_transmit_waker(&self, waker: &core::task::Waker) {
-        TRANSMIT_WAKER.register(waker)
+        match self {
+            InterfaceType::Station => STA_TRANSMIT_WAKER.register(waker),
+            #[cfg(wifi_softap_support)]
+            InterfaceType::AccessPoint => AP_TRANSMIT_WAKER.register(waker),
+        }
     }
 
     fn register_receive_waker(&self, waker: &core::task::Waker) {
@@ -1820,7 +1684,7 @@ pub(super) fn release(bit: u8) {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Interface {
     mode: InterfaceType,
-    xarxa_rx_buf: xarxa::RxBuf,
+    xarxa: xarxa::Buffers,
 }
 
 impl Interface {
@@ -1841,7 +1705,7 @@ impl Interface {
         if try_acquire(STA_BIT) {
             Some(Self {
                 mode: InterfaceType::Station,
-                xarxa_rx_buf: xarxa::RxBuf::EMPTY,
+                xarxa: xarxa::Buffers::EMPTY,
             })
         } else {
             None
@@ -1867,7 +1731,7 @@ impl Interface {
         if try_acquire(AP_BIT) {
             Some(Self {
                 mode: InterfaceType::AccessPoint,
-                xarxa_rx_buf: xarxa::RxBuf::EMPTY,
+                xarxa: xarxa::Buffers::EMPTY,
             })
         } else {
             None
@@ -2282,51 +2146,34 @@ impl WifiRxToken {
 /// stack impls. Once we are ready to stabilize these, we can remove the doc hidden cfg.
 pub struct WifiTxToken {
     mode: InterfaceType,
+    #[cfg(wifi_tx_retry)]
+    reservation: tx_retry::Reservation,
 }
 
 impl WifiTxToken {
-    /// Consumes the TX token and applies the callback function to the received
-    /// data buffer.
+    /// Fills the reserved buffer and submits it to the Wi-Fi driver.
     pub fn consume_token<R, F>(self, len: usize, f: F) -> R
     where
         F: FnOnce(&mut [u8]) -> R,
     {
-        self.mode.increase_in_flight_counter();
-
-        let mut buffer: [u8; MTU] = [0u8; MTU];
-        let buffer = &mut buffer[..len];
-
-        let res = f(buffer);
-
-        esp_wifi_send_data(self.mode, buffer);
-
-        res
+        cfg_select! {
+            wifi_tx_retry => self.reservation.consume(self.mode, len, f),
+            _ => {
+                let mut buffer = [0u8; MTU];
+                let data = &mut buffer[..len];
+                let result = f(data);
+                state::locked(|_| send_data_locked(self.mode, data));
+                result
+            }
+        }
     }
 }
 
-// FIXME data here has to be &mut because of `esp_wifi_internal_tx` signature,
-// requiring a *mut ptr to the buffer Casting const to mut is instant UB, even
-// though in reality `esp_wifi_internal_tx` copies the buffer into its own
-// memory and does not modify
-fn esp_wifi_send_data(mode: InterfaceType, data: &mut [u8]) {
-    state::locked(|_state| {
-        cfg_select! {
-            wifi_tx_retry => tx_retry::send_frame(&mut _state.pending_tx, mode, data),
-            _ => {
-                send_data_locked(mode, data);
-            }
-        }
-    })
-}
-
-/// Returns `false` if the driver refused the frame because it has no free memory. The frame then
-/// keeps its in-flight slot.
-///
+/// Returns `false` if the frame needs a retry.
 /// The caller must hold the `state::locked` lock.
 fn send_data_locked(mode: InterfaceType, data: &mut [u8]) -> bool {
     // `esp_wifi_internal_tx` will crash if wifi is uninitialized or de-inited
     if mode.link_state() != LinkState::Up {
-        release_inflight_slot();
         return true;
     }
 
@@ -2348,7 +2195,6 @@ fn send_data_locked(mode: InterfaceType, data: &mut [u8]) -> bool {
     }
 
     warn!("esp_wifi_internal_tx returned error: {}", res);
-    release_inflight_slot();
     true
 }
 
@@ -2373,9 +2219,16 @@ macro_rules! esp_wifi_result {
 }
 pub(crate) use esp_wifi_result;
 
-// We can get away with a single tx waker because the transmit queue is shared
-// between interfaces.
-static TRANSMIT_WAKER: AtomicWaker = AtomicWaker::new();
+static STA_TRANSMIT_WAKER: AtomicWaker = AtomicWaker::new();
+#[cfg(wifi_softap_support)]
+static AP_TRANSMIT_WAKER: AtomicWaker = AtomicWaker::new();
+
+#[ram]
+fn wake_transmit() {
+    STA_TRANSMIT_WAKER.wake();
+    #[cfg(wifi_softap_support)]
+    AP_TRANSMIT_WAKER.wake();
+}
 
 static AP_LINK_STATE_WAKER: AtomicWaker = AtomicWaker::new();
 static STA_LINK_STATE_WAKER: AtomicWaker = AtomicWaker::new();
@@ -2480,27 +2333,33 @@ pub(crate) mod xarxa {
 
     use super::*;
 
-    /// The buffer from the `xarxa` stack that the next received frame is copied into.
-    ///
-    /// It is not part of the identity of the [`Interface`], so it compares equal and hashes to
-    /// nothing.
+    /// The stack's buffers are not part of the identity of the [`Interface`].
     #[derive(Debug)]
     #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-    pub(crate) struct RxBuf(Option<DriverBuf>);
-
-    impl RxBuf {
-        pub(crate) const EMPTY: Self = Self(None);
+    pub(crate) struct Buffers {
+        rx: Option<DriverBuf>,
+        // The other interface can take the shared slot after `can_transmit` returns true.
+        #[cfg(wifi_tx_retry)]
+        tx: Option<(DriverBuf, usize)>,
     }
 
-    impl PartialEq for RxBuf {
+    impl Buffers {
+        pub(crate) const EMPTY: Self = Self {
+            rx: None,
+            #[cfg(wifi_tx_retry)]
+            tx: None,
+        };
+    }
+
+    impl PartialEq for Buffers {
         fn eq(&self, _other: &Self) -> bool {
             true
         }
     }
 
-    impl Eq for RxBuf {}
+    impl Eq for Buffers {}
 
-    impl Hash for RxBuf {
+    impl Hash for Buffers {
         fn hash<H: Hasher>(&self, _state: &mut H) {}
     }
 
@@ -2533,7 +2392,7 @@ pub(crate) mod xarxa {
         fn rx_wanted(&mut self) -> RxWanted {
             // Frames wait in the receive queue, so one buffer to copy the next frame into is
             // enough.
-            let starved = self.xarxa_rx_buf.0.is_none();
+            let starved = self.xarxa.rx.is_none();
             RxWanted {
                 count: starved as usize,
                 starved,
@@ -2541,12 +2400,15 @@ pub(crate) mod xarxa {
         }
 
         fn rx_give(&mut self, buf: DriverBuf) {
-            self.xarxa_rx_buf.0 = Some(buf);
+            self.xarxa.rx = Some(buf);
         }
 
         fn receive(&mut self) -> Option<DriverBuf> {
+            #[cfg(wifi_tx_retry)]
+            self.can_transmit();
+
             // Without a buffer, the frame stays in the queue until the stack gives one.
-            let buffer = self.xarxa_rx_buf.0.as_mut()?;
+            let buffer = self.xarxa.rx.as_mut()?;
 
             // We handle the received data outside of the lock because PacketBuffer::drop must
             // not be called in a critical section. Dropping a PacketBuffer calls
@@ -2570,21 +2432,43 @@ pub(crate) mod xarxa {
             buffer.set_len(data.len());
             buffer.copy_from_slice(data);
 
-            self.xarxa_rx_buf.0.take()
+            self.xarxa.rx.take()
         }
 
         fn can_transmit(&mut self) -> bool {
-            self.mode.can_send() && self.mode.link_state() == super::LinkState::Up
+            #[cfg(wifi_tx_retry)]
+            {
+                if let Some((buffer, generation)) = &mut self.xarxa.tx {
+                    if tx_retry::send_external(self.mode, buffer, Some(*generation)).is_some() {
+                        return false;
+                    }
+                    self.xarxa.tx = None;
+                }
+                if !tx_retry::available() {
+                    return false;
+                }
+            }
+            self.mode.link_state() == super::LinkState::Up
         }
 
         fn transmit(&mut self, mut buffer: DriverBuf) -> Result<(), DriverBuf> {
-            if !self.can_transmit() {
+            if buffer.len() > MTU {
                 return Err(buffer);
             }
-
-            self.mode.increase_in_flight_counter();
-            esp_wifi_send_data(self.mode, &mut buffer);
-
+            cfg_select! {
+                wifi_tx_retry => {
+                    if self.xarxa.tx.is_some() {
+                        return Err(buffer);
+                    }
+                    if let Some(generation) = tx_retry::send_external(self.mode, &mut buffer, None)
+                    {
+                        self.xarxa.tx = Some((buffer, generation));
+                    }
+                }
+                _ => {
+                    state::locked(|_| send_data_locked(self.mode, &mut buffer));
+                }
+            }
             Ok(())
         }
     }
@@ -2773,11 +2657,7 @@ pub struct ControllerConfig {
     /// longer than [`Self::dynamic_rx_buf_num`] gains nothing.
     #[builder_lite(unstable)]
     rx_queue_size: usize,
-    /// Maximum number of TX frames in flight.
-    ///
-    /// Each frame in flight holds a driver TX buffer. Keep this at or below
-    /// [`Self::dynamic_tx_buf_num`] (or [`Self::static_tx_buf_num`] with static TX buffers),
-    /// otherwise the driver refuses frames and they are dropped.
+    /// Retained for compatibility. The Wi-Fi driver controls the TX buffer limit.
     #[builder_lite(unstable)]
     tx_queue_size: usize,
 
@@ -2941,14 +2821,6 @@ impl ControllerConfig {
                 "RX BA window size should not be larger than twice the number of static RX buffers."
             );
         }
-        let tx_buf_num = if crate::sys::include::CONFIG_ESP_WIFI_TX_BUFFER_TYPE == 0 {
-            self.static_tx_buf_num as usize
-        } else {
-            self.dynamic_tx_buf_num as usize
-        };
-        if self.tx_queue_size > tx_buf_num {
-            warn!("TX queue size should not exceed the number of TX buffers.");
-        }
         if self.espnow_max_encrypt_num > TOTAL_HW_ENCRYPT_KEYS {
             warn!("ESP-NOW max encrypted peers should be at most the number of hardware keys.");
         }
@@ -2979,7 +2851,10 @@ impl Drop for WifiRefGuard {
                 set_access_point_state(WifiAccessPointState::Uninitialized);
                 set_station_state(WifiStationState::Uninitialized);
                 #[cfg(wifi_tx_retry)]
-                tx_retry::deinit(&mut _state.pending_tx);
+                {
+                    _state.tx = None;
+                    _state.tx_generation = _state.tx_generation.wrapping_add(1);
+                }
 
                 esp_hal::if_unstable_hal! {
                     sleep::release_wake_source();
@@ -3131,11 +3006,11 @@ impl<'d> WifiController<'d> {
             DATA_QUEUE_RX_AP.with(|queue| queue.change_capacity(config.rx_queue_size))?;
             DATA_QUEUE_RX_STA.with(|queue| queue.change_capacity(config.rx_queue_size))?;
             #[cfg(wifi_tx_retry)]
-            tx_retry::init()?;
-
-            TX_QUEUE_SIZE.store(config.tx_queue_size, Ordering::Relaxed);
+            let tx = tx_retry::Queue::new()?;
 
             crate::wifi::wifi_init(device)?;
+            #[cfg(wifi_tx_retry)]
+            state::locked(|state| state.tx = Some(tx));
 
             esp_hal::if_unstable_hal! {
                 sleep::claim_wake_source();
