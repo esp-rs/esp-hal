@@ -438,6 +438,7 @@ register_block = "apb_saradc"
 # A range change takes up to 1.2 ms to settle.
 min_stabilization_time_us = 1500
 [device.lp_timer]
+support_status = { status = "partial", issue = 7180 }
 
 ## Radio
 [device.bt]

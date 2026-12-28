@@ -359,6 +359,7 @@ instances = {
 }
 
 [device.lp_timer]
+support_status = { status = "partial", issue = 7180 }
 
 [device.sdm]
 support_status = { status = "partial", issue = 7132 }

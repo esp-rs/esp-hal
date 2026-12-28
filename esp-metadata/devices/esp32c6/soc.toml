@@ -439,6 +439,7 @@ channel_count = 50
 [device.io_mux]
 support_status = { status = "partial", issue = 6758 }
 [device.bod]
+support_status = { status = "partial", issue = 7179 }
 [device.temp_sensor]
 support_status = { status = "partial", issue = 6778 }
 register_block = "apb_saradc"
@@ -447,6 +448,7 @@ support_status = { status = "partial", issue = 6777 }
 [device.ulp_riscv]
 support_status = { status = "partial", issue = 6784 }
 [device.lp_timer]
+support_status = { status = "partial", issue = 7180 }
 
 ## Radio
 [device.wifi]

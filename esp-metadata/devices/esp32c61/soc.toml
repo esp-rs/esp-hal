@@ -227,6 +227,7 @@ support_status = { status = "not_supported", issue = 5419 }
 channel_count = 50
 
 [device.lp_timer]
+support_status = { status = "partial", issue = 7180 }
 
 [device.sleep]
 support_status = { status = "partial", issue = 6743 }

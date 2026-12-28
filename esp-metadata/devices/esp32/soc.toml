@@ -420,6 +420,7 @@ extmem_origin = 0x3F800000
 [device.temp_sensor]
 support_status = "not_supported"
 [device.lp_timer]
+support_status = { status = "partial", issue = 7180 }
 
 [device.ulp_fsm]
 support_status = { status = "not_supported", issue = 376 }
