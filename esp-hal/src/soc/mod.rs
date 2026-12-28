@@ -244,21 +244,18 @@ pub(crate) fn addr_in_range(addr: usize, range: Range<usize>) -> bool {
 
 // With code in PSRAM, `.init.rust` stays in flash, outside the link check on `.init`: `hal_main`
 // calls `.text` after the copy.
-#[cfg(feature = "rt")]
-#[cfg(riscv)]
-#[unsafe(export_name = "hal_main")]
+#[cfg(all(feature = "rt", code_in_psram))]
+#[unsafe(no_mangle)]
 #[unsafe(link_section = ".init.rust")]
 fn hal_main(a0: usize, a1: usize, a2: usize) -> ! {
-    #[cfg(code_in_psram)]
     crate::psram::code_in_psram::start();
     start_main(a0, a1, a2)
 }
 
 /// With code in PSRAM, this is the first function that runs from PSRAM.
 #[cfg(feature = "rt")]
-#[cfg_attr(xtensa, unsafe(export_name = "hal_main"))]
+#[cfg_attr(not(code_in_psram), unsafe(export_name = "hal_main"))]
 #[cfg_attr(code_in_psram, inline(never))]
-#[cfg_attr(all(riscv, not(code_in_psram)), inline(always))]
 fn start_main(#[cfg(riscv)] a0: usize, #[cfg(riscv)] a1: usize, #[cfg(riscv)] a2: usize) -> ! {
     #[cfg(code_in_psram)]
     {
