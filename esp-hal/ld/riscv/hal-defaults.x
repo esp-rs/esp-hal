@@ -14,6 +14,9 @@ PROVIDE(abort = _default_abort);
   _pre_init_trap defaults to _default_abort. Note that _pre_init_trap must be 4-byte aligned */
 PROVIDE(_pre_init_trap = _default_abort);
 
+/* With full LTO the weak assembly definition and the HAL hook share one assembler input. */
+__pre_init = __esp_hal_pre_init;
+
 /* Default trap entry point. If not _start_trap symbol is provided, then _start_trap maps to
    _default_start_trap, which saves caller saved registers, calls _start_trap_rust, restores
    caller saved registers and then returns. Note that _start_trap must be 4-byte aligned */
@@ -57,6 +60,12 @@ PROVIDE(_max_hart_id = 0);
 /* alias bss start + end as expected by riscv-rt */
 __sbss = _bss_start;
 __ebss = _bss_end;
+
+/* Empty ranges on chips without RTC fast RAM. */
+PROVIDE(_rtc_fast_bss_start = _bss_start);
+PROVIDE(_rtc_fast_bss_end = _bss_start);
+PROVIDE(_rtc_fast_persistent_start = _bss_start);
+PROVIDE(_rtc_fast_persistent_end = _bss_start);
 
 PROVIDE(interrupt1 = DefaultHandler);
 PROVIDE(interrupt2 = DefaultHandler);

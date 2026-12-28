@@ -249,7 +249,6 @@ pub(crate) fn addr_in_range(addr: usize, range: Range<usize>) -> bool {
 #[unsafe(export_name = "hal_main")]
 #[unsafe(link_section = ".init.rust")]
 fn hal_main(a0: usize, a1: usize, a2: usize) -> ! {
-    unsafe { setup_stack_guard() };
     #[cfg(code_in_psram)]
     crate::psram::code_in_psram::start();
     start_main(a0, a1, a2)
@@ -493,23 +492,71 @@ unsafe extern "C" {
 
 #[cfg(all(feature = "rt", riscv))]
 #[unsafe(naked)]
-#[cfg_attr(code_in_psram, unsafe(link_section = ".init"))]
-unsafe extern "C" fn setup_stack_guard() {
-    // `-Z stack-protector=all` instruments every normal function. This store is what plants the
-    // canary, so a prologue would snapshot the old word and the epilogue would report corruption.
-    // Until rustc 1.102 the helper was inlined into `hal_main` (`-> !`), and LLVM deleted that
-    // unreachable check. 1.102 leaves the helper as its own function, so the check runs. Naked
-    // code has no prologue. Xtensa does the same store in `__pre_init`.
+#[unsafe(link_section = ".init")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __esp_hal_pre_init() {
+    // A stack-protected prologue would save the old canary and fail on return.
     core::arch::naked_asm!(
         "
         la   t0, {guard}
         li   t1, {value}
         sw   t1, 0(t0)
-        ret
+        tail {init}
         ",
         guard = sym __stack_chk_guard,
         value = const esp_config::esp_config_int!(u32, "ESP_HAL_CONFIG_STACK_GUARD_VALUE"),
+        init = sym init_ram,
     );
+}
+
+// Before ordinary .bss and .data, this code can only use the stack, linker symbols and ROM.
+#[cfg(all(feature = "rt", riscv))]
+#[unsafe(link_section = ".init")]
+unsafe extern "C" fn init_ram() {
+    unsafe extern "C" {
+        static _dram2_uninit_bss_start: u8;
+        static _dram2_uninit_bss_end: u8;
+        static _rtc_fast_bss_start: u8;
+        static _rtc_fast_bss_end: u8;
+        static _rtc_fast_persistent_start: u8;
+        static _rtc_fast_persistent_end: u8;
+    }
+
+    #[inline(always)]
+    unsafe fn zero(start: *const u8, end: *const u8) {
+        // The linker pads each range to a whole word, but the end symbol can precede the padding.
+        let mut addr = start as usize;
+        while addr < end as usize {
+            unsafe { crate::private::panic_free::store_word(addr as *mut u32, 0) };
+            addr = addr.wrapping_add(4);
+        }
+    }
+
+    unsafe {
+        zero(
+            &raw const _dram2_uninit_bss_start,
+            &raw const _dram2_uninit_bss_end,
+        );
+        zero(&raw const _rtc_fast_bss_start, &raw const _rtc_fast_bss_end);
+        if &raw const _rtc_fast_persistent_start < &raw const _rtc_fast_persistent_end
+            && crate::rom::rtc_get_reset_reason(0)
+                == crate::rtc_cntl::SocResetReason::ChipPowerOn as u32
+        {
+            zero(
+                &raw const _rtc_fast_persistent_start,
+                &raw const _rtc_fast_persistent_end,
+            );
+        }
+    }
+
+    #[cfg(esp32p4)]
+    unsafe {
+        unsafe extern "C" {
+            static _uncached_bss_start: u8;
+            static _uncached_bss_end: u8;
+        }
+        zero(&raw const _uncached_bss_start, &raw const _uncached_bss_end);
+    }
 }
 
 #[cfg(all(init_stack_ptr_range_check, feature = "rt"))]
