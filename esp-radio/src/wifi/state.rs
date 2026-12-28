@@ -1,3 +1,5 @@
+#[cfg(wifi_tx_retry)]
+use core::num::NonZeroU32;
 use core::{cell::UnsafeCell, sync::atomic::Ordering};
 
 use embassy_sync::lazy_lock::LazyLock;
@@ -119,7 +121,7 @@ pub(crate) struct State {
     pub(super) tx: Option<super::tx_retry::Queue>,
     // A token can outlive the controller that issued it.
     #[cfg(wifi_tx_retry)]
-    pub(super) tx_generation: usize,
+    pub(super) tx_generation: NonZeroU32,
 }
 
 struct StateCell(UnsafeCell<State>);
@@ -133,7 +135,7 @@ static STATE: StateCell = StateCell(UnsafeCell::new(State {
     #[cfg(wifi_tx_retry)]
     tx: None,
     #[cfg(wifi_tx_retry)]
-    tx_generation: 0,
+    tx_generation: NonZeroU32::MIN,
 }));
 
 #[inline(never)]

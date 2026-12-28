@@ -93,6 +93,8 @@ an individual TWT can significantly lower power consumption, even at high transm
 )]
 
 use alloc::{borrow::ToOwned, collections::vec_deque::VecDeque, str, vec::Vec};
+#[cfg(wifi_tx_retry)]
+use core::num::NonZeroU32;
 use core::{
     fmt::{Debug, Write},
     marker::PhantomData,
@@ -2340,7 +2342,7 @@ pub(crate) mod xarxa {
         rx: Option<DriverBuf>,
         // The other interface can take the shared slot after `can_transmit` returns true.
         #[cfg(wifi_tx_retry)]
-        tx: Option<(DriverBuf, usize)>,
+        tx: Option<(DriverBuf, NonZeroU32)>,
     }
 
     impl Buffers {
@@ -2849,7 +2851,10 @@ impl Drop for WifiRefGuard {
                 #[cfg(wifi_tx_retry)]
                 {
                     _state.tx = None;
-                    _state.tx_generation = _state.tx_generation.wrapping_add(1);
+                    _state.tx_generation = _state
+                        .tx_generation
+                        .checked_add(1)
+                        .unwrap_or(NonZeroU32::MIN);
                 }
 
                 esp_hal::if_unstable_hal! {

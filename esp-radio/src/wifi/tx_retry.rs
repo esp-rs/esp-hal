@@ -1,5 +1,5 @@
 use alloc::{boxed::Box, vec::Vec};
-use core::{ffi::c_void, ptr};
+use core::{ffi::c_void, num::NonZeroU32, ptr};
 
 use esp_radio_rtos_driver::timer::TimerHandle;
 use portable_atomic::{AtomicBool, Ordering};
@@ -109,7 +109,7 @@ impl Queue {
     }
 }
 
-fn with_queue<R>(f: impl FnOnce(&mut Queue, usize) -> R) -> Option<R> {
+fn with_queue<R>(f: impl FnOnce(&mut Queue, NonZeroU32) -> R) -> Option<R> {
     let (result, wake) = state::locked(|state| {
         let queue = state.tx.as_mut()?;
         let result = f(queue, state.tx_generation);
@@ -130,8 +130,8 @@ pub(super) fn available() -> bool {
 pub(super) fn send_external(
     mode: InterfaceType,
     buffer: &mut [u8],
-    pending_generation: Option<usize>,
-) -> Option<usize> {
+    pending_generation: Option<NonZeroU32>,
+) -> Option<NonZeroU32> {
     with_queue(|queue, generation| {
         if pending_generation.is_some_and(|previous| previous != generation) {
             return None;
@@ -146,7 +146,7 @@ pub(super) fn send_external(
 
 pub(super) struct Reservation {
     data: Option<Box<[u8]>>,
-    generation: usize,
+    generation: NonZeroU32,
 }
 
 impl Reservation {
