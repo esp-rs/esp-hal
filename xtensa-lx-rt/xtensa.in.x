@@ -10,6 +10,8 @@ PROVIDE(__zero_bss = default_mem_hook);
 PROVIDE(__init_data = default_mem_hook);
 PROVIDE(__init_persistent = default_mem_hook);
 PROVIDE(__post_init = no_init_hook);
+PROVIDE(_setup_interrupts = no_init_hook);
+PROVIDE(hal_main = main);
 
 INCLUDE exception.x
 

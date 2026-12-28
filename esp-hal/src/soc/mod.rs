@@ -255,17 +255,12 @@ fn hal_main(a0: usize, a1: usize, a2: usize) -> ! {
     start_main(a0, a1, a2)
 }
 
-/// The rest of `hal_main`. With code in PSRAM, it is the first function that runs from PSRAM.
+/// With code in PSRAM, this is the first function that runs from PSRAM.
 #[cfg(feature = "rt")]
-#[cfg(riscv)]
+#[cfg_attr(xtensa, unsafe(export_name = "hal_main"))]
 #[cfg_attr(code_in_psram, inline(never))]
-#[cfg_attr(not(code_in_psram), inline(always))]
-fn start_main(a0: usize, a1: usize, a2: usize) -> ! {
-    unsafe extern "Rust" {
-        // This symbol will be provided by the user via `#[entry]`
-        fn main(a0: usize, a1: usize, a2: usize) -> !;
-    }
-
+#[cfg_attr(all(riscv, not(code_in_psram)), inline(always))]
+fn start_main(#[cfg(riscv)] a0: usize, #[cfg(riscv)] a1: usize, #[cfg(riscv)] a2: usize) -> ! {
     #[cfg(code_in_psram)]
     {
         crate::psram::code_in_psram::unmap_flash();
@@ -273,9 +268,20 @@ fn start_main(a0: usize, a1: usize, a2: usize) -> ! {
         crate::interrupt::setup_interrupts();
     }
 
-    unsafe {
-        __esp_bootloader_init();
-        main(a0, a1, a2);
+    unsafe { __esp_bootloader_init() };
+    cfg_select! {
+        riscv => {
+            unsafe extern "Rust" {
+                fn main(a0: usize, a1: usize, a2: usize) -> !;
+            }
+            unsafe { main(a0, a1, a2) }
+        }
+        xtensa => {
+            unsafe extern "C" {
+                fn main() -> !;
+            }
+            unsafe { main() }
+        }
     }
 }
 
@@ -344,7 +350,6 @@ mod xtensa {
         .literal sym_rtc_slow_persistent_end, {_rtc_slow_persistent_end}
         .literal sym_rtc_slow_persistent_start, {_rtc_slow_persistent_start}
 
-        .literal sym_esp_bootloader_init, {__esp_bootloader_init}
         .popsection
         ",
         __init_persistent = sym __init_persistent,
@@ -363,7 +368,6 @@ mod xtensa {
         _rtc_slow_persistent_end = sym _rtc_slow_persistent_end,
         _rtc_slow_persistent_start = sym _rtc_slow_persistent_start,
 
-        __esp_bootloader_init = sym super::__esp_bootloader_init,
     );
 
     #[unsafe(export_name = "__post_init")]
@@ -401,8 +405,6 @@ mod xtensa {
             callx4 a2                                  // Zero-fill
 
         .Lpost_init_return:
-            l32r   a2, sym_esp_bootloader_init         // Let the bootloader support crate finish
-            callx4 a2                                  // its setup
             retw.n
         ",
         )
@@ -456,7 +458,10 @@ mod xtensa {
         unsafe {
             super::configure_cpu_caches();
         }
+    }
 
+    #[unsafe(no_mangle)]
+    extern "C" fn _setup_interrupts() {
         crate::interrupt::setup_interrupts();
     }
 }

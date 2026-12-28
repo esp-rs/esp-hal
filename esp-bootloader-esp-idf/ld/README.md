@@ -104,6 +104,6 @@ range homogeneous:
   set it to the DRAM address where the RAM code ends (here: the end of `.rwtext`).
 
 Optionally, the crate defines `extern "C" fn __esp_bootloader_init()`. esp-hal calls it right before
-`main`, once `.data` and `.bss` are initialized: from `hal_main` on RISC-V and at the end of
-`__post_init` on Xtensa. It defaults to a no-op through `hal-defaults.x`. Use it for hardware setup
+`main` from `hal_main`, once `.data` and `.bss` are initialized.
+It defaults to a no-op through `hal-defaults.x`. Use it for hardware setup
 the bootloader would otherwise have done and which needs statics.

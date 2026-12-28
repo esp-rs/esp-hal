@@ -2,8 +2,10 @@ PROVIDE(__zero_bss = default_mem_hook);
 PROVIDE(__init_data = default_mem_hook);
 PROVIDE(__init_persistent = default_mem_hook);
 PROVIDE(__post_init = no_init_hook);
+PROVIDE(_setup_interrupts = no_init_hook);
+PROVIDE(hal_main = main);
 
-/* Called at the end of `__post_init`, right before `main`. A bootloader support crate may define it. */
+/* Called by `hal_main`, right before `main`. A bootloader support crate may define it. */
 PROVIDE(__esp_bootloader_init = __esp_bootloader_default_init);
 
 /* Called before a deep sleep. esp-phy may define it to power down the RF. */

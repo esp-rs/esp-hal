@@ -26,7 +26,8 @@ unsafe extern "C" {
     fn __zero_bss() -> bool;
     fn __init_data() -> bool;
 
-    fn main() -> !;
+    fn _setup_interrupts();
+    fn hal_main() -> !;
 
     static _bss_start: u32;
     static _bss_end: u32;
@@ -54,7 +55,8 @@ global_asm!(
     .literal sym__pre_init, {__pre_init}
     .literal sym__post_init, {__post_init}
     .literal sym__zero_bss, {__zero_bss}
-    .literal sym_main, {main}
+    .literal sym_setup_interrupts, {_setup_interrupts}
+    .literal sym_hal_main, {hal_main}
 
     .literal sym_stack_start_cpu0, {_stack_start_cpu0}
 
@@ -80,7 +82,8 @@ global_asm!(
     _sidata = sym _sidata,
 
     _init_start = sym _init_start,
-    main = sym main,
+    _setup_interrupts = sym _setup_interrupts,
+    hal_main = sym hal_main,
 );
 
 // `Reset` must be a single item: rustc does not emit separate `global_asm!` items in source
@@ -194,7 +197,10 @@ Reset:
     l32r   a2, sym__post_init
     callx4 a2
 
-    l32r   a2, sym_main       // program entry point
+    l32r   a2, sym_setup_interrupts
+    callx4 a2
+
+    l32r   a2, sym_hal_main
     callx4 a2
     ",
 );
