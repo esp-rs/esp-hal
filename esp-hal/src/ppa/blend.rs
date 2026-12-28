@@ -10,8 +10,8 @@
 //!
 //! The pixel processing accelerator (PPA) blending engine composites a foreground image over a
 //! background image into a destination image using Porter-Duff source-over alpha blending,
-//! optional color keying, palette lookup (CLUT), alpha masks (`A4` and `A8`), and color space
-//! conversion.
+//! optional color keying, color look-up table (CLUT) palettes, alpha masks (`A4` and `A8`), and
+//! color space conversion.
 //!
 //! ## Configuration
 //!

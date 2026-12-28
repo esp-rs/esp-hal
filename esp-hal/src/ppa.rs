@@ -157,8 +157,8 @@ pub enum Error {
     InvalidSize,
     /// A scaling factor is outside the supported range or is NaN.
     InvalidScale,
-    /// An invalid format, swap, color key, CLUT, color conversion, or grayscale weight
-    /// configuration.
+    /// An invalid format, swap, color key, color look-up table, color conversion, or grayscale
+    /// weight configuration.
     InvalidConfig,
     /// A destination address or length does not meet the cache-line alignment requirements.
     UnalignedBuffer,
