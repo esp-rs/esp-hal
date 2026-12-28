@@ -1,6 +1,10 @@
-PROVIDE(__zero_bss = default_mem_hook);
-PROVIDE(__init_data = default_mem_hook);
-PROVIDE(__init_persistent = default_mem_hook);
+/* Both ESP bootloaders load .data before Reset. */
+PROVIDE(__sdata = 0);
+PROVIDE(__edata = 0);
+PROVIDE(__sidata = 0);
+__sbss = _bss_start;
+__ebss = _bss_end;
+
 PROVIDE(__post_init = no_init_hook);
 PROVIDE(_setup_interrupts = no_init_hook);
 PROVIDE(hal_main = main);
