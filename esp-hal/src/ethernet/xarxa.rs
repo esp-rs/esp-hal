@@ -63,8 +63,13 @@ impl<'d, Dm: DriverMode + 'static, P: Phy> Driver for Ethernet<'d, Dm, P> {
         if state.up {
             self.set_speed(state.speed);
             self.set_duplex(state.duplex);
+            if TypeId::of::<Dm>() == TypeId::of::<Async>() {
+                super::bind_eth_isr();
+                EmacRegs.dma_enable_interrupts(true);
+            }
             LinkState::Up
         } else {
+            EmacRegs.dma_disable_interrupts();
             LinkState::Down
         }
     }
