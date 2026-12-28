@@ -23,9 +23,6 @@ unsafe extern "C" {
     fn __pre_init();
     fn __post_init();
 
-    fn _setup_interrupts();
-    fn hal_main() -> !;
-
     static __sbss: u32;
     static __ebss: u32;
 
@@ -36,6 +33,11 @@ unsafe extern "C" {
     static _init_start: u32;
 
     static _stack_start_cpu0: u32;
+}
+
+unsafe extern "Rust" {
+    fn _setup_interrupts();
+    fn hal_main() -> !;
 }
 
 global_asm!(

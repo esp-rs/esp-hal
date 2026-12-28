@@ -596,6 +596,23 @@ impl TryFrom<u32> for RunLevel {
 }
 
 #[cfg(feature = "rt")]
+#[unsafe(no_mangle)]
+#[cfg_attr(riscv, unsafe(link_section = ".init"))]
+unsafe fn _setup_interrupts() {
+    #[cfg(riscv)]
+    crate::soc::riscv_preinit();
+
+    // With code in PSRAM, `hal_main` sets up the interrupts after the copy.
+    #[cfg(not(code_in_psram))]
+    setup_interrupts();
+
+    #[cfg(interrupt_controller = "plic")]
+    unsafe {
+        core::arch::asm!("csrw mie, {0}", in(reg) u32::MAX);
+    }
+}
+
+#[cfg(feature = "rt")]
 pub(crate) fn setup_interrupts() {
     // disable all known peripheral interrupts
     for peripheral_interrupt in 0..255 {

@@ -90,65 +90,39 @@ cfg_global_asm! {
     r#"
 .section .init, "ax"
 .weak __pre_init
-__pre_init:"#,
-    // Zero .rtc_fast.bss
+__pre_init:
+    addi sp, sp, -16
+    sw ra, 12(sp)
+"#,
 #[cfg(feature = "rtc-ram")]
     r#"
     la a0, _rtc_fast_bss_start
     la a1, _rtc_fast_bss_end
-    bge a0, a1, 2f
-    mv a3, x0
-    1:
-    sw a3, 0(a0)
-    addi a0, a0, 4
-    blt a0, a1, 1b
-    2:
-"#,
-     // Zero .rtc_fast.persistent if the chip just powered on
- #[cfg(feature = "rtc-ram")]
-    r#"
+    call _esp_riscv_rt_zero_fill
+
     mv a0, zero
-    mv t0, ra
     call rtc_get_reset_reason
-    mv ra, t0
-    addi a1, zero, 1
+    li a1, 1 # Power-on reset
     bne a0, a1, 2f
     la a0, _rtc_fast_persistent_start
     la a1, _rtc_fast_persistent_end
-    bge a0, a1, 2f
-    mv a3, x0
-    1:
-    sw a3, 0(a0)
-    addi a0, a0, 4
-    blt a0, a1, 1b
-    2:
+    call _esp_riscv_rt_zero_fill
+2:
 "#,
-    // Zero .dram2_uninit.bss
     r#"
     la a0, _dram2_uninit_bss_start
     la a1, _dram2_uninit_bss_end
-    bge a0, a1, 2f
-    mv a3, x0
-    1:
-    sw a3, 0(a0)
-    addi a0, a0, 4
-    blt a0, a1, 1b
-    2:
+    call _esp_riscv_rt_zero_fill
 "#,
-    // Zero .uncached.bss
 #[cfg(feature = "uncached-ram")]
     r#"
     la a0, _uncached_bss_start
     la a1, _uncached_bss_end
-    bge a0, a1, 2f
-    mv a3, x0
-    1:
-    sw a3, 0(a0)
-    addi a0, a0, 4
-    blt a0, a1, 1b
-    2:
+    call _esp_riscv_rt_zero_fill
 "#,
 r#"
+    lw ra, 12(sp)
+    addi sp, sp, 16
     ret
 
 /*

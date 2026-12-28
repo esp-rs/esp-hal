@@ -283,6 +283,8 @@ fn start_main(#[cfg(riscv)] a0: usize, #[cfg(riscv)] a1: usize, #[cfg(riscv)] a2
 
 #[cfg(feature = "rt")]
 unsafe extern "C" {
+    static mut __stack_chk_guard: u32;
+
     /// Hardware setup a bootloader support crate needs once `.data` and `.bss` are initialized,
     /// just before `main`. `hal-defaults.x` maps it to `__esp_bootloader_default_init` unless the
     /// bootloader support crate defines it.
@@ -293,68 +295,62 @@ unsafe extern "C" {
 #[unsafe(export_name = "__esp_bootloader_default_init")]
 extern "C" fn esp_bootloader_default_init() {}
 
+#[cfg(feature = "rt")]
+const STACK_GUARD_VALUE: u32 = esp_config::esp_config_int!(u32, "ESP_HAL_CONFIG_STACK_GUARD_VALUE");
+
+// The section switch must stay in the same block as the literals: rustc does not emit
+// separate `global_asm!` items in source order.
 #[cfg(all(xtensa, feature = "rt"))]
-mod xtensa {
-    use core::arch::{global_asm, naked_asm};
+core::arch::global_asm!(
+    cfg_select! {
+        esp32s3 => ".pushsection .rwtext,\"ax\",@progbits",
+        _ => ".pushsection .text,\"ax\",@progbits",
+    },
+    "
+    .literal sym_stack_chk_guard, {guard}
+    .literal stack_guard_value, {value}
+    .literal sym_init_ram, {init}
+    .popsection
+    ",
+    guard = sym __stack_chk_guard,
+    value = const STACK_GUARD_VALUE,
+    init = sym init_ram,
+);
 
-    unsafe extern "C" {
-        static mut __stack_chk_guard: u32;
-    }
-
-    // The section switch must stay in the same block as the literals: rustc does not emit
-    // separate `global_asm!` items in source order.
-    global_asm!(
-        cfg_select! {
-            esp32s3 => ".pushsection .rwtext,\"ax\",@progbits",
-            _ => ".pushsection .text,\"ax\",@progbits",
-        },
-        "
-        .literal sym_stack_chk_guard, {__stack_chk_guard}
-        .literal stack_guard_value, {stack_guard_value}
-        .literal sym_esp32_init, {__esp32_init}
-        .popsection
-        ",
-        __stack_chk_guard = sym __stack_chk_guard,
-        stack_guard_value = const esp_config::esp_config_int!(
-            u32,
-            "ESP_HAL_CONFIG_STACK_GUARD_VALUE"
+// A stack-protected prologue would save the old canary and fail on return.
+#[cfg(feature = "rt")]
+#[unsafe(naked)]
+#[cfg_attr(
+    riscv,
+    unsafe(link_section = ".init"),
+    unsafe(export_name = "__esp_hal_pre_init")
+)]
+#[cfg_attr(xtensa, unsafe(export_name = "__pre_init"))]
+#[cfg_attr(esp32s3, unsafe(link_section = ".rwtext"))]
+unsafe extern "C" fn runtime_pre_init() {
+    cfg_select! {
+        riscv => core::arch::naked_asm!(
+            "
+            la   t0, {guard}
+            li   t1, {value}
+            sw   t1, 0(t0)
+            tail {init}
+            ",
+            guard = sym __stack_chk_guard,
+            value = const STACK_GUARD_VALUE,
+            init = sym init_ram,
         ),
-        __esp32_init = sym esp32_init,
-    );
-
-    #[cfg_attr(esp32s3, unsafe(link_section = ".rwtext"))]
-    #[unsafe(export_name = "__pre_init")]
-    #[unsafe(naked)]
-    unsafe extern "C" fn esp32_reset() {
-        // Set up stack protector value before jumping to a rust function
-        naked_asm! {
+        xtensa => core::arch::naked_asm!(
             "
             entry a1, 0x10 // 4 words for callx4 spill area
-
-            // Set up the stack protector value
             l32r   a2, sym_stack_chk_guard
             l32r   a3, stack_guard_value
             s32i.n a3, a2, 0
-
-            l32r   a2, sym_esp32_init
+            l32r   a2, sym_init_ram
             callx4 a2
-
             retw.n
             "
-        }
-    }
-
-    #[cfg_attr(esp32s3, unsafe(link_section = ".rwtext"))]
-    fn esp32_init() {
-        unsafe {
-            super::configure_cpu_caches();
-            super::init_ram();
-        }
-    }
-
-    #[unsafe(no_mangle)]
-    extern "C" fn _setup_interrupts() {
-        crate::interrupt::setup_interrupts();
+        ),
     }
 }
 
@@ -378,33 +374,10 @@ fn stack_chk_panic() -> ! {
     panic!("Stack corruption detected");
 }
 
-#[cfg(all(feature = "rt", riscv))]
-unsafe extern "C" {
-    static mut __stack_chk_guard: u32;
-}
-
-#[cfg(all(feature = "rt", riscv))]
-#[unsafe(naked)]
-#[unsafe(link_section = ".init")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn __esp_hal_pre_init() {
-    // A stack-protected prologue would save the old canary and fail on return.
-    core::arch::naked_asm!(
-        "
-        la   t0, {guard}
-        li   t1, {value}
-        sw   t1, 0(t0)
-        tail {init}
-        ",
-        guard = sym __stack_chk_guard,
-        value = const esp_config::esp_config_int!(u32, "ESP_HAL_CONFIG_STACK_GUARD_VALUE"),
-        init = sym init_ram,
-    );
-}
-
 // Before ordinary .bss and .data, this code can only use the stack, linker symbols and ROM.
 #[cfg(feature = "rt")]
 #[cfg_attr(riscv, unsafe(link_section = ".init"))]
+#[cfg_attr(esp32s3, unsafe(link_section = ".rwtext"))]
 unsafe extern "C" fn init_ram() {
     use crate::rtc_cntl::SocResetReason;
 
@@ -430,6 +403,9 @@ unsafe extern "C" fn init_ram() {
     }
 
     unsafe {
+        #[cfg(xtensa)]
+        configure_cpu_caches();
+
         zero(
             (&raw const _dram2_uninit_bss_start).addr(),
             (&raw const _dram2_uninit_bss_end).addr(),
@@ -508,12 +484,7 @@ pub(crate) fn ensure_stack_pointer_in_range() {
 #[cfg(all(feature = "rt", stack_guard_monitoring))]
 pub(crate) fn enable_main_stack_guard_monitoring() {
     unsafe {
-        unsafe extern "C" {
-            static mut __stack_chk_guard: u32;
-        }
-
-        let guard_addr = core::ptr::addr_of_mut!(__stack_chk_guard) as *mut _ as u32;
-        crate::debugger::set_stack_watchpoint(guard_addr as usize);
+        crate::debugger::set_stack_watchpoint((&raw mut __stack_chk_guard).addr());
     }
 }
 
