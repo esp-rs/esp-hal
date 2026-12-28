@@ -409,54 +409,46 @@ unsafe extern "C" fn init_ram() {
     use crate::rtc_cntl::SocResetReason;
 
     unsafe extern "C" {
-        static _dram2_uninit_bss_start: u8;
-        static _dram2_uninit_bss_end: u8;
-        static _rtc_fast_bss_start: u8;
-        static _rtc_fast_bss_end: u8;
-        static _rtc_fast_persistent_start: u8;
-        static _rtc_fast_persistent_end: u8;
+        #[cfg_attr(riscv, link_name = "_esp_riscv_rt_zero_fill")]
+        #[cfg_attr(xtensa, link_name = "_xtensa_lx_rt_zero_fill")]
+        fn zero(start: usize, end: usize);
+
+        static _dram2_uninit_bss_start: [u8; 0];
+        static _dram2_uninit_bss_end: [u8; 0];
+        static _rtc_fast_bss_start: [u8; 0];
+        static _rtc_fast_bss_end: [u8; 0];
+        static _rtc_fast_persistent_start: [u8; 0];
+        static _rtc_fast_persistent_end: [u8; 0];
     }
 
     #[cfg(xtensa)]
     unsafe extern "C" {
-        static _rtc_slow_bss_start: u8;
-        static _rtc_slow_bss_end: u8;
-        static _rtc_slow_persistent_start: u8;
-        static _rtc_slow_persistent_end: u8;
-    }
-
-    cfg_select! {
-        riscv => {
-            #[inline(always)]
-            unsafe fn zero(start: *const u8, end: *const u8) {
-                // The end symbol can precede the padding to a whole word.
-                let mut addr = start as usize;
-                while addr < end as usize {
-                    unsafe { crate::private::panic_free::store_word(addr as *mut u32, 0) };
-                    addr = addr.wrapping_add(4);
-                }
-            }
-        }
-        xtensa => {
-            unsafe extern "C" {
-                #[link_name = "_xtensa_lx_rt_zero_fill"]
-                fn zero(start: *const u8, end: *const u8);
-            }
-        }
+        static _rtc_slow_bss_start: [u8; 0];
+        static _rtc_slow_bss_end: [u8; 0];
+        static _rtc_slow_persistent_start: [u8; 0];
+        static _rtc_slow_persistent_end: [u8; 0];
     }
 
     unsafe {
         zero(
-            &raw const _dram2_uninit_bss_start,
-            &raw const _dram2_uninit_bss_end,
+            (&raw const _dram2_uninit_bss_start).addr(),
+            (&raw const _dram2_uninit_bss_end).addr(),
         );
-        zero(&raw const _rtc_fast_bss_start, &raw const _rtc_fast_bss_end);
+        zero(
+            (&raw const _rtc_fast_bss_start).addr(),
+            (&raw const _rtc_fast_bss_end).addr(),
+        );
         #[cfg(xtensa)]
-        zero(&raw const _rtc_slow_bss_start, &raw const _rtc_slow_bss_end);
+        zero(
+            (&raw const _rtc_slow_bss_start).addr(),
+            (&raw const _rtc_slow_bss_end).addr(),
+        );
 
+        let fast_start = (&raw const _rtc_fast_persistent_start).addr();
+        let fast_end = (&raw const _rtc_fast_persistent_end).addr();
         let clear_persistent = cfg_select! {
             riscv => {
-                &raw const _rtc_fast_persistent_start < &raw const _rtc_fast_persistent_end
+                fast_start < fast_end
                     && crate::rom::rtc_get_reset_reason(0) == SocResetReason::ChipPowerOn as u32
             }
             xtensa => matches!(
@@ -465,14 +457,11 @@ unsafe extern "C" fn init_ram() {
             ),
         };
         if clear_persistent {
-            zero(
-                &raw const _rtc_fast_persistent_start,
-                &raw const _rtc_fast_persistent_end,
-            );
+            zero(fast_start, fast_end);
             #[cfg(xtensa)]
             zero(
-                &raw const _rtc_slow_persistent_start,
-                &raw const _rtc_slow_persistent_end,
+                (&raw const _rtc_slow_persistent_start).addr(),
+                (&raw const _rtc_slow_persistent_end).addr(),
             );
         }
     }
@@ -480,10 +469,13 @@ unsafe extern "C" fn init_ram() {
     #[cfg(esp32p4)]
     unsafe {
         unsafe extern "C" {
-            static _uncached_bss_start: u8;
-            static _uncached_bss_end: u8;
+            static _uncached_bss_start: [u8; 0];
+            static _uncached_bss_end: [u8; 0];
         }
-        zero(&raw const _uncached_bss_start, &raw const _uncached_bss_end);
+        zero(
+            (&raw const _uncached_bss_start).addr(),
+            (&raw const _uncached_bss_end).addr(),
+        );
     }
 }
 

@@ -98,36 +98,28 @@ mod cache {
     unsafe extern "C" {
         fn Cache_WriteBack_Addr(map: u32, addr: u32, size: u32);
         fn Cache_Invalidate_Addr(map: u32, addr: u32, size: u32);
-        static _direct_boot_copy_table_start: [u32; 3];
-        static _direct_boot_copy_table_end: [u32; 3];
-        static _direct_boot_rtc_copy_table_start: [u32; 3];
-        static _direct_boot_rtc_copy_table_end: [u32; 3];
+        static _direct_boot_copy_table_start: [[usize; 3]; 3];
     }
 
     pub(super) fn sync_copied_sections() {
-        sync_table(
-            &raw const _direct_boot_copy_table_start,
-            &raw const _direct_boot_copy_table_end,
-        );
-        sync_table(
-            &raw const _direct_boot_rtc_copy_table_start,
-            &raw const _direct_boot_rtc_copy_table_end,
-        );
+        unsafe {
+            sync_table(&_direct_boot_copy_table_start);
+            sync_table(&crate::_direct_boot_rtc_copy_table_start);
+        }
     }
 
-    fn sync_table(mut entry: *const [u32; 3], table_end: *const [u32; 3]) {
-        while entry < table_end {
-            unsafe {
-                let [_, start, end] = entry.read();
-                if end > start {
-                    Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, start, end - start);
+    fn sync_table(table: &[[usize; 3]]) {
+        for &[_, start, end] in table {
+            if end > start {
+                let size = (end - start) as u32;
+                unsafe {
+                    Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, start as u32, size);
                     Cache_Invalidate_Addr(
                         CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1,
-                        start,
-                        end - start,
+                        start as u32,
+                        size,
                     );
                 }
-                entry = entry.add(1);
             }
         }
     }

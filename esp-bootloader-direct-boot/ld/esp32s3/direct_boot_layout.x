@@ -306,6 +306,8 @@ SECTIONS {
   }
 }
 
+ASSERT(_direct_boot_rtc_copy_table_end - _direct_boot_rtc_copy_table_start == 4 * 12, "Unexpected RTC copy table size")
+
 /* `.vectors` and the RAM code up to the end of `.rwtext` are copied through their DRAM view. */
 _direct_boot_vectors_src = DROM_BASE + LOADADDR(.vectors);
 _direct_boot_vectors_dst = ADDR(.vectors) - IRAM_DRAM_OFFSET;

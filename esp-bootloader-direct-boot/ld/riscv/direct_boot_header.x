@@ -44,5 +44,8 @@ SECTIONS {
   } > ROTEXT
 }
 
+ASSERT(_direct_boot_copy_table_end - _direct_boot_copy_table_start == 3 * 12, "Unexpected RAM copy table size")
+ASSERT(_direct_boot_rtc_copy_table_end - _direct_boot_rtc_copy_table_start == 2 * 12, "Unexpected RTC copy table size")
+
 /* Flash offset of the first RAM section image. */
 _direct_boot_ram_lma = ALIGN(LOADADDR(.direct_boot.header) + SIZEOF(.direct_boot.header), 4);

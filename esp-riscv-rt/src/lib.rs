@@ -49,6 +49,43 @@ macro_rules! cfg_global_asm {
     };
 }
 
+// Linker ranges can span multiple Rust allocations. Only the assembly loops access the words.
+global_asm!(
+    r#"
+    .pushsection .init, "ax"
+    .global _esp_riscv_rt_zero_fill
+    .type _esp_riscv_rt_zero_fill, @function
+    .balign 4
+_esp_riscv_rt_zero_fill:
+    bgeu a0, a1, 3f
+2:
+    sw zero, 0(a0)
+    addi a0, a0, 4
+    bltu a0, a1, 2b
+3:
+    ret
+    .size _esp_riscv_rt_zero_fill, . - _esp_riscv_rt_zero_fill
+    .popsection
+
+    .pushsection .text._esp_riscv_rt_copy, "ax"
+    .global _esp_riscv_rt_copy
+    .type _esp_riscv_rt_copy, @function
+    .balign 4
+_esp_riscv_rt_copy:
+    bgeu a1, a2, 3f
+2:
+    lw t0, 0(a0)
+    sw t0, 0(a1)
+    addi a0, a0, 4
+    addi a1, a1, 4
+    bltu a1, a2, 2b
+3:
+    ret
+    .size _esp_riscv_rt_copy, . - _esp_riscv_rt_copy
+    .popsection
+"#
+);
+
 cfg_global_asm! {
     r#"
 .section .init, "ax"
