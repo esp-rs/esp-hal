@@ -27,9 +27,8 @@ magic | entry stub, copy table | RAM section images | .text | .rodata
   sections from esp-hal's `esp_hal_rwtext_sections.x`, and `.rwtext`. Only the first section has an
   `AT`, so the others continue its load addresses, and an `ASSERT` checks that they do. On the
   ESP32-S3, `.vectors` is a separate range.
-- The RTC memory images are listed in a second table of the same format. `early_init` copies them
-  unless the chip woke up from deep sleep, as the ESP-IDF bootloader does, so initialized RTC
-  statics keep their values over deep sleep.
+- The second table has a text entry and a data entry for each RTC bank. `early_init` restores
+  data on every boot. It skips RTC text after deep sleep. Persistent statics are outside the table.
 - `.text` and `.rodata` execute in place: their addresses are `IROM_BASE` / `DROM_BASE` plus their
   flash offset.
 

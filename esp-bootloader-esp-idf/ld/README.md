@@ -18,6 +18,17 @@ bootloader. `reclaimed_memory()` in `build.rs` defines them for each chip.
 application directly, and its entry stub copies the RAM sections from flash. An application uses
 exactly one bootloader support crate.
 
+## RTC data
+
+The ESP-IDF bootloader skips RTC segments after deep sleep. The image therefore loads the
+initializers for `.rtc_fast.data` and `.rtc_slow.data` into DRAM. Use espflash 4.7 or later,
+or an image tool that honors ELF load addresses. The HAL copies the bytes into RTC RAM before
+the runtime clears `.bss`. The copy does not touch RTC code or persistent statics.
+
+The initializers share space with `.bss` if they fit. Otherwise they use the bottom of the stack
+above the guard. The linker requires 8 KiB of free stack during this copy, even if the application
+disables the minimum stack check. The application can use the full stack after the copy.
+
 ## Contract for bootloader support crates
 
 esp-hal's `OUT_DIR` provides these files, so no script in a bootloader support crate may share a

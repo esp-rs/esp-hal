@@ -69,8 +69,7 @@ mod xtensa;
 #[unsafe(export_name = "bootloader.NAME")]
 static BOOTLOADER_NAME: [u8; 11] = *b"DIRECT-BOOT";
 
-/// Copies the RTC memory images, unless the chip woke up from deep sleep: RTC memory keeps its
-/// contents then, and initialized RTC statics keep their values, as with the ESP-IDF bootloader.
+/// Restore RTC data on every boot. Leave RTC code intact after deep sleep, as ESP-IDF does.
 ///
 /// Runs before `.bss` is zeroed, so this must not touch any statics.
 ///
@@ -84,20 +83,30 @@ fn load_rtc_memory() {
         static _direct_boot_rtc_copy_table_end: [u32; 3];
     }
 
-    if esp_rom_sys::rom::rtc_get_reset_reason(0) == RESET_REASON_CORE_DEEP_SLEEP {
-        return;
-    }
+    let wake = esp_rom_sys::rom::rtc_get_reset_reason(0) == RESET_REASON_CORE_DEEP_SLEEP;
 
+    // Each bank has a text entry followed by a data entry.
     let mut entry = &raw const _direct_boot_rtc_copy_table_start;
     while entry < &raw const _direct_boot_rtc_copy_table_end {
         unsafe {
-            let [mut src, mut dst, end] = entry.read();
-            while dst < end {
-                (dst as *mut u32).write_volatile((src as *const u32).read_volatile());
-                src += 4;
-                dst += 4;
+            if !wake {
+                copy_rtc_entry(entry);
             }
             entry = entry.add(1);
+            copy_rtc_entry(entry);
+            entry = entry.add(1);
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn copy_rtc_entry(entry: *const [u32; 3]) {
+    unsafe {
+        let [mut src, mut dst, end] = entry.read();
+        while dst < end {
+            (dst as *mut u32).write_volatile((src as *const u32).read_volatile());
+            src += 4;
+            dst += 4;
         }
     }
 }

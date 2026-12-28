@@ -8,7 +8,7 @@ SECTIONS {
    . = ALIGN(4);
   } > rtc_slow_seg
 
-  .rtc_slow.data :
+  .rtc_slow.data : AT(_rtc_data_load + SIZEOF(.rtc_fast.data))
   {
     . = ALIGN(4);
     _rtc_slow_data_start = ABSOLUTE(.);
@@ -17,7 +17,7 @@ SECTIONS {
     . = ALIGN(4);
   } > rtc_slow_seg
 
- .rtc_slow.bss (NOLOAD) :
+ .rtc_slow.bss (NOLOAD) : AT(ADDR(.rtc_slow.bss))
   {
     . = ALIGN(4);
     _rtc_slow_bss_start = ABSOLUTE(.);
@@ -26,7 +26,7 @@ SECTIONS {
     . = ALIGN(4);
   } > rtc_slow_seg
 
- .rtc_slow.persistent (NOLOAD) :
+ .rtc_slow.persistent (NOLOAD) : AT(ADDR(.rtc_slow.persistent))
   {
     . = ALIGN(4);
     _rtc_slow_persistent_start = ABSOLUTE(.);

@@ -359,8 +359,15 @@ unsafe extern "C" fn init_ram() {
         #[cfg_attr(xtensa, link_name = "_xtensa_lx_rt_zero_fill")]
         fn zero(start: usize, end: usize);
 
+        #[cfg_attr(riscv, link_name = "_esp_riscv_rt_copy")]
+        #[cfg_attr(xtensa, link_name = "_xtensa_lx_rt_copy")]
+        fn copy(src: usize, start: usize, end: usize);
+
         static _dram2_uninit_bss_start: [u8; 0];
         static _dram2_uninit_bss_end: [u8; 0];
+        static _rtc_fast_data_load: [u8; 0];
+        static _rtc_fast_data_start: [u8; 0];
+        static _rtc_fast_data_end: [u8; 0];
         static _rtc_fast_bss_start: [u8; 0];
         static _rtc_fast_bss_end: [u8; 0];
         static _rtc_fast_persistent_start: [u8; 0];
@@ -369,6 +376,9 @@ unsafe extern "C" fn init_ram() {
 
     #[cfg(xtensa)]
     unsafe extern "C" {
+        static _rtc_slow_data_load: [u8; 0];
+        static _rtc_slow_data_start: [u8; 0];
+        static _rtc_slow_data_end: [u8; 0];
         static _rtc_slow_bss_start: [u8; 0];
         static _rtc_slow_bss_end: [u8; 0];
         static _rtc_slow_persistent_start: [u8; 0];
@@ -378,6 +388,20 @@ unsafe extern "C" fn init_ram() {
     unsafe {
         #[cfg(xtensa)]
         configure_cpu_caches();
+
+        let fast = (&raw const _rtc_fast_data_start).addr();
+        let fast_src = (&raw const _rtc_fast_data_load).addr();
+        if fast_src != fast {
+            copy(fast_src, fast, (&raw const _rtc_fast_data_end).addr());
+        }
+        #[cfg(xtensa)]
+        {
+            let slow = (&raw const _rtc_slow_data_start).addr();
+            let slow_src = (&raw const _rtc_slow_data_load).addr();
+            if slow_src != slow {
+                copy(slow_src, slow, (&raw const _rtc_slow_data_end).addr());
+            }
+        }
 
         zero_bss(
             &raw const _dram2_uninit_bss_start,
