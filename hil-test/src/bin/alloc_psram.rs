@@ -461,6 +461,106 @@ mod flash_tests {
     }
 }
 
+#[cfg(esp32s3)]
+#[embedded_test::tests(default_timeout = 10)]
+mod ecc_tests {
+    use core::slice;
+
+    use esp_hal::{
+        clock::CpuClock,
+        peripherals::APB_CTRL,
+        psram::{Psram, PsramConfig, PsramMode},
+    };
+
+    /// The PSRAM page size that the ECC layout uses.
+    const PAGE: usize = 1024;
+    /// The hardware stores one ECC byte after each group of data bytes.
+    const GROUP: usize = 16;
+    const DATA_PER_PAGE: usize = PAGE / (GROUP + 1) * GROUP;
+
+    fn init_psram(mode: PsramMode, ecc: bool) -> Psram {
+        let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
+        let p = esp_hal::init(config);
+        hil_test::init_logger!(p);
+        Psram::new(
+            p.PSRAM,
+            PsramConfig {
+                mode,
+                ecc,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn sync(page: &mut [u8]) {
+        unsafe extern "C" {
+            fn rom_Cache_WriteBack_Addr(addr: u32, size: u32);
+            fn Cache_Invalidate_Addr(addr: u32, size: u32);
+        }
+        let (addr, len) = (page.as_mut_ptr() as u32, page.len() as u32);
+        unsafe {
+            rom_Cache_WriteBack_Addr(addr, len);
+            Cache_Invalidate_Addr(addr, len);
+        }
+    }
+
+    /// Without the ECC attribute, the CPU sees the data and the ECC bytes as the PSRAM stores them.
+    fn set_ecc_attribute(enable: bool) {
+        APB_CTRL::regs().sram_ace0_attr().modify(|r, w| unsafe {
+            let attr = r.sram_ace0_attr().bits() & !(1 << 8);
+            w.sram_ace0_attr().bits(attr | (enable as u16) << 8)
+        });
+    }
+
+    #[test]
+    fn all_psram_is_usable_with_ecc() {
+        let psram = init_psram(PsramMode::OctalSpi, true);
+        let (start, size) = psram.raw_parts();
+        // The PSRAM size is a power of two. ECC takes 1/16 of it.
+        hil_test::assert!(size > 0 && (size / 15 * 16).is_power_of_two());
+
+        let mem = unsafe { slice::from_raw_parts_mut(start, size) };
+        for (i, byte) in mem.iter_mut().enumerate() {
+            *byte = crate::pattern(i);
+        }
+        for (i, byte) in mem.iter().enumerate() {
+            hil_test::assert_eq!(*byte, crate::pattern(i), "index {}", i);
+        }
+    }
+
+    #[test]
+    fn ecc_corrects_a_flipped_bit() {
+        let psram = init_psram(PsramMode::OctalSpi, true);
+        let (start, size) = psram.raw_parts();
+        hil_test::assert!(size >= PAGE);
+
+        let page = unsafe { slice::from_raw_parts_mut(start, PAGE) };
+        for (i, byte) in page[..DATA_PER_PAGE].iter_mut().enumerate() {
+            *byte = crate::pattern(i);
+        }
+        sync(page);
+
+        set_ecc_attribute(false);
+        let flipped = 2 * (GROUP + 1) + 5;
+        let stored = page[flipped];
+        page[flipped] ^= 1 << 3;
+        sync(page);
+        set_ecc_attribute(true);
+
+        // Byte 5 of group 2 is at a different offset without the ECC bytes.
+        hil_test::assert_eq!(stored, crate::pattern(2 * GROUP + 5));
+        for (i, byte) in page[..DATA_PER_PAGE].iter().enumerate() {
+            hil_test::assert_eq!(*byte, crate::pattern(i), "index {}", i);
+        }
+    }
+
+    #[test]
+    fn quad_mode_rejects_ecc() {
+        let psram = init_psram(PsramMode::QuadSpi, true);
+        hil_test::assert_eq!(psram.raw_parts().1, 0);
+    }
+}
+
 /// In `PsramVaddrMode::Normal`, each core caches PSRAM in its own cache.
 #[cfg(feature = "esp32")]
 #[embedded_test::tests(default_timeout = 10)]
