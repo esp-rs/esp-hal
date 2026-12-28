@@ -14,16 +14,11 @@ Minimal runtime/startup for Xtensa LX processors. This crate currently supports 
 | `esp32s2` | ESP32-S2 (_LX7_) |
 | `esp32s3` | ESP32-S3 (_LX7_) |
 
-## Startup with a custom linker script
+## Startup
 
 `Reset` calls `__pre_init`, copies `.data`, clears `.bss`, sets up timers and
 vectors, then calls `__post_init`, `_setup_interrupts` and `hal_main`.
 `link.x` defaults `_setup_interrupts` to `no_init_hook` and `hal_main` to `main`.
-
-The linker ranges replace the `__init_data` and `__zero_bss` functions.
-Remove those functions. To skip the copy, set `__sidata`, `__sdata` and
-`__edata` to zero in `memory.x`. To skip the clear, set `__sbss` and `__ebss`
-to zero. Otherwise, `link.x` uses the original section bounds.
 
 ## I get linker errors when I build for debug
 
