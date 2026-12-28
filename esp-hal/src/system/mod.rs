@@ -339,9 +339,33 @@ use crate::rtc_cntl::SocResetReason;
 #[inline]
 pub fn software_reset() -> ! {
     let _uart0_sclk_guard = ensure_uart0_sclk_enabled();
-    #[cfg(any(esp32h4, esp32p4, esp32s31))]
-    crate::soc::cpu_control::pre_system_reset();
+    #[cfg(all(multi_core, riscv))]
+    pre_system_reset();
     crate::rom::software_reset()
+}
+
+#[cfg(all(multi_core, riscv))]
+fn pre_system_reset() {
+    use esp_sync::raw::{RawLock, SingleCoreInterruptLock};
+
+    use crate::soc::cpu_control::{internal_park_core, reset_core};
+
+    // The caller must stay on this CPU until the system reset.
+    let _interrupts = unsafe { SingleCoreInterruptLock.enter() };
+    let other = match Cpu::current() {
+        Cpu::ProCpu => Cpu::AppCpu,
+        Cpu::AppCpu => Cpu::ProCpu,
+    };
+    reset_core(other);
+    unsafe { internal_park_core(other, true) };
+    crate::rom::ets_set_appcpu_boot_addr(0);
+
+    // The stall survives a system reset. Only core 1 may stay stalled during ROM boot.
+    // See <https://github.com/espressif/esp-idf/blob/e4df0c12f70daf0a7958e586e223c519fa9a1576/components/esp_system/port/soc/esp32h4/system_internal.c#L125-L131>.
+    if other == Cpu::ProCpu {
+        reset_core(Cpu::ProCpu);
+        unsafe { internal_park_core(Cpu::ProCpu, false) };
+    }
 }
 
 /// Resets the given CPU, leaving peripherals unchanged.

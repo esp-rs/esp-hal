@@ -42,23 +42,11 @@ pub(crate) fn is_running(core: Cpu) -> bool {
     }
 }
 
-pub(crate) fn pre_system_reset() {
-    // Match IDF's esp_restart_noos(): reset and stall only the other core.
-    // The caller must remain alive to request the subsequent system reset.
-    let other_core = match Cpu::current() {
-        Cpu::ProCpu => Cpu::AppCpu,
-        Cpu::AppCpu => Cpu::ProCpu,
-    };
-    LP_AON::regs()
-        .cpucore_cfg()
-        .modify(|_, w| match other_core {
-            Cpu::ProCpu => w.cpu_core0_sw_reset().set_bit(),
-            Cpu::AppCpu => w.cpu_core1_sw_reset().set_bit(),
-        });
-    unsafe { internal_park_core(other_core, true) };
-
-    // Prevent ROM from jumping to an entry point from the previous image.
-    crate::rom::ets_set_appcpu_boot_addr(0);
+pub(crate) fn reset_core(core: Cpu) {
+    LP_AON::regs().cpucore_cfg().modify(|_, w| match core {
+        Cpu::ProCpu => w.cpu_core0_sw_reset().set_bit(),
+        Cpu::AppCpu => w.cpu_core1_sw_reset().set_bit(),
+    });
 }
 
 /// Releases core 1 from reset after a CPU-domain power-down wake.
@@ -116,9 +104,7 @@ pub(crate) fn start_core1(entry_point: *const u32) {
         .core1_rst_en()
         .bit_is_clear()
     {
-        LP_AON::regs()
-            .cpucore_cfg()
-            .modify(|_, w| w.cpu_core1_sw_reset().set_bit());
+        reset_core(Cpu::AppCpu);
     }
 
     // Core 1's ROM waits for this address before handing control to the app.
