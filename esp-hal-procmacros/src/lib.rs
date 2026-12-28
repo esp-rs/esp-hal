@@ -96,9 +96,8 @@ mod unified_main;
 ///
 /// ## `persistent`
 ///
-/// Initialize the memory to zero after the initial boot. Thereafter,
-/// initialization is skipped to allow communication across `software_reset()`,
-/// deep sleep, watchdog timeouts, etc.
+/// Startup clears the memory only when the ROM reports a power-on reset.
+/// It leaves the contents intact for all other reset reasons, including unknown ones.
 ///
 /// Types used must implement [`bytemuck::AnyBitPattern`].
 ///
