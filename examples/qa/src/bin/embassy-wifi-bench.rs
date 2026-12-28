@@ -175,8 +175,7 @@ async fn main(spawner: Spawner) -> ! {
         .with_dynamic_rx_buf_num(WIFI_BUFFERS.dynamic_rx)
         .with_dynamic_tx_buf_num(WIFI_BUFFERS.dynamic_tx)
         .with_rx_ba_win(WIFI_BUFFERS.rx_ba_win)
-        .with_rx_queue_size(usize::from(WIFI_BUFFERS.dynamic_rx).min(32))
-        .with_tx_queue_size(usize::from(WIFI_BUFFERS.dynamic_tx).min(32));
+        .with_rx_queue_size(usize::from(WIFI_BUFFERS.dynamic_rx).min(32));
 
     log::info!("Starting wifi");
     let wifi_interface = esp_radio::wifi::Interface::station();

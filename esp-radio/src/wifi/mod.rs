@@ -2657,9 +2657,6 @@ pub struct ControllerConfig {
     /// longer than [`Self::dynamic_rx_buf_num`] gains nothing.
     #[builder_lite(unstable)]
     rx_queue_size: usize,
-    /// Retained for compatibility. The Wi-Fi driver controls the TX buffer limit.
-    #[builder_lite(unstable)]
-    tx_queue_size: usize,
 
     /// Max number of Wi-Fi static RX buffers.
     ///
@@ -2781,7 +2778,6 @@ impl Default for ControllerConfig {
     fn default() -> Self {
         Self {
             rx_queue_size: 32,
-            tx_queue_size: 32,
 
             static_rx_buf_num: 10,
             dynamic_rx_buf_num: 32,
