@@ -3,7 +3,7 @@ use core::{
     task::{Context, Poll},
 };
 
-use crate::gpio::{Event, Flex, GpioBank, Input, InputPin};
+use crate::gpio::{Event, Flex, GpioBank, Input, Pin, WAKERS};
 
 impl Flex<'_> {
     /// Waits until the pin experiences a particular [`Event`].
@@ -257,29 +257,28 @@ impl core::future::Future for PinFuture<'_, '_> {
     type Output = ();
 
     fn poll(self: core::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        self.pin.pin.waker().register(cx.waker());
+        // Clone and drop outside the mutex. Waker callbacks can call GPIO methods.
+        let mut waker = Some(cx.waker().clone());
+        WAKERS.lock(|wakers| {
+            if self.is_done() {
+                return Poll::Ready(());
+            }
 
-        if self.is_done() {
-            Poll::Ready(())
-        } else {
+            core::mem::swap(&mut wakers[self.pin.pin.number() as usize], &mut waker);
             Poll::Pending
-        }
+        })
     }
 }
 
 impl Drop for PinFuture<'_, '_> {
     fn drop(&mut self) {
-        // If the future has completed, unlistening and removing the async bit will have
-        // been done by the interrupt handler.
-
         if !self.is_done() {
             self.pin.unlisten_and_clear();
-
-            // Unmark pin as async so that a future listen call doesn't wake a waker for no
-            // reason.
             self.bank()
                 .async_operations()
                 .fetch_and(!self.mask(), Ordering::Relaxed);
+            let old = WAKERS.lock(|wakers| wakers[self.pin.pin.number() as usize].take());
+            drop(old);
         }
     }
 }
