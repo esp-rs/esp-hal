@@ -235,7 +235,7 @@ fn handle_async_pins(wakers: &mut Wakers, bank: GpioBank, async_pins: u32, intrs
     while let Some(pin_pos) = remaining.lowest_one() {
         remaining -= 1 << pin_pos;
         let pin = pin_pos as u8 + bank.offset();
-        if let Some(waker) = wakers.get_mut(pin as usize).and_then(Option::take) {
+        if let Some(waker) = wakers.take(pin) {
             waker.wake();
         }
     }

@@ -257,15 +257,13 @@ impl core::future::Future for PinFuture<'_, '_> {
     type Output = ();
 
     fn poll(self: core::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        // Clone and drop outside the mutex. Waker callbacks can call GPIO methods.
-        let mut waker = Some(cx.waker().clone());
         WAKERS
             .try_lock(|wakers| {
                 if self.is_done() {
                     return Poll::Ready(());
                 }
 
-                core::mem::swap(&mut wakers[self.pin.pin.number() as usize], &mut waker);
+                wakers.register(self.pin.pin.number(), cx.waker());
                 Poll::Pending
             })
             .unwrap_or_else(|| {
