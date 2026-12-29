@@ -35,11 +35,6 @@ use crate::{
     soc::regi2c,
 };
 
-/// PHY interface selection for RMII mode in `EMAC_EXT.ex_phyinf_conf`.
-pub(super) const PHY_INTF_RMII: u8 = 4;
-/// PHY interface selection for MII mode in `EMAC_EXT.ex_phyinf_conf`.
-pub(super) const PHY_INTF_MII: u8 = 0;
-
 /// RMII reference clock provided externally by the PHY.
 pub struct ExternalRefClock<P>(P);
 
@@ -59,12 +54,11 @@ impl<P: RmiiClkIn> RmiiClockConfig for ExternalRefClock<P> {
 
         EMAC_EXT::regs()
             .ex_phyinf_conf()
-            .modify(|_, w| unsafe { w.phy_intf_sel().bits(PHY_INTF_RMII) });
+            .modify(|_, w| w.phy_intf_sel().rmii());
 
-        EMAC_EXT::regs().ex_oscclk_conf().modify(|_, w| {
-            // clk_sel = 1: select external clock input
-            w.clk_sel().set_bit()
-        });
+        EMAC_EXT::regs()
+            .ex_oscclk_conf()
+            .modify(|_, w| w.clk_sel().external());
 
         EMAC_EXT::regs().ex_clk_ctrl().modify(|_, w| {
             w.ext_en().set_bit();
@@ -163,7 +157,7 @@ impl<P: RmiiClkOut> RmiiClockConfig for ApllClock<P> {
 
         EMAC_EXT::regs()
             .ex_phyinf_conf()
-            .modify(|_, w| unsafe { w.phy_intf_sel().bits(PHY_INTF_RMII) });
+            .modify(|_, w| w.phy_intf_sel().rmii());
 
         EMAC_EXT::regs().ex_clkout_conf().modify(|_, w| unsafe {
             // div_num=0, h_div_num=0 → output divider = 1 (no division)
@@ -171,10 +165,9 @@ impl<P: RmiiClkOut> RmiiClockConfig for ApllClock<P> {
             w.h_div_num().bits(0)
         });
 
-        EMAC_EXT::regs().ex_oscclk_conf().modify(|_, w| {
-            // clk_sel = 0: select internal (APLL) clock path
-            w.clk_sel().clear_bit()
-        });
+        EMAC_EXT::regs()
+            .ex_oscclk_conf()
+            .modify(|_, w| w.clk_sel().internal());
 
         EMAC_EXT::regs().ex_clk_ctrl().modify(|_, w| {
             w.int_en().set_bit();
@@ -200,7 +193,7 @@ impl MiiClock {
     pub(super) fn configure(&self) {
         EMAC_EXT::regs()
             .ex_phyinf_conf()
-            .modify(|_, w| unsafe { w.phy_intf_sel().bits(PHY_INTF_MII) });
+            .modify(|_, w| w.phy_intf_sel().mii());
 
         EMAC_EXT::regs().ex_clk_ctrl().modify(|_, w| {
             w.mii_clk_tx_en().set_bit();

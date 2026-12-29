@@ -24,27 +24,30 @@ impl SpiInstance {
         _old_config: Option<SpiFunctionClockConfig>,
         new_config: SpiFunctionClockConfig,
     ) {
-        let sel = match new_config {
-            SpiFunctionClockConfig::Xtal => 0,
-            #[cfg(esp32c6)]
-            SpiFunctionClockConfig::PllF80m => 1,
-            #[cfg(any(esp32h2, esp32h4))]
-            SpiFunctionClockConfig::PllF48m => 1,
-            #[cfg(any(esp32c5, esp32c61))]
-            SpiFunctionClockConfig::PllF160m => 1,
-            SpiFunctionClockConfig::RcFast => 2,
-            #[cfg(esp32c5)]
-            SpiFunctionClockConfig::PllF120m => 3,
-        };
-
         match self {
             SpiInstance::Spi2 => PCR::regs()
                 .spi2_clkm_conf()
-                .modify(|_, w| unsafe { w.spi2_clkm_sel().bits(sel) }),
+                .modify(|_, w| match new_config {
+                    SpiFunctionClockConfig::Xtal => w.spi2_clkm_sel().xtal(),
+                    #[cfg(esp32c6)]
+                    SpiFunctionClockConfig::PllF80m => w.spi2_clkm_sel().pll_f80m(),
+                    #[cfg(any(esp32h2, esp32h4))]
+                    SpiFunctionClockConfig::PllF48m => w.spi2_clkm_sel().pll_f48m(),
+                    #[cfg(any(esp32c5, esp32c61))]
+                    SpiFunctionClockConfig::PllF160m => w.spi2_clkm_sel().pll_f160m(),
+                    SpiFunctionClockConfig::RcFast => w.spi2_clkm_sel().rc_fast(),
+                    #[cfg(esp32c5)]
+                    SpiFunctionClockConfig::PllF120m => w.spi2_clkm_sel().pll_f120m(),
+                }),
             #[cfg(soc_has_spi3)]
             SpiInstance::Spi3 => PCR::regs()
                 .spi3_clkm_conf()
-                .modify(|_, w| unsafe { w.spi3_clkm_sel().bits(sel) }),
+                .modify(|_, w| match new_config {
+                    SpiFunctionClockConfig::Xtal => w.spi3_clkm_sel().xtal(),
+                    #[cfg(esp32h4)]
+                    SpiFunctionClockConfig::PllF48m => w.spi3_clkm_sel().pll_f48m(),
+                    SpiFunctionClockConfig::RcFast => w.spi3_clkm_sel().rc_fast(),
+                }),
         };
     }
 }

@@ -147,9 +147,13 @@ pub(crate) fn pulldown_enable(lp: u8, enable: bool) {
     lp_i2c_master_driver_supported,
 ))]
 pub(crate) fn set_open_drain_output(lp: u8, enable: bool) {
-    LP_GPIO::regs()
-        .pin(lp as usize)
-        .modify(|_, w| w.pad_driver().bit(enable));
+    LP_GPIO::regs().pin(lp as usize).modify(|_, w| {
+        if enable {
+            w.pad_driver().open_drain()
+        } else {
+            w.pad_driver().normal()
+        }
+    });
 }
 
 #[cfg(lp_i2c_master_driver_supported)]

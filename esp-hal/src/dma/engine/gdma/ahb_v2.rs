@@ -54,9 +54,13 @@ impl RegisterAccess for AhbGdmaTxChannel<'_> {
         self.ch().out_conf0().modify(|_, w| {
             #[cfg(esp32p4)]
             w.out_data_burst_en().set_bit();
-            unsafe {
-                w.out_data_burst_mode_sel()
-                    .bits(data_burst_mode(internal, external, psram))
+            match data_burst_mode(internal, external, psram) {
+                0 => w.out_data_burst_mode_sel().single(),
+                1 => w.out_data_burst_mode_sel().incr4(),
+                2 => w.out_data_burst_mode_sel().incr8(),
+                #[cfg(not(esp32c61))]
+                3 => w.out_data_burst_mode_sel().incr16(),
+                _ => unreachable!(),
             }
         });
     }
@@ -263,9 +267,13 @@ impl RegisterAccess for AhbGdmaRxChannel<'_> {
         self.ch().in_conf0().modify(|_, w| {
             #[cfg(esp32p4)]
             w.in_data_burst_en().set_bit();
-            unsafe {
-                w.in_data_burst_mode_sel()
-                    .bits(data_burst_mode(internal, external, psram))
+            match data_burst_mode(internal, external, psram) {
+                0 => w.in_data_burst_mode_sel().single(),
+                1 => w.in_data_burst_mode_sel().incr4(),
+                2 => w.in_data_burst_mode_sel().incr8(),
+                #[cfg(not(esp32c61))]
+                3 => w.in_data_burst_mode_sel().incr16(),
+                _ => unreachable!(),
             }
         });
     }

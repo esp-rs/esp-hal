@@ -1,7 +1,14 @@
 use crate::{
-    gpio::{AlternateFunction, GPIO_LOCK, Level, LpPin, lp_io::LpFunction},
+    gpio::{AlternateFunction, Event, GPIO_LOCK, Level, LpPin, lp_io::LpFunction},
     peripherals::{GPIO, IO_MUX, LPWR},
 };
+
+const fn wake_trigger(level: Level) -> u8 {
+    match level {
+        Level::Low => Event::LowLevel as u8,
+        Level::High => Event::HighLevel as u8,
+    }
+}
 
 for_each_lp_function! {
     (($_lp:ident, LP_GPIOn, $pin:literal), $gpio:ident, $_af:ident, $_lp_in:tt $_lp_out:tt) => {
@@ -18,7 +25,7 @@ for_each_lp_function! {
     (LP_GPIOn $( (($_lp:ident, LP_GPIOn, $pin:literal), $gpio:ident, $_af:ident, $_lp_in:tt $_lp_out:tt) ),*) => {
         paste::paste! {
             pub(crate) fn apply_wakeup(lp: u8, wakeup: bool, level: Level) {
-                let trigger = crate::gpio::lp_io::wake_trigger(level);
+                let trigger = wake_trigger(level);
 
                 let gpio_wakeup = cfg_select! {
                     esp32c2 => LPWR::regs().cntl_gpio_wakeup(),
@@ -138,7 +145,11 @@ pub(crate) fn input_enable(lp: u8, enable: bool) {
 
 #[expect(dead_code)]
 pub(crate) fn set_open_drain_output(lp: u8, enable: bool) {
-    GPIO::regs()
-        .pin(lp as usize)
-        .modify(|_, w| w.pad_driver().bit(enable));
+    GPIO::regs().pin(lp as usize).modify(|_, w| {
+        if enable {
+            w.pad_driver().open_drain()
+        } else {
+            w.pad_driver().normal()
+        }
+    });
 }

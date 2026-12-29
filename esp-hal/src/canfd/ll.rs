@@ -368,19 +368,6 @@ pub enum BusErrorKind {
     Unknown(u8),
 }
 
-impl BusErrorKind {
-    fn from_bits(bits: u8) -> Self {
-        match bits {
-            0 => Self::Bit,
-            1 => Self::Crc,
-            2 => Self::Form,
-            3 => Self::Ack,
-            4 => Self::Stuff,
-            other => Self::Unknown(other),
-        }
-    }
-}
-
 /// Where in a frame the core last flagged an error (TRM 38.3.13.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -407,24 +394,6 @@ pub enum ErrorPosition {
     Other,
     /// Hardware reported a code this driver does not model.
     Unknown(u8),
-}
-
-impl ErrorPosition {
-    fn from_bits(bits: u8) -> Self {
-        match bits {
-            0 => Self::StartOfFrame,
-            1 => Self::Arbitration,
-            2 => Self::Control,
-            3 => Self::Data,
-            4 => Self::Crc,
-            5 => Self::Ack,
-            6 => Self::EndOfFrame,
-            7 => Self::ErrorFrame,
-            8 => Self::OverloadFrame,
-            31 => Self::Other,
-            other => Self::Unknown(other),
-        }
-    }
 }
 
 /// Details of the last bus error the core captured.
@@ -693,9 +662,13 @@ impl Driver {
 
     /// Places the secondary sample point. `offset` is in function clock cycles.
     pub(super) fn set_secondary_sample_point(&self, source: SspSource, offset: u8) {
-        self.r().trv_delay_ssp_cfg().modify(|_, w| unsafe {
-            w.ssp_src().bits(source as u8);
-            w.ssp_offset().bits(offset)
+        self.r().trv_delay_ssp_cfg().modify(|_, w| {
+            match source {
+                SspSource::MeasuredPlusOffset => w.ssp_src().measured_and_offset(),
+                SspSource::Disabled => w.ssp_src().disabled(),
+                SspSource::OffsetOnly => w.ssp_src().offset_only(),
+            };
+            unsafe { w.ssp_offset().bits(offset) }
         });
     }
 
@@ -807,9 +780,13 @@ impl Driver {
     }
 
     pub(super) fn set_timestamp_point(&self, point: TimestampPoint) {
-        self.r()
-            .rx_status_rx_settings()
-            .modify(|_, w| w.rtsop().bit(point == TimestampPoint::StartOfFrame));
+        self.r().rx_status_rx_settings().modify(|_, w| {
+            if point == TimestampPoint::StartOfFrame {
+                w.rtsop().sof()
+            } else {
+                w.rtsop().eof()
+            }
+        });
     }
 
     /// Reads one frame out of the RX buffer. Requires RX auto-increment mode.
@@ -1075,11 +1052,30 @@ impl Driver {
     }
 
     pub(super) fn error_capture(&self) -> ErrorCapture {
+        use crate::pac::twai0::err_capt_retr_ctr_alc_ts_info::{ERR_POS, ERR_TYPE};
         let r = self.r().err_capt_retr_ctr_alc_ts_info().read();
-        ErrorCapture {
-            kind: BusErrorKind::from_bits(r.err_type().bits()),
-            position: ErrorPosition::from_bits(r.err_pos().bits()),
-        }
+        let kind = match r.err_type().variant() {
+            Some(ERR_TYPE::BitError) => BusErrorKind::Bit,
+            Some(ERR_TYPE::CrcError) => BusErrorKind::Crc,
+            Some(ERR_TYPE::FormError) => BusErrorKind::Form,
+            Some(ERR_TYPE::AckError) => BusErrorKind::Ack,
+            Some(ERR_TYPE::StuffError) => BusErrorKind::Stuff,
+            None => BusErrorKind::Unknown(r.err_type().bits()),
+        };
+        let position = match r.err_pos().variant() {
+            Some(ERR_POS::Sof) => ErrorPosition::StartOfFrame,
+            Some(ERR_POS::Arbitration) => ErrorPosition::Arbitration,
+            Some(ERR_POS::Control) => ErrorPosition::Control,
+            Some(ERR_POS::Data) => ErrorPosition::Data,
+            Some(ERR_POS::Crc) => ErrorPosition::Crc,
+            Some(ERR_POS::Ack) => ErrorPosition::Ack,
+            Some(ERR_POS::Eof) => ErrorPosition::EndOfFrame,
+            Some(ERR_POS::ErrorFrame) => ErrorPosition::ErrorFrame,
+            Some(ERR_POS::OverloadFrame) => ErrorPosition::OverloadFrame,
+            Some(ERR_POS::Other) => ErrorPosition::Other,
+            None => ErrorPosition::Unknown(r.err_pos().bits()),
+        };
+        ErrorCapture { kind, position }
     }
 
     pub(super) fn retransmit_count(&self) -> u8 {
@@ -1118,7 +1114,13 @@ impl Driver {
     }
 
     pub(super) fn timer_count_up(&self, up: bool) {
-        self.r().timer_cfg().modify(|_, w| w.timer_up_dn().bit(up));
+        self.r().timer_cfg().modify(|_, w| {
+            if up {
+                w.timer_up_dn().count_up()
+            } else {
+                w.timer_up_dn().count_down()
+            }
+        });
     }
 
     /// Sets the timer prescaler to `divider` function clock cycles per tick.

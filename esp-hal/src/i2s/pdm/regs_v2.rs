@@ -76,17 +76,26 @@ fn configure_tx(i2s: &Info, config: &super::PdmTxConfig) -> Result<(), PdmError>
             w.tx_iir_hp_mult12_5().bits(param5 as u8)
         });
 
-        i2s.regs().tx_pcm2pdm_conf().modify(|_, w| unsafe {
-            w.tx_pdm_sinc_osr2().bits(clock.over_sample_ratio as u8);
-            w.tx_pdm_prescale().bits(config.slot.sd_prescale);
-            w.tx_pdm_sigmadelta_in_shift()
-                .bits(config.slot.sd_scale.to_register());
-            w.tx_pdm_hp_in_shift()
-                .bits(config.slot.hp_scale.to_register());
-            w.tx_pdm_lp_in_shift()
-                .bits(config.slot.lp_scale.to_register());
-            w.tx_pdm_sinc_in_shift()
-                .bits(config.slot.sinc_scale.to_register());
+        macro_rules! write_shift {
+            ($field:expr, $scale:expr) => {
+                match $scale {
+                    super::PdmSigScaling::Div2 => $field.div2(),
+                    super::PdmSigScaling::Mul1 => $field.mul1(),
+                    super::PdmSigScaling::Mul2 => $field.mul2(),
+                    super::PdmSigScaling::Mul4 => $field.mul4(),
+                }
+            };
+        }
+
+        i2s.regs().tx_pcm2pdm_conf().modify(|_, w| {
+            unsafe {
+                w.tx_pdm_sinc_osr2().bits(clock.over_sample_ratio as u8);
+                w.tx_pdm_prescale().bits(config.slot.sd_prescale);
+            }
+            write_shift!(w.tx_pdm_sigmadelta_in_shift(), config.slot.sd_scale);
+            write_shift!(w.tx_pdm_hp_in_shift(), config.slot.hp_scale);
+            write_shift!(w.tx_pdm_lp_in_shift(), config.slot.lp_scale);
+            write_shift!(w.tx_pdm_sinc_in_shift(), config.slot.sinc_scale);
             w.tx_pdm_dac_mode_en()
                 .bit(config.slot.line_mode != PdmTxLineMode::OneLineCodec);
             w.tx_pdm_dac_2out_en()
@@ -154,7 +163,7 @@ fn configure_rx(i2s: &Info, config: &super::PdmRxConfig) -> Result<(), PdmError>
     #[cfg(i2s_version = "2")]
     i2s.regs()
         .rx_conf()
-        .modify(|_, w| unsafe { w.rx_stop_mode().bits(2) });
+        .modify(|_, w| w.rx_stop_mode().fifo_full_or_clear_start());
 
     #[cfg(i2s_version = "2")]
     i2s.regs()

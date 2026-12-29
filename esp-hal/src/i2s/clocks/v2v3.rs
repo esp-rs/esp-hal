@@ -1,19 +1,33 @@
 use super::MclkFraction;
 use crate::{
     clock::ll::{ClockTree, I2sClkConfig, I2sClkSclk, I2sInstance, I2sMclkOutConfig},
-    pac::i2s0::RegisterBlock,
+    pac::i2s0::{RegisterBlock, rx_clkm_conf::RX_CLK_SEL, tx_clkm_conf::TX_CLK_SEL},
 };
 
-fn clk_sel(sclk: I2sClkSclk) -> u8 {
+fn tx_clk_sel(sclk: I2sClkSclk) -> TX_CLK_SEL {
     cfg_select! {
         esp32c3 => match sclk {
-            I2sClkSclk::Xtal => 0,
-            I2sClkSclk::Pll160m => 2,
+            I2sClkSclk::Xtal => TX_CLK_SEL::Xtal,
+            I2sClkSclk::Pll160m => TX_CLK_SEL::PllF160m,
         },
         esp32s3 => match sclk {
-            I2sClkSclk::Xtal => 0,
-            I2sClkSclk::PllD2 => 1,
-            I2sClkSclk::Pll160m => 2,
+            I2sClkSclk::Xtal => TX_CLK_SEL::Xtal,
+            I2sClkSclk::PllD2 => TX_CLK_SEL::PllD2,
+            I2sClkSclk::Pll160m => TX_CLK_SEL::PllF160m,
+        },
+    }
+}
+
+fn rx_clk_sel(sclk: I2sClkSclk) -> RX_CLK_SEL {
+    cfg_select! {
+        esp32c3 => match sclk {
+            I2sClkSclk::Xtal => RX_CLK_SEL::Xtal,
+            I2sClkSclk::Pll160m => RX_CLK_SEL::PllF160m,
+        },
+        esp32s3 => match sclk {
+            I2sClkSclk::Xtal => RX_CLK_SEL::Xtal,
+            I2sClkSclk::PllD2 => RX_CLK_SEL::PllD2,
+            I2sClkSclk::Pll160m => RX_CLK_SEL::PllF160m,
         },
     }
 }
@@ -88,9 +102,9 @@ impl I2sInstance {
         self.regs()
             .tx_clkm_div_conf()
             .modify(|_, w| unsafe { w.tx_clkm_div_x().bits(fraction.x) });
-        self.regs().tx_clkm_conf().modify(|_, w| unsafe {
-            w.tx_clk_sel().bits(clk_sel(new_config.sclk()));
-            w.tx_clkm_div_num().bits(new_config.div_num() as u8)
+        self.regs().tx_clkm_conf().modify(|_, w| {
+            w.tx_clk_sel().variant(tx_clk_sel(new_config.sclk()));
+            unsafe { w.tx_clkm_div_num().bits(new_config.div_num() as u8) }
         });
     }
 
@@ -152,9 +166,9 @@ impl I2sInstance {
         self.regs()
             .rx_clkm_div_conf()
             .modify(|_, w| unsafe { w.rx_clkm_div_x().bits(fraction.x) });
-        self.regs().rx_clkm_conf().modify(|_, w| unsafe {
-            w.rx_clk_sel().bits(clk_sel(new_config.sclk()));
-            w.rx_clkm_div_num().bits(new_config.div_num() as u8)
+        self.regs().rx_clkm_conf().modify(|_, w| {
+            w.rx_clk_sel().variant(rx_clk_sel(new_config.sclk()));
+            unsafe { w.rx_clkm_div_num().bits(new_config.div_num() as u8) }
         });
     }
 
@@ -170,8 +184,9 @@ impl I2sInstance {
         _old_config: Option<I2sMclkOutConfig>,
         new_config: I2sMclkOutConfig,
     ) {
-        self.regs()
-            .rx_clkm_conf()
-            .modify(|_, w| w.mclk_sel().bit(matches!(new_config, I2sMclkOutConfig::Rx)));
+        self.regs().rx_clkm_conf().modify(|_, w| match new_config {
+            I2sMclkOutConfig::Tx => w.mclk_sel().tx(),
+            I2sMclkOutConfig::Rx => w.mclk_sel().rx(),
+        });
     }
 }

@@ -202,21 +202,28 @@ pub(crate) fn bank(_gpio_num: u8) -> GpioBank {
 ///
 /// - `gpio_num`: the pin to configure
 /// - `int_ena`: maskable and non-maskable CPU interrupt bits. None to leave unchanged.
-/// - `int_type`: interrupt type, see [super::Event] (or 0 to disable)
+/// - `int_type`: interrupt type, see [`super::Event`] (or `None` to disable)
 /// - `wake_up_from_light_sleep`: whether to wake up from light sleep
 pub(crate) fn set_int_enable(
     gpio_num: u8,
     int_ena: Option<u8>,
-    int_type: u8,
+    int_type: Option<super::Event>,
     wake_up_from_light_sleep: bool,
 ) {
     let mut listening = false;
-    GPIO::regs().pin(gpio_num as usize).modify(|r, w| unsafe {
+    GPIO::regs().pin(gpio_num as usize).modify(|r, w| {
         let enabled = int_ena.unwrap_or_else(|| r.int_ena().bits());
         listening = enabled != 0;
 
-        w.int_ena().bits(enabled);
-        w.int_type().bits(int_type);
+        unsafe { w.int_ena().bits(enabled) };
+        match int_type {
+            None => w.int_type().disable(),
+            Some(super::Event::RisingEdge) => w.int_type().pos_edge(),
+            Some(super::Event::FallingEdge) => w.int_type().neg_edge(),
+            Some(super::Event::AnyEdge) => w.int_type().any_edge(),
+            Some(super::Event::LowLevel) => w.int_type().low_level(),
+            Some(super::Event::HighLevel) => w.int_type().high_level(),
+        };
         w.wakeup_enable().bit(wake_up_from_light_sleep)
     });
 

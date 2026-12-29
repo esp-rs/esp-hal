@@ -19,7 +19,7 @@ fn bind_pin(pin: &impl LpPin, function: LpFunction) {
 
     GPIO::regs()
         .pin(pin.number() as usize)
-        .modify(|_, w| w.pad_driver().bit(true));
+        .modify(|_, w| w.pad_driver().open_drain());
     RTC_IO::regs()
         .touch_pad(lp as usize)
         .modify(|_, w| w.rue().bit(true).rde().bit(false));
@@ -74,8 +74,8 @@ impl<'d> LpI2c<'d> {
 
         // Enable internal open-drain for SDA and SCL
         self.i2c.register_block().ctrl().modify(|_, w| {
-            w.sda_force_out().clear_bit();
-            w.scl_force_out().clear_bit()
+            w.sda_force_out().open_drain();
+            w.scl_force_out().open_drain()
         });
 
         PeripheralClockControl::set_enabled_untracked(Peripheral::RtcI2c, true);
@@ -83,7 +83,7 @@ impl<'d> LpI2c<'d> {
         self.i2c
             .register_block()
             .ctrl()
-            .modify(|_, w| w.ms_mode().set_bit());
+            .modify(|_, w| w.ms_mode().master());
         self.i2c
             .register_block()
             .ctrl()

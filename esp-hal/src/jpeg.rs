@@ -22,7 +22,7 @@ use self::format::{InputLayout, Sampling};
 pub use self::format::{PixelFormat, Subsampling};
 use crate::{
     dma::aligned::{PSRAM_CACHE_LINE, region_dma_alignment},
-    dma2d::{AnyDma2dRxChannel, BURST_128_BYTES, Channels, invalidate, writeback},
+    dma2d::{AnyDma2dRxChannel, Channels, invalidate, writeback},
     pac::jpeg::int_raw::R as InterruptStatus,
     peripherals::{DMA2D, DMA2D_TX_CH0, JPEG},
     soc::{is_slice_in_dram, is_slice_in_psram},
@@ -238,26 +238,44 @@ impl<'d> Encoder<'d> {
 
         self.channels.reset();
         let jpeg = JPEG::regs();
-        let color_space_bits = layout.color_space as u8;
-        #[cfg(esp32p4)]
-        let (color_space_bits, extd_select) = match layout.color_space {
-            format::ColorSpace::Ycbcr444 => (0, Some(false)),
-            format::ColorSpace::Ycbcr420 => (0, Some(true)),
-            _ => (color_space_bits, None),
-        };
+        use crate::pac::jpeg::config::COLOR_SPACE;
+        cfg_select! {
+            esp32p4 => {
+                let (color_space, extd_select) = match layout.color_space {
+                    format::ColorSpace::Rgb888 => (COLOR_SPACE::Rgb888, None),
+                    format::ColorSpace::Ycbcr422 => (COLOR_SPACE::Yuv422, None),
+                    format::ColorSpace::Rgb565 => (COLOR_SPACE::Rgb565, None),
+                    format::ColorSpace::Gray => (COLOR_SPACE::Gray, None),
+                    format::ColorSpace::Ycbcr444 => (COLOR_SPACE::Rgb888, Some(false)),
+                    format::ColorSpace::Ycbcr420 => (COLOR_SPACE::Rgb888, Some(true)),
+                };
+            }
+            _ => {
+                let color_space = match layout.color_space {
+                    format::ColorSpace::Rgb888 => COLOR_SPACE::Rgb888,
+                    format::ColorSpace::Ycbcr422 => COLOR_SPACE::Yuv422,
+                    format::ColorSpace::Rgb565 => COLOR_SPACE::Rgb565,
+                    format::ColorSpace::Gray => COLOR_SPACE::Gray,
+                    format::ColorSpace::Ycbcr444 => COLOR_SPACE::Yuv444,
+                    format::ColorSpace::Ycbcr420 => COLOR_SPACE::Yuv420,
+                };
+            }
+        }
         jpeg.config().modify(|_, w| w.soft_rst().set_bit());
-        jpeg.config().modify(|_, w| unsafe {
+        jpeg.config().modify(|_, w| {
             w.soft_rst().clear_bit();
-            w.mode().clear_bit();
-            w.color_space().bits(color_space_bits);
-            w.sample_sel().bits(sampling.sample_sel);
+            w.mode().encoder();
+            w.color_space().variant(color_space);
+            w.sample_sel().variant(sampling.sample_sel);
             w.pixel_rev().bit(layout.pixel_reverse);
             w.tailer_en().set_bit();
             w.ff_check_en().set_bit();
             w.qnr_precision().clear_bit();
             w.qnr_fifo_en().set_bit();
-            w.lqnr_tbl_sel().bits(0);
-            w.cqnr_tbl_sel().bits(1)
+            unsafe {
+                w.lqnr_tbl_sel().bits(0);
+                w.cqnr_tbl_sel().bits(1)
+            }
         });
         #[cfg(esp32p4)]
         jpeg.extd_config().write(|w| {
@@ -287,16 +305,16 @@ impl<'d> Encoder<'d> {
         if layout.dma_swap_bytes {
             self.channels.swap_tx_pixel_bytes();
         }
-        dma.out_conf0_ch(tx_channel).modify(|_, w| unsafe {
+        dma.out_conf0_ch(tx_channel).modify(|_, w| {
             w.out_reorder_en_ch().set_bit();
-            w.out_mem_burst_length_ch().bits(BURST_128_BYTES);
+            w.out_mem_burst_length_ch().bytes128();
             w.out_page_bound_en_ch().set_bit();
             w.out_macro_block_size_ch()
-                .bits(sampling.dma_macro_block_size);
+                .variant(sampling.dma_macro_block_size);
             w.outdscr_burst_en_ch().set_bit()
         });
-        dma.in_conf0_ch(rx_channel).modify(|_, w| unsafe {
-            w.in_mem_burst_length_ch().bits(BURST_128_BYTES);
+        dma.in_conf0_ch(rx_channel).modify(|_, w| {
+            w.in_mem_burst_length_ch().bytes128();
             w.in_page_bound_en_ch().set_bit();
             w.indscr_burst_en_ch().set_bit()
         });

@@ -202,12 +202,12 @@ fn configure_iomux_function_clock_impl(
     _old_config: Option<IomuxFunctionClockConfig>,
     new_config: IomuxFunctionClockConfig,
 ) {
-    PCR::regs().iomux_clk_conf().modify(|_, w| unsafe {
-        w.iomux_func_clk_sel().bits(match new_config {
-            IomuxFunctionClockConfig::XtalClk => 0,
-            IomuxFunctionClockConfig::RcFastClk => 1,
-            IomuxFunctionClockConfig::PllF48m => 2,
-        });
+    PCR::regs().iomux_clk_conf().modify(|_, w| {
+        match new_config {
+            IomuxFunctionClockConfig::XtalClk => w.iomux_func_clk_sel().xtal(),
+            IomuxFunctionClockConfig::RcFastClk => w.iomux_func_clk_sel().rc_fast(),
+            IomuxFunctionClockConfig::PllF48m => w.iomux_func_clk_sel().pll_f48m(),
+        };
         w.iomux_func_clk_en().set_bit()
     });
 }
@@ -297,13 +297,11 @@ fn configure_hp_root_clk_impl(
     _old_config: Option<HpRootClkConfig>,
     new_config: HpRootClkConfig,
 ) {
-    PCR::regs().sysclk_conf().modify(|_, w| unsafe {
-        w.soc_clk_sel().bits(match new_config {
-            HpRootClkConfig::Xtal => 0,
-            HpRootClkConfig::Pll => 1,
-            HpRootClkConfig::RcFast => 2,
-            HpRootClkConfig::XtalX2 => 3,
-        })
+    PCR::regs().sysclk_conf().modify(|_, w| match new_config {
+        HpRootClkConfig::Xtal => w.soc_clk_sel().xtal(),
+        HpRootClkConfig::Pll => w.soc_clk_sel().pll_f96m(),
+        HpRootClkConfig::RcFast => w.soc_clk_sel().rc_fast(),
+        HpRootClkConfig::XtalX2 => w.soc_clk_sel().xtal_x2(),
     });
 }
 
@@ -369,12 +367,12 @@ fn configure_lp_fast_clk_impl(
     _old_config: Option<LpFastClkConfig>,
     new_config: LpFastClkConfig,
 ) {
-    LP_CLKRST::regs().lp_clk_conf().modify(|_, w| unsafe {
-        w.fast_clk_sel().bits(match new_config {
-            LpFastClkConfig::RcFastClk => 0,
-            LpFastClkConfig::XtalD2Clk => 1,
-        })
-    });
+    LP_CLKRST::regs()
+        .lp_clk_conf()
+        .modify(|_, w| match new_config {
+            LpFastClkConfig::RcFastClk => w.fast_clk_sel().rc_fast(),
+            LpFastClkConfig::XtalD2Clk => w.fast_clk_sel().xtal_d2(),
+        });
 }
 
 // LP_SLOW_CLK
@@ -419,21 +417,19 @@ fn configure_timg_calibration_clock_impl(
             .modify(|_, w| unsafe { w.fosc_tick_num().bits(RC_FAST_DIVIDER - 1) });
     }
 
-    // The 32 kHz calibration input has a second mux: 1 selects XTAL32K, 2 selects OSC_SLOW.
+    // The 32 kHz calibration input has a second mux: XTAL32K or OSC_SLOW.
     #[cfg(use_xtal32k)]
     if new_config == TimgCalibrationClockConfig::Xtal32kClk {
         PCR::regs()
             .ctrl_32k_conf()
-            .modify(|_, w| unsafe { w._32k_sel().bits(1) });
+            .modify(|_, w| w._32k_sel().xtal32k());
     }
 
-    TIMG0::regs().rtccalicfg().modify(|_, w| unsafe {
-        w.rtc_cali_clk_sel().bits(match new_config {
-            TimgCalibrationClockConfig::RcSlowClk => 0,
-            TimgCalibrationClockConfig::RcFastDivClk => 1,
-            #[cfg(use_xtal32k)]
-            TimgCalibrationClockConfig::Xtal32kClk => 2,
-        })
+    TIMG0::regs().rtccalicfg().modify(|_, w| match new_config {
+        TimgCalibrationClockConfig::RcSlowClk => w.rtc_cali_clk_sel().rc_slow(),
+        TimgCalibrationClockConfig::RcFastDivClk => w.rtc_cali_clk_sel().rc_fast(),
+        #[cfg(use_xtal32k)]
+        TimgCalibrationClockConfig::Xtal32kClk => w.rtc_cali_clk_sel().clk32k(),
     });
 }
 
@@ -456,12 +452,10 @@ impl TimgInstance {
         PCR::regs()
             .timergroup(self as usize)
             .timer_clk_conf()
-            .modify(|_, w| unsafe {
-                w.timer_clk_sel().bits(match new_config {
-                    TimgFunctionClockConfig::XtalClk => 0,
-                    TimgFunctionClockConfig::RcFastClk => 1,
-                    TimgFunctionClockConfig::PllF48m => 2,
-                })
+            .modify(|_, w| match new_config {
+                TimgFunctionClockConfig::XtalClk => w.timer_clk_sel().xtal(),
+                TimgFunctionClockConfig::RcFastClk => w.timer_clk_sel().rc_fast(),
+                TimgFunctionClockConfig::PllF48m => w.timer_clk_sel().pll_f48m(),
             });
     }
 
@@ -483,12 +477,10 @@ impl TimgInstance {
         PCR::regs()
             .timergroup(self as usize)
             .wdt_clk_conf()
-            .modify(|_, w| unsafe {
-                w.wdt_clk_sel().bits(match new_config {
-                    TimgWdtClockConfig::XtalClk => 0,
-                    TimgWdtClockConfig::RcFastClk => 1,
-                    TimgWdtClockConfig::PllF48m => 2,
-                })
+            .modify(|_, w| match new_config {
+                TimgWdtClockConfig::XtalClk => w.wdt_clk_sel().xtal(),
+                TimgWdtClockConfig::RcFastClk => w.wdt_clk_sel().rc_fast(),
+                TimgWdtClockConfig::PllF48m => w.wdt_clk_sel().pll_f48m(),
             });
     }
 }

@@ -8,7 +8,7 @@ use crate::{gpio::OutputSignal, pac::ledc::RegisterBlock, soc::clocks, time::Rat
 pub(super) fn set_global_slow_clock(ledc: &RegisterBlock, clock_source: LSGlobalClkSource) {
     match clock_source {
         LSGlobalClkSource::APBClk => {
-            ledc.conf().write(|w| w.apb_clk_sel().set_bit());
+            ledc.conf().write(|w| w.apb_clk_sel().apb());
         }
     }
     ledc.lstimer(0).conf().modify(|_, w| w.para_up().set_bit());
@@ -25,13 +25,18 @@ pub(super) fn ls_configure_hw(
     duty: u8,
     use_ref_tick: bool,
 ) {
-    let use_apb = !use_ref_tick;
-    ledc.lstimer(number as usize).conf().modify(|_, w| unsafe {
-        w.tick_sel().bit(use_apb);
+    ledc.lstimer(number as usize).conf().modify(|_, w| {
+        if use_ref_tick {
+            w.tick_sel().ref_tick();
+        } else {
+            w.tick_sel().slow_clk();
+        }
         w.rst().clear_bit();
         w.pause().clear_bit();
-        w.div_num().bits(divisor);
-        w.duty_res().bits(duty)
+        unsafe {
+            w.div_num().bits(divisor);
+            w.duty_res().bits(duty)
+        }
     });
 }
 
@@ -52,13 +57,16 @@ pub(super) fn hs_configure_hw(
     duty: u8,
     clock_source: HSClockSource,
 ) {
-    let sel_hstimer = clock_source == HSClockSource::APBClk;
-    ledc.hstimer(number as usize).conf().modify(|_, w| unsafe {
-        w.tick_sel().bit(sel_hstimer);
+    ledc.hstimer(number as usize).conf().modify(|_, w| {
+        match clock_source {
+            HSClockSource::APBClk => w.tick_sel().apb(),
+        };
         w.rst().clear_bit();
         w.pause().clear_bit();
-        w.div_num().bits(divisor);
-        w.duty_res().bits(duty)
+        unsafe {
+            w.div_num().bits(divisor);
+            w.duty_res().bits(duty)
+        }
     });
 }
 
@@ -95,19 +103,33 @@ pub(super) fn output_signal(ch_num: ChannelNumber, is_hs: bool) -> OutputSignal 
 pub(super) fn set_channel(
     ledc: &RegisterBlock,
     ch_num: ChannelNumber,
-    timer_number: u8,
+    timer_number: TimerNumber,
     is_hs: bool,
 ) {
     if is_hs {
         let ch = ledc.hsch(ch_num as usize);
         ch.hpoint().write(|w| unsafe { w.hpoint().bits(0x0) });
-        ch.conf0()
-            .modify(|_, w| unsafe { w.sig_out_en().set_bit().timer_sel().bits(timer_number) });
+        ch.conf0().modify(|_, w| {
+            w.sig_out_en().set_bit();
+            match timer_number {
+                TimerNumber::Timer0 => w.timer_sel().timer0(),
+                TimerNumber::Timer1 => w.timer_sel().timer1(),
+                TimerNumber::Timer2 => w.timer_sel().timer2(),
+                TimerNumber::Timer3 => w.timer_sel().timer3(),
+            }
+        });
     } else {
         let ch = ledc.lsch(ch_num as usize);
         ch.hpoint().write(|w| unsafe { w.hpoint().bits(0x0) });
-        ch.conf0()
-            .modify(|_, w| unsafe { w.sig_out_en().set_bit().timer_sel().bits(timer_number) });
+        ch.conf0().modify(|_, w| {
+            w.sig_out_en().set_bit();
+            match timer_number {
+                TimerNumber::Timer0 => w.timer_sel().timer0(),
+                TimerNumber::Timer1 => w.timer_sel().timer1(),
+                TimerNumber::Timer2 => w.timer_sel().timer2(),
+                TimerNumber::Timer3 => w.timer_sel().timer3(),
+            }
+        });
     }
 }
 

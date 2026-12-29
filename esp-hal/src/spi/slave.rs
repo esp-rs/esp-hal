@@ -724,7 +724,7 @@ impl Info {
             #[cfg(esp32)]
             w.slv_wr_rd_buf_en().set_bit();
 
-            w.mode().set_bit()
+            w.mode().slave()
         });
         self.reset_spi();
 

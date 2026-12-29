@@ -133,27 +133,24 @@ fn configure_rmii_input() {
         .gmac_ctrl0()
         .modify(|_, w| unsafe { w.phy_intf_sel().bits(4) }); // 4 = RMII
 
-    HP_SYS_CLKRST::regs()
-        .peri_clk_ctrl00()
-        .modify(|_, w| unsafe {
-            // pad_emac_ref_clk_en stays clear for external-input topology;
-            // for MPLL output it is set afterwards by the caller.
-            w.pad_emac_ref_clk_en().clear_bit();
-            // Source: 0 = pad_emac_txrx_clk (the combined RMII ref pad).
-            w.emac_rmii_clk_src_sel().bits(0);
-            w.emac_rmii_clk_en().set_bit();
-            w.emac_rx_clk_src_sel().clear_bit(); // 0 = pad_emac_txrx_clk
-            w.emac_rx_clk_en().set_bit()
-        });
+    HP_SYS_CLKRST::regs().peri_clk_ctrl00().modify(|_, w| {
+        // pad_emac_ref_clk_en stays clear for external-input topology;
+        // for MPLL output it is set afterwards by the caller.
+        w.pad_emac_ref_clk_en().clear_bit();
+        w.emac_rmii_clk_src_sel().txrx_pad();
+        w.emac_rmii_clk_en().set_bit();
+        w.emac_rx_clk_src_sel().txrx_pad();
+        w.emac_rx_clk_en().set_bit()
+    });
 
-    HP_SYS_CLKRST::regs()
-        .peri_clk_ctrl01()
-        .modify(|_, w| unsafe {
-            w.emac_tx_clk_src_sel().clear_bit(); // 0 = pad_emac_txrx_clk
-            w.emac_tx_clk_en().set_bit();
+    HP_SYS_CLKRST::regs().peri_clk_ctrl01().modify(|_, w| {
+        w.emac_tx_clk_src_sel().txrx_pad();
+        w.emac_tx_clk_en().set_bit();
+        unsafe {
             w.emac_rx_clk_div_num().bits(1); // div 1 = 100 Mbps default
             w.emac_tx_clk_div_num().bits(1)
-        });
+        }
+    });
 
     // LP pad gate: use the combined txrx clock pad, not the separate tx/rx pads.
     LP_AON_CLKRST::regs()
@@ -198,24 +195,22 @@ fn configure_mii() {
         .gmac_ctrl0()
         .modify(|_, w| unsafe { w.phy_intf_sel().bits(0) }); // 0 = MII
 
-    HP_SYS_CLKRST::regs()
-        .peri_clk_ctrl00()
-        .modify(|_, w| unsafe {
-            w.pad_emac_ref_clk_en().clear_bit();
-            w.emac_rmii_clk_en().clear_bit();
-            w.emac_rmii_clk_src_sel().bits(0);
-            w.emac_rx_clk_src_sel().set_bit(); // 1 = pad_emac_rx_clk
-            w.emac_rx_clk_en().set_bit()
-        });
+    HP_SYS_CLKRST::regs().peri_clk_ctrl00().modify(|_, w| {
+        w.pad_emac_ref_clk_en().clear_bit();
+        w.emac_rmii_clk_en().clear_bit();
+        w.emac_rmii_clk_src_sel().txrx_pad();
+        w.emac_rx_clk_src_sel().rx_pad();
+        w.emac_rx_clk_en().set_bit()
+    });
 
-    HP_SYS_CLKRST::regs()
-        .peri_clk_ctrl01()
-        .modify(|_, w| unsafe {
-            w.emac_tx_clk_src_sel().set_bit(); // 1 = pad_emac_tx_clk
-            w.emac_tx_clk_en().set_bit();
+    HP_SYS_CLKRST::regs().peri_clk_ctrl01().modify(|_, w| {
+        w.emac_tx_clk_src_sel().tx_pad();
+        w.emac_tx_clk_en().set_bit();
+        unsafe {
             w.emac_rx_clk_div_num().bits(0); // div 0 = 25 MHz (no division)
             w.emac_tx_clk_div_num().bits(0)
-        });
+        }
+    });
 
     LP_AON_CLKRST::regs()
         .lp_aonclkrst_hp_clk_ctrl()

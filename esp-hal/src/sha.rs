@@ -419,7 +419,7 @@ impl<'d, A: ShaAlgorithm, S: BorrowMut<Sha<'d>>> ShaDigest<'d, A, S> {
             .sha
             .register_block()
             .mode()
-            .write(|w| unsafe { w.mode().bits(A::ALGORITHM_KIND.mode_bits()) });
+            .write(|w| w.mode().variant(A::ALGORITHM_KIND.pac_mode()));
 
         Self {
             sha,
@@ -436,7 +436,7 @@ impl<'d, A: ShaAlgorithm, S: BorrowMut<Sha<'d>>> ShaDigest<'d, A, S> {
             .sha
             .register_block()
             .mode()
-            .write(|w| unsafe { w.mode().bits(A::ALGORITHM_KIND.mode_bits()) });
+            .write(|w| w.mode().variant(A::ALGORITHM_KIND.pac_mode()));
 
         // Restore the message buffer
         unsafe {
@@ -649,9 +649,9 @@ for_each_sha_algorithm! {
     (algos $( ( $name:ident, $full_name:literal (sizes: $block_size:literal, $digest_len:literal, $message_length_bytes:literal) $security:tt, $mode_bits:literal ) ),*) => {
         impl ShaAlgorithmKind {
             #[cfg(not(esp32))]
-            const fn mode_bits(self) -> u8 {
+            const fn pac_mode(self) -> crate::pac::sha::mode::MODE {
                 match self {
-                    $(ShaAlgorithmKind::$name => $mode_bits,)*
+                    $(ShaAlgorithmKind::$name => crate::pac::sha::mode::MODE::$name,)*
                 }
             }
 
@@ -1012,7 +1012,7 @@ impl<'d> ShaBackend<'d> {
             .sha
             .register_block()
             .mode()
-            .write(|w| unsafe { w.mode().bits(item.state.algorithm.mode_bits()) });
+            .write(|w| w.mode().variant(item.state.algorithm.pac_mode()));
 
         // Restore previously saved hash. Don't bother on first_run, the start operation will
         // use a hard-coded initial hash.

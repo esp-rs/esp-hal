@@ -283,7 +283,7 @@ fn settle_after_done() {
 #[doc(hidden)]
 pub trait RegisterAccess {
     /// Configures one-time sampling parameters.
-    fn config_onetime_sample(channel: u8, attenuation: u8);
+    fn config_onetime_sample(channel: u8, attenuation: Attenuation);
 
     /// Drives the `onetime_start` trigger level.
     ///
@@ -311,7 +311,7 @@ pub trait RegisterAccess {
 }
 
 impl RegisterAccess for crate::peripherals::ADC1<'_> {
-    fn config_onetime_sample(channel: u8, attenuation: u8) {
+    fn config_onetime_sample(channel: u8, attenuation: Attenuation) {
         #[cfg(esp32c6)]
         let was_armed = APB_SARADC::regs()
             .onetime_sample()
@@ -319,13 +319,18 @@ impl RegisterAccess for crate::peripherals::ADC1<'_> {
             .saradc1_onetime_sample()
             .bit();
 
-        APB_SARADC::regs().onetime_sample().modify(|_, w| unsafe {
+        APB_SARADC::regs().onetime_sample().modify(|_, w| {
             // Disarm ADC2 before configuring ADC1.
             // See `adc_oneshot_ll_disable_all_unit`.
             w.saradc2_onetime_sample().clear_bit();
             w.saradc1_onetime_sample().set_bit();
-            w.onetime_channel().bits(channel);
-            w.onetime_atten().bits(attenuation)
+            unsafe { w.onetime_channel().bits(channel) };
+            match attenuation {
+                Attenuation::_0dB => w.onetime_atten().db0(),
+                Attenuation::_2p5dB => w.onetime_atten().db2_5(),
+                Attenuation::_6dB => w.onetime_atten().db6(),
+                Attenuation::_11dB => w.onetime_atten().db12(),
+            }
         });
 
         // The ESP32-C6 channel selection needs 50 µs to settle after arming ADC1, which is why
@@ -407,7 +412,7 @@ impl super::CalibrationAccess for crate::peripherals::ADC1<'_> {
         // `adc_oneshot_ll_disable_channel` deselects every pad by writing
         // `(unit << 3) | 0xf` to the channel field. The attenuation is shared by all
         // channels on these chips, so programming it is enough.
-        Self::config_onetime_sample(0xf, atten as u8);
+        Self::config_onetime_sample(0xf, atten);
     }
 }
 
@@ -442,7 +447,7 @@ where
         ADCX::calibration_init();
         ADCX::set_init_code(self.init_codes[attenuation as usize]);
 
-        ADCX::config_onetime_sample(channel, attenuation as u8);
+        ADCX::config_onetime_sample(channel, attenuation);
         start_onetime_sample::<ADCX>(&self.sar_power);
 
         Ok(())

@@ -15,9 +15,6 @@ use crate::{
     system::{GenericPeripheralGuard, Peripheral},
 };
 
-pub(crate) const BURST_128_BYTES: u8 = 4;
-pub(crate) const MACRO_BLOCK_NONE: u8 = 3;
-
 macro_rules! define_channel {
     ($channel:ident, $doc:literal, $(($index:literal, $name:ident, $variant:ident)),*) => {
         crate::any_peripheral! {
@@ -215,12 +212,12 @@ impl Channels<'_, 1> {
     pub(crate) fn swap_tx_pixel_bytes(&mut self) {
         let tx = self.tx[0].index();
         let dma = DMA2D::regs();
-        dma.out_color_convert_ch(tx).write(|w| unsafe {
-            w.out_color_input_sel_ch().bits(2);
-            w.out_color_output_sel_ch().bits(2)
+        dma.out_color_convert_ch(tx).write(|w| {
+            w.out_color_input_sel_ch().other2byte();
+            w.out_color_output_sel_ch().direct()
         });
         dma.out_scramble_ch(tx)
-            .write(|w| unsafe { w.out_scramble_sel_pre_ch().bits(1) });
+            .write(|w| w.out_scramble_sel_pre_ch().byte201());
     }
 
     /// Configures the idle TX channel to convert limited-range YUV444 to RGB888 until reset.
@@ -246,11 +243,11 @@ impl Channels<'_, 1> {
             .write(|w| unsafe { w.out_color_param_l0_ch().bits(l0) });
         dma.out_color_param5_ch(tx)
             .write(|w| unsafe { w.out_color_param_l1_ch().bits(l1) });
-        // Input select 3 = 3-byte/pixel (YUV444), output select 2 = direct 3-byte output (RGB888).
-        dma.out_color_convert_ch(tx).write(|w| unsafe {
-            w.out_color_input_sel_ch().bits(3);
+        // Input select 3-byte/pixel (YUV444), output select direct 3-byte output (RGB888).
+        dma.out_color_convert_ch(tx).write(|w| {
+            w.out_color_input_sel_ch().other3byte();
             w.out_color_3b_proc_en_ch().set_bit();
-            w.out_color_output_sel_ch().bits(2)
+            w.out_color_output_sel_ch().direct()
         });
     }
 }

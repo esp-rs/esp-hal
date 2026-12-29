@@ -62,9 +62,11 @@ pub(super) fn is_tx_idle(info: &Info) -> bool {
 }
 
 pub(super) fn change_stop_bits(info: &Info, stop_bits: StopBits) {
-    info.regs()
-        .conf0()
-        .modify(|_, w| unsafe { w.stop_bit_num().bits(stop_bits as u8 + 1) });
+    info.regs().conf0().modify(|_, w| match stop_bits {
+        StopBits::_1 => w.stop_bit_num().bits1(),
+        StopBits::_1p5 => w.stop_bit_num().bits1_5(),
+        StopBits::_2 => w.stop_bit_num().bits2(),
+    });
 }
 
 pub(super) fn change_flow_control(
@@ -130,10 +132,10 @@ pub(super) fn suspend(info: &Info, en: bool) {
 
 #[cfg(sleep_driver_supported)]
 pub(super) fn set_wakeup_edge_threshold(info: &Info, threshold: u16) {
-    info.regs().sleep_conf2().modify(|_, w| unsafe {
+    info.regs().sleep_conf2().modify(|_, w| {
         // Wake on a number of rising edges on RX, which is the only mode of this driver.
-        w.wk_mode_sel().bits(0);
-        w.active_threshold().bits(threshold)
+        w.wk_mode_sel().active_threshold();
+        unsafe { w.active_threshold().bits(threshold) }
     });
 }
 
@@ -162,16 +164,21 @@ fn configure_rts_flow_ctrl(info: &Info, enable: bool, threshold: Option<u8>) {
 }
 
 pub(super) fn current_symbol_length(info: &Info) -> u8 {
+    use crate::pac::uart0::conf0::BIT_NUM;
     let conf0 = info.regs().conf0().read();
-    let data_bits = conf0.bit_num().bits() + 5; // 5 data bits are encoded as variant 0
+    let data_bits = match conf0.bit_num().variant() {
+        BIT_NUM::Bits5 => 5,
+        BIT_NUM::Bits6 => 6,
+        BIT_NUM::Bits7 => 7,
+        BIT_NUM::Bits8 => 8,
+    };
     let parity = conf0.parity_en().bit() as u8;
-    let mut stop_bits = conf0.stop_bit_num().bits();
-
-    match stop_bits {
-        1 => {}
+    let stop_bits = if conf0.stop_bit_num().is_bits1() {
+        1
+    } else {
         // esp-idf also counts 2 bits for settings 1.5 and 2 stop bits
-        _ => stop_bits = 2,
-    }
+        2
+    };
 
     1 + data_bits + parity + stop_bits
 }

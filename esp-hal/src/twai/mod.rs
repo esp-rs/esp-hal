@@ -997,10 +997,10 @@ where
             return;
         };
 
-        // Set or clear the rx filter mode bit depending on the filter type.
-        self.regs()
-            .mode()
-            .modify(|_, w| w.rx_filter_mode().bit(*filter_type == FilterType::Single));
+        self.regs().mode().modify(|_, w| match *filter_type {
+            FilterType::Single => w.rx_filter_mode().single(),
+            FilterType::Dual => w.rx_filter_mode().dual(),
+        });
 
         // Copy the filter to the peripheral.
         unsafe {

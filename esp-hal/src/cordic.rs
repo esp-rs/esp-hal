@@ -617,7 +617,7 @@ impl<'d> Cordic<'d, Blocking> {
         match x {
             ..0 => Err(Error::InvalidInput),
             0 => {
-                self.iterations(Function::Sqrt)?;
+                self.precision(Function::Sqrt)?;
                 Ok(None)
             }
             // Normalize to [0.25, 1) for the hardware input range of [0.1069, 1).
@@ -626,19 +626,27 @@ impl<'d> Cordic<'d, Blocking> {
         }
     }
 
-    fn iterations(&self, function: Function) -> Result<u8, Error> {
+    fn precision(&self, function: Function) -> Result<crate::pac::cordic::csr_cfg::PRES, Error> {
+        use crate::pac::cordic::csr_cfg::PRES;
         let max = match function {
             Function::Sqrt => Precision::Iterations12,
             _ => Precision::Iterations24,
-        } as u8;
-        let iterations = match self.precision {
-            Precision::Maximum => max,
-            precision => precision as u8,
         };
-        if iterations > max {
+        let precision = match self.precision {
+            Precision::Maximum => max,
+            precision => precision,
+        };
+        if (precision as u8) > (max as u8) {
             return Err(Error::UnsupportedPrecision);
         }
-        Ok(iterations)
+        Ok(match precision {
+            Precision::Iterations4 => PRES::Iter4,
+            Precision::Iterations8 => PRES::Iter8,
+            Precision::Iterations12 => PRES::Iter12,
+            Precision::Iterations16 => PRES::Iter16,
+            Precision::Iterations20 => PRES::Iter20,
+            Precision::Iterations24 | Precision::Maximum => PRES::Iter24,
+        })
     }
 
     fn calculate_q15(
@@ -694,7 +702,7 @@ impl<'d> Cordic<'d, Blocking> {
         const FAST_POLL_ATTEMPTS: usize = 1024;
         const SLOW_POLL_TIMEOUT: Duration = Duration::from_millis(2);
 
-        let iterations = self.iterations(function)?;
+        let pres = self.precision(function)?;
         let regs = self.peripheral.register_block();
         let Arguments {
             arg1_word,
@@ -703,14 +711,40 @@ impl<'d> Cordic<'d, Blocking> {
             q31,
         } = arguments;
         let pair = matches!(outputs, Outputs::Pair);
-        regs.csr_cfg().write(|w| unsafe {
-            w.func().bits(function as u8);
-            w.pres().bits(iterations / 4 - 1);
-            w.scale().bits(function.scale_exponent());
-            w.arg_num().bit(two_inputs);
-            w.res_num().bit(pair);
-            w.arg_size().bit(q31);
-            w.res_size().bit(q31)
+        use crate::pac::cordic::csr_cfg::FUNC;
+        let func = match function {
+            Function::Cos => FUNC::Cos,
+            Function::Sin => FUNC::Sin,
+            Function::Phase => FUNC::Phase,
+            Function::Modulus => FUNC::Modulus,
+            Function::Atan => FUNC::Arctan,
+            Function::Cosh => FUNC::Cosh,
+            Function::Sinh => FUNC::Sinh,
+            Function::Atanh => FUNC::Arctanh,
+            Function::Ln => FUNC::Ln,
+            Function::Sqrt => FUNC::Sqrt,
+        };
+        regs.csr_cfg().write(|w| {
+            w.func().variant(func);
+            w.pres().variant(pres);
+            unsafe { w.scale().bits(function.scale_exponent()) };
+            if two_inputs {
+                w.arg_num().two();
+            } else {
+                w.arg_num().one();
+            }
+            if pair {
+                w.res_num().two();
+            } else {
+                w.res_num().one();
+            }
+            if q31 {
+                w.arg_size().q31();
+                w.res_size().q31()
+            } else {
+                w.arg_size().q15();
+                w.res_size().q15()
+            }
         });
         regs.arg1().write(|w| unsafe { w.data().bits(arg1_word) });
         if q31 && two_inputs {

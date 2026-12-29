@@ -36,27 +36,6 @@ impl UartInstance {
         _old_config: Option<UartFunctionClockConfig>,
         new_config: UartFunctionClockConfig,
     ) {
-        let sel = cfg_select! {
-            any(esp32c5, esp32c61) => match new_config.sclk() {
-                UartFunctionClockSclk::Xtal => 0,
-                UartFunctionClockSclk::RcFast => 1,
-                UartFunctionClockSclk::PllF80m => 2,
-            },
-            esp32h4 => match new_config.sclk() {
-                UartFunctionClockSclk::Xtal => 0,
-                UartFunctionClockSclk::RcFast => 1,
-                UartFunctionClockSclk::PllF48m => 2,
-            },
-            any(esp32c6, esp32h2, esp32h21) => match new_config.sclk() {
-                #[cfg(esp32c6)]
-                UartFunctionClockSclk::PllF80m => 1,
-                #[cfg(any(esp32h2, esp32h21))]
-                UartFunctionClockSclk::PllF48m => 1,
-                UartFunctionClockSclk::RcFast => 2,
-                UartFunctionClockSclk::Xtal => 3,
-            },
-        };
-
         PCR::regs()
             .uart(match self {
                 UartInstance::Uart0 => 0,
@@ -65,12 +44,20 @@ impl UartInstance {
                 UartInstance::Uart2 => 2,
             })
             .clk_conf()
-            .modify(|_, w| unsafe {
-                w.sclk_sel().bits(sel);
-                w.sclk_div_a().bits(0);
-                w.sclk_div_b().bits(0);
-                w.sclk_div_num().bits(new_config.div_num() as _);
-                w
+            .modify(|_, w| {
+                match new_config.sclk() {
+                    UartFunctionClockSclk::Xtal => w.sclk_sel().xtal(),
+                    UartFunctionClockSclk::RcFast => w.sclk_sel().rc_fast(),
+                    #[cfg(any(esp32c5, esp32c6, esp32c61))]
+                    UartFunctionClockSclk::PllF80m => w.sclk_sel().pll_f80m(),
+                    #[cfg(any(esp32h2, esp32h21, esp32h4))]
+                    UartFunctionClockSclk::PllF48m => w.sclk_sel().pll_f48m(),
+                };
+                unsafe {
+                    w.sclk_div_a().bits(0);
+                    w.sclk_div_b().bits(0);
+                    w.sclk_div_num().bits(new_config.div_num() as _)
+                }
             });
     }
 

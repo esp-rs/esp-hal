@@ -246,7 +246,7 @@ fn ulp_run(wakeup_src: UlpCoreWakeupSource) {
     // for the hang issue recorded in IDF-4510.
     rtc_cntl
         .cocpu_ctrl()
-        .modify(|_, w| w.cocpu_sel().clear_bit());
+        .modify(|_, w| w.cocpu_sel().ulp_riscv());
 
     // Clear any spurious wakeup trigger interrupts upon ULP startup
     crate::rom::ets_delay_us(20);

@@ -187,17 +187,6 @@ pub enum PdmSigScaling {
     Mul4,
 }
 
-impl PdmSigScaling {
-    pub(crate) fn to_register(self) -> u8 {
-        match self {
-            Self::Div2 => 0,
-            Self::Mul1 => 1,
-            Self::Mul2 => 2,
-            Self::Mul4 => 3,
-        }
-    }
-}
-
 /// PDM TX line routing (HW v2+).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]

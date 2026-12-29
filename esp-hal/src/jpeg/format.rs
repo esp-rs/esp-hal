@@ -57,19 +57,23 @@ pub enum Subsampling {
     Grayscale,
 }
 
+use crate::pac::{dma2d::out_conf0_ch::MACRO_BLOCK_SIZE, jpeg::config::SAMPLE_SEL};
+
 pub(super) struct Sampling {
     luma_blocks: (u8, u8),
     pub(super) has_chroma: bool,
-    pub(super) sample_sel: u8,
-    pub(super) dma_macro_block_size: u8,
+    pub(super) sample_sel: SAMPLE_SEL,
+    pub(super) dma_macro_block_size: MACRO_BLOCK_SIZE,
 }
 
 impl Sampling {
     pub(super) fn new(subsampling: Subsampling) -> Self {
         let (luma_blocks, sample_sel, dma_macro_block_size) = match subsampling {
-            Subsampling::Yuv444 | Subsampling::Grayscale => ((1, 1), 0, 0),
-            Subsampling::Yuv422 => ((2, 1), 1, 1),
-            Subsampling::Yuv420 => ((2, 2), 2, 2),
+            Subsampling::Yuv444 | Subsampling::Grayscale => {
+                ((1, 1), SAMPLE_SEL::Yuv444, MACRO_BLOCK_SIZE::Size8x8)
+            }
+            Subsampling::Yuv422 => ((2, 1), SAMPLE_SEL::Yuv422, MACRO_BLOCK_SIZE::Size8x16),
+            Subsampling::Yuv420 => ((2, 2), SAMPLE_SEL::Yuv420, MACRO_BLOCK_SIZE::Size16x16),
         };
         Self {
             luma_blocks,

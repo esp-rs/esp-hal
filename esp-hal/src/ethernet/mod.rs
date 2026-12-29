@@ -173,7 +173,7 @@ macro_rules! implement_trait {
                 // TX-direction pads where no peripheral reads the feedback path.
                 crate::gpio::io_mux_reg(self.number()).modify(|_, w| {
                     unsafe { w.mcu_sel().bits(AlternateFunction::$af as u8) };
-                    unsafe { w.fun_drv().bits(2) }; // 20 mA, IDF default for EMAC pads
+                    w.fun_drv().ma20(); // IDF default for EMAC pads
                     w.fun_ie().set_bit()
                 });
             }
@@ -192,7 +192,7 @@ macro_rules! implement_output_trait {
                 let n = self.number();
                 crate::gpio::io_mux_reg(n).modify(|_, w| {
                     unsafe { w.mcu_sel().bits(AlternateFunction::$af as u8) };
-                    unsafe { w.fun_drv().bits(2) };
+                    w.fun_drv().ma20();
                     w.fun_ie().set_bit()
                 });
                 enable_gpio_output(n);

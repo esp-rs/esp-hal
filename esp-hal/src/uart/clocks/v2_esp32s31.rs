@@ -27,19 +27,20 @@ impl UartInstance {
         _old_config: Option<UartFunctionClockConfig>,
         new_config: UartFunctionClockConfig,
     ) {
-        let source = match new_config.sclk() {
-            UartFunctionClockSclk::Xtal => 0,
-            UartFunctionClockSclk::RcFast => 1,
-            UartFunctionClockSclk::PllF80m => 2,
-        };
         let divider = new_config.div_num() as u8;
         HP_SYS_CLKRST::regs()
             .uart_ctrl0(self as usize)
-            .modify(|_, w| unsafe {
-                w.clk_src_sel().bits(source);
-                w.sclk_div_num().bits(divider);
-                w.sclk_div_numerator().bits(0);
-                w.sclk_div_denominator().bits(0)
+            .modify(|_, w| {
+                match new_config.sclk() {
+                    UartFunctionClockSclk::Xtal => w.clk_src_sel().xtal(),
+                    UartFunctionClockSclk::RcFast => w.clk_src_sel().rc_fast(),
+                    UartFunctionClockSclk::PllF80m => w.clk_src_sel().ref_f80m(),
+                };
+                unsafe {
+                    w.sclk_div_num().bits(divider);
+                    w.sclk_div_numerator().bits(0);
+                    w.sclk_div_denominator().bits(0)
+                }
             });
     }
 

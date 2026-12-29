@@ -103,7 +103,11 @@ pub(crate) fn pulldown_enable(lp: u8, enable: bool) {
 // low-power number, so this function takes the digital number.
 #[expect(dead_code)]
 pub(crate) fn set_open_drain_output(gpio: u8, enable: bool) {
-    GPIO::regs()
-        .pin(gpio as usize)
-        .modify(|_, w| w.pad_driver().bit(enable));
+    GPIO::regs().pin(gpio as usize).modify(|_, w| {
+        if enable {
+            w.pad_driver().open_drain()
+        } else {
+            w.pad_driver().normal()
+        }
+    });
 }

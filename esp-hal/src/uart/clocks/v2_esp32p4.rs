@@ -55,41 +55,56 @@ impl UartInstance {
         _old_config: Option<UartFunctionClockConfig>,
         new_config: UartFunctionClockConfig,
     ) {
-        let sel = match new_config.sclk() {
-            UartFunctionClockSclk::Xtal => 0,
-            UartFunctionClockSclk::PllF80m => 2,
-            UartFunctionClockSclk::RcFast => 1,
-        };
         let div = new_config.div_num() as u8;
         let regs = HP_SYS_CLKRST::regs();
         match self {
             UartInstance::Uart0 => {
                 regs.peri_clk_ctrl110()
-                    .modify(|_, w| unsafe { w.uart0_clk_src_sel().bits(sel) });
+                    .modify(|_, w| match new_config.sclk() {
+                        UartFunctionClockSclk::Xtal => w.uart0_clk_src_sel().xtal(),
+                        UartFunctionClockSclk::RcFast => w.uart0_clk_src_sel().rc_fast(),
+                        UartFunctionClockSclk::PllF80m => w.uart0_clk_src_sel().pll_f80m(),
+                    });
                 regs.peri_clk_ctrl111()
                     .modify(|_, w| unsafe { w.uart0_sclk_div_num().bits(div) });
             }
             UartInstance::Uart1 => {
                 regs.peri_clk_ctrl111()
-                    .modify(|_, w| unsafe { w.uart1_clk_src_sel().bits(sel) });
+                    .modify(|_, w| match new_config.sclk() {
+                        UartFunctionClockSclk::Xtal => w.uart1_clk_src_sel().xtal(),
+                        UartFunctionClockSclk::RcFast => w.uart1_clk_src_sel().rc_fast(),
+                        UartFunctionClockSclk::PllF80m => w.uart1_clk_src_sel().pll_f80m(),
+                    });
                 regs.peri_clk_ctrl112()
                     .modify(|_, w| unsafe { w.uart1_sclk_div_num().bits(div) });
             }
             UartInstance::Uart2 => {
                 regs.peri_clk_ctrl112()
-                    .modify(|_, w| unsafe { w.uart2_clk_src_sel().bits(sel) });
+                    .modify(|_, w| match new_config.sclk() {
+                        UartFunctionClockSclk::Xtal => w.uart2_clk_src_sel().xtal(),
+                        UartFunctionClockSclk::RcFast => w.uart2_clk_src_sel().rc_fast(),
+                        UartFunctionClockSclk::PllF80m => w.uart2_clk_src_sel().pll_f80m(),
+                    });
                 regs.peri_clk_ctrl113()
                     .modify(|_, w| unsafe { w.uart2_sclk_div_num().bits(div) });
             }
             UartInstance::Uart3 => {
                 regs.peri_clk_ctrl113()
-                    .modify(|_, w| unsafe { w.uart3_clk_src_sel().bits(sel) });
+                    .modify(|_, w| match new_config.sclk() {
+                        UartFunctionClockSclk::Xtal => w.uart3_clk_src_sel().xtal(),
+                        UartFunctionClockSclk::RcFast => w.uart3_clk_src_sel().rc_fast(),
+                        UartFunctionClockSclk::PllF80m => w.uart3_clk_src_sel().pll_f80m(),
+                    });
                 regs.peri_clk_ctrl114()
                     .modify(|_, w| unsafe { w.uart3_sclk_div_num().bits(div) });
             }
             UartInstance::Uart4 => {
                 regs.peri_clk_ctrl114()
-                    .modify(|_, w| unsafe { w.uart4_clk_src_sel().bits(sel) });
+                    .modify(|_, w| match new_config.sclk() {
+                        UartFunctionClockSclk::Xtal => w.uart4_clk_src_sel().xtal(),
+                        UartFunctionClockSclk::RcFast => w.uart4_clk_src_sel().rc_fast(),
+                        UartFunctionClockSclk::PllF80m => w.uart4_clk_src_sel().pll_f80m(),
+                    });
                 regs.peri_clk_ctrl115()
                     .modify(|_, w| unsafe { w.uart4_sclk_div_num().bits(div) });
             }

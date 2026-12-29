@@ -839,9 +839,7 @@ pub(crate) mod octal_spi_impl {
             37,
         ];
         for pin in pins {
-            IO_MUX::regs()
-                .gpio(pin)
-                .modify(|_, w| unsafe { w.fun_drv().bits(3) });
+            IO_MUX::regs().gpio(pin).modify(|_, w| w.fun_drv().ma40());
         }
 
         IO_MUX::regs()

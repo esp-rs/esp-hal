@@ -133,6 +133,17 @@ for_each_aes_key_length! {
                     }
                 }
             }
+
+            impl From<Mode> for pac::aes::mode::MODE {
+                fn from(mode: Mode) -> Self {
+                    match mode {
+                        $(
+                            Mode::[<Encryption $bits>] => Self::[<Encrypt $bits>],
+                            Mode::[<Decryption $bits>] => Self::[<Decrypt $bits>],
+                        )*
+                    }
+                }
+            }
         }
     };
 }
@@ -213,7 +224,7 @@ impl<'d> Aes<'d> {
     fn is_idle(&mut self) -> bool {
         cfg_select! {
             esp32 => self.regs().idle().read().idle().bit_is_set(),
-            _ => self.regs().state().read().state().bits() == 0,
+            _ => self.regs().state().read().state().is_idle(),
         }
     }
 
@@ -254,7 +265,7 @@ impl<'d> Aes<'d> {
     }
 
     fn write_mode(&self, mode: Mode) {
-        self.regs().mode().write(|w| unsafe { w.bits(mode as _) });
+        self.regs().mode().write(|w| w.mode().variant(mode.into()));
     }
 
     #[cfg(aes_supports_dma)]
@@ -602,10 +613,27 @@ pub mod dma {
         }
 
         fn set_cipher_mode(&self, mode: CipherMode) {
+            use crate::pac::aes::block_mode::BLOCK_MODE;
+            let block_mode = match mode {
+                #[cfg(aes_dma_mode_ecb)]
+                CipherMode::Ecb => BLOCK_MODE::Ecb,
+                #[cfg(aes_dma_mode_cbc)]
+                CipherMode::Cbc => BLOCK_MODE::Cbc,
+                #[cfg(aes_dma_mode_ofb)]
+                CipherMode::Ofb => BLOCK_MODE::Ofb,
+                #[cfg(aes_dma_mode_ctr)]
+                CipherMode::Ctr => BLOCK_MODE::Ctr,
+                #[cfg(aes_dma_mode_cfb8)]
+                CipherMode::Cfb8 => BLOCK_MODE::Cfb8,
+                #[cfg(aes_dma_mode_cfb128)]
+                CipherMode::Cfb128 => BLOCK_MODE::Cfb128,
+                #[cfg(aes_dma_mode_gcm)]
+                CipherMode::Gcm => BLOCK_MODE::Gcm,
+            };
             self.aes
                 .regs()
                 .block_mode()
-                .modify(|_, w| unsafe { w.block_mode().bits(mode as u8) });
+                .modify(|_, w| w.block_mode().variant(block_mode));
 
             // FIXME: users should be able to choose between INC32 and INC128.
             // The CPU-driven `Ctr` needs to be updated to match if that's added.
@@ -613,7 +641,7 @@ pub mod dma {
                 self.aes
                     .regs()
                     .inc_sel()
-                    .modify(|_, w| w.inc_sel().set_bit());
+                    .modify(|_, w| w.inc_sel().inc128());
             }
         }
 
@@ -635,9 +663,7 @@ pub mod dma {
         }
 
         fn is_done(&self) -> bool {
-            const DMA_STATUS_DONE: u8 = 2;
-            // TODO: PAC should provide the variants
-            self.aes.regs().state().read().state().bits() == DMA_STATUS_DONE
+            self.aes.regs().state().read().state().is_done()
         }
     }
 

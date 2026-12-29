@@ -254,7 +254,7 @@ impl<Dm: DriverMode> Fill<'_, Dm> {
 
         let ppa = self.ppa.regs();
         ppa.blend_color_mode()
-            .write(|w| unsafe { w.blend_tx_cm().bits(spec.color_mode) });
+            .write(|w| w.blend_tx_cm().variant(spec.blend_tx_cm()));
         ppa.blend_fix_pixel()
             .write(|w| unsafe { w.blend_tx_fix_pixel().bits(color.fixed_pixel()) });
 

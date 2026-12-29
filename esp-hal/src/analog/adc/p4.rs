@@ -32,9 +32,6 @@ pub(super) const NUM_ATTENS: usize = 8;
 
 const ADC_VAL_MASK: u16 = 0xfff;
 
-/// Powers the SAR up by software, instead of leaving it to the FSM.
-const FORCE_XPD_SAR_PU: u8 = 3;
-
 impl<ADCX> AdcConfig<ADCX>
 where
     ADCX: RegisterAccess,
@@ -181,7 +178,7 @@ impl RegisterAccess for crate::peripherals::ADC1<'_> {
     fn power_up() {
         LP_ADC::regs()
             .force_wpd_sar()
-            .modify(|_, w| unsafe { w.force_xpd_sar1().bits(FORCE_XPD_SAR_PU) });
+            .modify(|_, w| w.force_xpd_sar1().force_on());
     }
 
     fn set_sar_clk_div() {
@@ -301,7 +298,7 @@ impl RegisterAccess for crate::peripherals::ADC2<'_> {
     fn power_up() {
         LP_ADC::regs()
             .force_wpd_sar()
-            .modify(|_, w| unsafe { w.force_xpd_sar2().bits(FORCE_XPD_SAR_PU) });
+            .modify(|_, w| w.force_xpd_sar2().force_on());
     }
 
     fn set_sar_clk_div() {

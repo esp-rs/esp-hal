@@ -52,24 +52,34 @@ impl<const TIM: u8, PWM: PwmPeripheral> Timer<TIM, PWM> {
     /// events but this HAL does not expose these for now.
     pub fn start(&mut self, timer_config: TimerClockConfig) {
         // write prescaler and period with immediate update method
-        self.cfg0().write(|w| unsafe {
-            w.prescale().bits(timer_config.prescaler);
-            w.period().bits(timer_config.period);
-            w.period_upmethod()
-                .bits(timer_config.period_updating_method as u8)
+        self.cfg0().write(|w| {
+            unsafe {
+                w.prescale().bits(timer_config.prescaler);
+                w.period().bits(timer_config.period);
+            }
+            match timer_config.period_updating_method {
+                PeriodUpdatingMethod::Immediately => w.period_upmethod().immediate(),
+                PeriodUpdatingMethod::TimerEqualsZero => w.period_upmethod().tez(),
+                PeriodUpdatingMethod::Sync => w.period_upmethod().sync(),
+                PeriodUpdatingMethod::TimerEqualsZeroOrSync => w.period_upmethod().tez_or_sync(),
+            }
         });
 
         // set timer to continuously run and set the timer working mode
-        self.cfg1().write(|w| unsafe {
-            w.start().bits(2);
-            w.mod_().bits(timer_config.mode as u8)
+        self.cfg1().write(|w| {
+            w.start().start_free_run();
+            match timer_config.mode {
+                PwmWorkingMode::Increase => w.mod_().increase(),
+                PwmWorkingMode::Decrease => w.mod_().decrease(),
+                PwmWorkingMode::UpDown => w.mod_().up_down(),
+            }
         });
     }
 
     /// Stops the timer in its current state.
     pub fn stop(&mut self) {
         // freeze the timer
-        self.cfg1().write(|w| unsafe { w.mod_().bits(0) });
+        self.cfg1().write(|w| w.mod_().freeze());
     }
 
     /// Sets the timer counter to the provided value.
@@ -79,7 +89,10 @@ impl<const TIM: u8, PWM: PwmPeripheral> Timer<TIM, PWM> {
         let tmr = unsafe { Self::tmr() };
         let sw = tmr.sync().read().sw().bit_is_set();
         tmr.sync().write(|w| {
-            w.phase_direction().bit(direction as u8 != 0);
+            match direction {
+                CounterDirection::Increasing => w.phase_direction().increase(),
+                CounterDirection::Decreasing => w.phase_direction().decrease(),
+            };
             unsafe {
                 w.phase().bits(phase);
             }
@@ -92,7 +105,12 @@ impl<const TIM: u8, PWM: PwmPeripheral> Timer<TIM, PWM> {
         // SAFETY:
         // We only read from our TIMERx_STATUS register
         let reg = unsafe { Self::tmr() }.status().read();
-        (reg.value().bits(), reg.direction().bit_is_set().into())
+        let direction = if reg.direction().is_decrease() {
+            CounterDirection::Decreasing
+        } else {
+            CounterDirection::Increasing
+        };
+        (reg.value().bits(), direction)
     }
 
     fn cfg0(&mut self) -> pac::mcpwm0::timer::CFG0 {

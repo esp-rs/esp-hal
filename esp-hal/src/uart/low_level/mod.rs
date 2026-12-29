@@ -670,16 +670,19 @@ impl Info {
     }
 
     fn change_data_bits(&self, data_bits: DataBits) {
-        self.regs()
-            .conf0()
-            .modify(|_, w| unsafe { w.bit_num().bits(data_bits as u8) });
+        self.regs().conf0().modify(|_, w| match data_bits {
+            DataBits::_5 => w.bit_num().bits5(),
+            DataBits::_6 => w.bit_num().bits6(),
+            DataBits::_7 => w.bit_num().bits7(),
+            DataBits::_8 => w.bit_num().bits8(),
+        });
     }
 
     fn change_parity(&self, parity: Parity) {
         self.regs().conf0().modify(|_, w| match parity {
             Parity::None => w.parity_en().clear_bit(),
-            Parity::Even => w.parity_en().set_bit().parity().clear_bit(),
-            Parity::Odd => w.parity_en().set_bit().parity().set_bit(),
+            Parity::Even => w.parity_en().set_bit().parity().even(),
+            Parity::Odd => w.parity_en().set_bit().parity().odd(),
         });
     }
 

@@ -8,7 +8,12 @@ use crate::{gpio::OutputSignal, pac::ledc::RegisterBlock, soc::clocks, time::Rat
 pub(super) fn set_global_slow_clock(ledc: &RegisterBlock, clock_source: LSGlobalClkSource) {
     match clock_source {
         LSGlobalClkSource::APBClk => {
-            ledc.conf().write(|w| unsafe { w.apb_clk_sel().bits(1) });
+            ledc.conf().write(|w| {
+                cfg_select! {
+                    esp32c2 => w.apb_clk_sel().pll_f60m(),
+                    _ => w.apb_clk_sel().apb(),
+                }
+            });
         }
     }
     ledc.timer(0).conf().modify(|_, w| w.para_up().set_bit());
@@ -29,15 +34,21 @@ pub(super) fn ls_configure_hw(
     duty: u8,
     use_ref_tick: bool,
 ) {
-    ledc.timer(number as usize).conf().modify(|_, w| unsafe {
+    ledc.timer(number as usize).conf().modify(|_, w| {
         #[cfg(soc_has_clock_node_ref_tick)]
-        w.tick_sel().bit(use_ref_tick);
+        if use_ref_tick {
+            w.tick_sel().ref_tick();
+        } else {
+            w.tick_sel().ledc_pwm_clk();
+        }
         #[cfg(not(soc_has_clock_node_ref_tick))]
         let _ = use_ref_tick;
         w.rst().clear_bit();
         w.pause().clear_bit();
-        w.clk_div().bits(divisor);
-        w.duty_res().bits(duty)
+        unsafe {
+            w.clk_div().bits(divisor);
+            w.duty_res().bits(duty)
+        }
     });
 }
 
@@ -65,14 +76,19 @@ pub(super) fn output_signal(ch_num: ChannelNumber, _is_hs: bool) -> OutputSignal
 pub(super) fn set_channel(
     ledc: &RegisterBlock,
     ch_num: ChannelNumber,
-    timer_number: u8,
+    timer_number: TimerNumber,
     _is_hs: bool,
 ) {
     let ch = ledc.ch(ch_num as usize);
     ch.hpoint().write(|w| unsafe { w.hpoint().bits(0x0) });
     ch.conf0().modify(|_, w| {
         w.sig_out_en().set_bit();
-        unsafe { w.timer_sel().bits(timer_number) }
+        match timer_number {
+            TimerNumber::Timer0 => w.timer_sel().timer0(),
+            TimerNumber::Timer1 => w.timer_sel().timer1(),
+            TimerNumber::Timer2 => w.timer_sel().timer2(),
+            TimerNumber::Timer3 => w.timer_sel().timer3(),
+        }
     });
 }
 

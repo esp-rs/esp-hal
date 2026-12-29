@@ -506,12 +506,12 @@ impl Rwdt {
             esp32p4 => regs.config0(),
             _ => regs.wdtconfig0(),
         };
-        cfg_reg.modify(|_, w| unsafe {
-            w.wdt_stg0().bits(if enable {
-                RwdtStageAction::Interrupt as u8
+        cfg_reg.modify(|_, w| {
+            if enable {
+                w.wdt_stg0().interrupt()
             } else {
-                RwdtStageAction::ResetSystem as u8
-            })
+                w.wdt_stg0().reset_rtc()
+            }
         });
 
         regs.int_ena().modify(|_, w| {
@@ -586,19 +586,21 @@ impl Rwdt {
             _ => regs.wdtconfig0(),
         };
 
-        config0.write(|w| unsafe {
+        config0.write(|w| {
             if enable {
                 w.wdt_flashboot_mod_en().bit(false);
                 w.wdt_pause_in_slp().set_bit();
-                w.wdt_cpu_reset_length().bits(7);
-                w.wdt_sys_reset_length().bits(7);
-                w.wdt_stg0().bits(RwdtStageAction::ResetSystem as u8);
-                w.wdt_stg1().bits(RwdtStageAction::Off as u8);
-                w.wdt_stg2().bits(RwdtStageAction::Off as u8);
-                w.wdt_stg3().bits(RwdtStageAction::Off as u8);
+                unsafe {
+                    w.wdt_cpu_reset_length().bits(7);
+                    w.wdt_sys_reset_length().bits(7);
+                }
+                w.wdt_stg0().reset_rtc();
+                w.wdt_stg1().off();
+                w.wdt_stg2().off();
+                w.wdt_stg3().off();
                 w.wdt_en().set_bit()
             } else {
-                w.bits(0)
+                unsafe { w.bits(0) }
             }
         });
 
@@ -634,13 +636,27 @@ impl Rwdt {
             esp32p4 => regs.config0(),
             _ => regs.wdtconfig0(),
         };
-        cfg_reg.modify(|_, w| unsafe {
-            match stage {
-                RwdtStage::Stage0 => w.wdt_stg0().bits(action as u8),
-                RwdtStage::Stage1 => w.wdt_stg1().bits(action as u8),
-                RwdtStage::Stage2 => w.wdt_stg2().bits(action as u8),
-                RwdtStage::Stage3 => w.wdt_stg3().bits(action as u8),
-            }
+        cfg_reg.modify(|_, w| match (stage, action) {
+            (RwdtStage::Stage0, RwdtStageAction::Off) => w.wdt_stg0().off(),
+            (RwdtStage::Stage0, RwdtStageAction::Interrupt) => w.wdt_stg0().interrupt(),
+            (RwdtStage::Stage0, RwdtStageAction::ResetCpu) => w.wdt_stg0().reset_cpu(),
+            (RwdtStage::Stage0, RwdtStageAction::ResetCore) => w.wdt_stg0().reset_system(),
+            (RwdtStage::Stage0, RwdtStageAction::ResetSystem) => w.wdt_stg0().reset_rtc(),
+            (RwdtStage::Stage1, RwdtStageAction::Off) => w.wdt_stg1().off(),
+            (RwdtStage::Stage1, RwdtStageAction::Interrupt) => w.wdt_stg1().interrupt(),
+            (RwdtStage::Stage1, RwdtStageAction::ResetCpu) => w.wdt_stg1().reset_cpu(),
+            (RwdtStage::Stage1, RwdtStageAction::ResetCore) => w.wdt_stg1().reset_system(),
+            (RwdtStage::Stage1, RwdtStageAction::ResetSystem) => w.wdt_stg1().reset_rtc(),
+            (RwdtStage::Stage2, RwdtStageAction::Off) => w.wdt_stg2().off(),
+            (RwdtStage::Stage2, RwdtStageAction::Interrupt) => w.wdt_stg2().interrupt(),
+            (RwdtStage::Stage2, RwdtStageAction::ResetCpu) => w.wdt_stg2().reset_cpu(),
+            (RwdtStage::Stage2, RwdtStageAction::ResetCore) => w.wdt_stg2().reset_system(),
+            (RwdtStage::Stage2, RwdtStageAction::ResetSystem) => w.wdt_stg2().reset_rtc(),
+            (RwdtStage::Stage3, RwdtStageAction::Off) => w.wdt_stg3().off(),
+            (RwdtStage::Stage3, RwdtStageAction::Interrupt) => w.wdt_stg3().interrupt(),
+            (RwdtStage::Stage3, RwdtStageAction::ResetCpu) => w.wdt_stg3().reset_cpu(),
+            (RwdtStage::Stage3, RwdtStageAction::ResetCore) => w.wdt_stg3().reset_system(),
+            (RwdtStage::Stage3, RwdtStageAction::ResetSystem) => w.wdt_stg3().reset_rtc(),
         });
 
         self.set_write_protection(true);

@@ -1512,9 +1512,7 @@ fn configure_iomux_pad(pin: u8, af: crate::gpio::AlternateFunction) {
         // except ESP32 (where the default of 2 is sufficient). Matches
         // `configure_pin_iomux`.
         #[cfg(not(esp32))]
-        unsafe {
-            w.fun_drv().bits(3)
-        };
+        w.fun_drv().ma40();
         w
     });
 }

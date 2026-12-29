@@ -48,9 +48,14 @@ impl RegisterAccess for AhbGdmaTxChannel<'_> {
         cfg_select! {
             dma_ext_mem_configurable_block_size => {
                 if psram {
-                    self.ch().out_conf1().modify(|_, w| unsafe {
-                        w.out_ext_mem_bk_size().bits(ext_mem_block_size(external))
-                    });
+                    self.ch()
+                        .out_conf1()
+                        .modify(|_, w| match ext_mem_block_size(external) {
+                            0 => w.out_ext_mem_bk_size().bytes16(),
+                            1 => w.out_ext_mem_bk_size().bytes32(),
+                            2 => w.out_ext_mem_bk_size().bytes64(),
+                            _ => unreachable!(),
+                        });
                 }
             }
             _ => {
@@ -304,9 +309,14 @@ impl RegisterAccess for AhbGdmaRxChannel<'_> {
         cfg_select! {
             dma_ext_mem_configurable_block_size => {
                 if psram {
-                    self.ch().in_conf1().modify(|_, w| unsafe {
-                        w.in_ext_mem_bk_size().bits(ext_mem_block_size(external))
-                    });
+                    self.ch()
+                        .in_conf1()
+                        .modify(|_, w| match ext_mem_block_size(external) {
+                            0 => w.in_ext_mem_bk_size().bytes16(),
+                            1 => w.in_ext_mem_bk_size().bytes32(),
+                            2 => w.in_ext_mem_bk_size().bytes64(),
+                            _ => unreachable!(),
+                        });
                 }
             }
             _ => {

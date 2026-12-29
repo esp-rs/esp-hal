@@ -311,15 +311,13 @@ where
                 reg.conf0().modify(|_, w| {
                     cfg_select! {
                         uhci_combined_uart_selector_field => {
-                            unsafe {
-                                w.uart_sel().bits(
-                                    match &self.uart.tx.uart.0 {
-                                        $(super::any::Inner::$variant(_) => {
-                                            debug!("Uhci will use UART{}", stringify!($id));
-                                            $id
-                                        })*
-                                    }
-                                )
+                            paste::paste! {
+                                match &self.uart.tx.uart.0 {
+                                    $(super::any::Inner::$variant(_) => {
+                                        debug!("Uhci will use UART{}", stringify!($id));
+                                        w.uart_sel().[< uart $id >]()
+                                    })*
+                                }
                             }
                         }
                         _ => {

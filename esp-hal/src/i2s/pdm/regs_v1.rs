@@ -48,22 +48,33 @@ fn configure_tx(i2s: &Info, config: &super::PdmTxConfig) -> Result<(), PdmError>
     regs.sample_rate_conf()
         .modify(|_, w| unsafe { w.tx_bits_mod().bits(16) });
 
-    regs.fifo_conf().modify(|_, w| unsafe {
-        w.tx_fifo_mod().bits(if is_mono { 1 } else { 0 });
+    regs.fifo_conf().modify(|_, w| {
+        if is_mono {
+            w.tx_fifo_mod().single16bit();
+        } else {
+            w.tx_fifo_mod().dual16bit();
+        }
         w.tx_fifo_mod_force_en().set_bit()
     });
 
     if pcm {
-        regs.pdm_conf().modify(|_, w| unsafe {
-            w.tx_pdm_prescale().bits(config.slot.sd_prescale);
+        use crate::pac::i2s0::pdm_conf::PDM_SCALE;
+        let to_shift = |scale: super::PdmSigScaling| match scale {
+            super::PdmSigScaling::Div2 => PDM_SCALE::Div2,
+            super::PdmSigScaling::Mul1 => PDM_SCALE::Mul1,
+            super::PdmSigScaling::Mul2 => PDM_SCALE::Mul2,
+            super::PdmSigScaling::Mul4 => PDM_SCALE::Mul4,
+        };
+        regs.pdm_conf().modify(|_, w| {
+            unsafe { w.tx_pdm_prescale().bits(config.slot.sd_prescale) };
             w.tx_pdm_sigmadelta_in_shift()
-                .bits(config.slot.sd_scale.to_register());
+                .variant(to_shift(config.slot.sd_scale));
             w.tx_pdm_hp_in_shift()
-                .bits(config.slot.hp_scale.to_register());
+                .variant(to_shift(config.slot.hp_scale));
             w.tx_pdm_lp_in_shift()
-                .bits(config.slot.lp_scale.to_register());
+                .variant(to_shift(config.slot.lp_scale));
             w.tx_pdm_sinc_in_shift()
-                .bits(config.slot.sinc_scale.to_register())
+                .variant(to_shift(config.slot.sinc_scale))
         });
 
         if clock.over_sample_ratio > 0 {
@@ -133,8 +144,12 @@ fn configure_rx(i2s: &Info, config: &super::PdmRxConfig) -> Result<(), PdmError>
     regs.sample_rate_conf()
         .modify(|_, w| unsafe { w.rx_bits_mod().bits(16) });
 
-    regs.fifo_conf().modify(|_, w| unsafe {
-        w.rx_fifo_mod().bits(if is_mono { 1 } else { 0 });
+    regs.fifo_conf().modify(|_, w| {
+        if is_mono {
+            w.rx_fifo_mod().single16bit();
+        } else {
+            w.rx_fifo_mod().dual16bit();
+        }
         w.rx_fifo_mod_force_en().set_bit()
     });
 
@@ -151,8 +166,10 @@ fn configure_rx(i2s: &Info, config: &super::PdmRxConfig) -> Result<(), PdmError>
     regs.pdm_conf().modify(|_, w| {
         w.rx_pdm_en().set_bit();
         w.pdm2pcm_conv_en().bit(pdm2pcm);
-        w.rx_pdm_sinc_dsr_16_en()
-            .bit(config.clock.downsample_rate == super::PdmDownsampleRate::Dsr16s)
+        match config.clock.downsample_rate {
+            super::PdmDownsampleRate::Dsr16s => w.rx_pdm_sinc_dsr_16_en().dsr128(),
+            super::PdmDownsampleRate::Dsr8s => w.rx_pdm_sinc_dsr_16_en().dsr64(),
+        }
     });
 
     Ok(())

@@ -23,26 +23,33 @@ impl SpiInstance {
         _old_config: Option<SpiFunctionClockConfig>,
         new_config: SpiFunctionClockConfig,
     ) {
-        let source = match new_config.sclk() {
-            SpiFunctionClockSclk::Xtal => 0,
-            SpiFunctionClockSclk::RcFast => 1,
-            SpiFunctionClockSclk::Bbpll => 2,
-        };
         let div_num = new_config.div_num() as u8;
 
         match self {
             SpiInstance::Spi2 => {
-                HP_SYS_CLKRST::regs().gpspi2_ctrl0().modify(|_, w| unsafe {
-                    w.clk_src_sel().bits(source);
-                    w.hs_clk_div_num().bits(div_num);
-                    w.mst_clk_div_num().bits(0)
+                HP_SYS_CLKRST::regs().gpspi2_ctrl0().modify(|_, w| {
+                    match new_config.sclk() {
+                        SpiFunctionClockSclk::Xtal => w.clk_src_sel().xtal(),
+                        SpiFunctionClockSclk::RcFast => w.clk_src_sel().rc_fast(),
+                        SpiFunctionClockSclk::Bbpll => w.clk_src_sel().bbpll(),
+                    };
+                    unsafe {
+                        w.hs_clk_div_num().bits(div_num);
+                        w.mst_clk_div_num().bits(0)
+                    }
                 });
             }
             SpiInstance::Spi3 => {
-                HP_SYS_CLKRST::regs().gpspi3_ctrl0().modify(|_, w| unsafe {
-                    w.clk_src_sel().bits(source);
-                    w.hs_clk_div_num().bits(div_num);
-                    w.mst_clk_div_num().bits(0)
+                HP_SYS_CLKRST::regs().gpspi3_ctrl0().modify(|_, w| {
+                    match new_config.sclk() {
+                        SpiFunctionClockSclk::Xtal => w.clk_src_sel().xtal(),
+                        SpiFunctionClockSclk::RcFast => w.clk_src_sel().rc_fast(),
+                        SpiFunctionClockSclk::Bbpll => w.clk_src_sel().bbpll(),
+                    };
+                    unsafe {
+                        w.hs_clk_div_num().bits(div_num);
+                        w.mst_clk_div_num().bits(0)
+                    }
                 });
             }
         }

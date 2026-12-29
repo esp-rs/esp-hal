@@ -14,7 +14,13 @@ pub(super) fn set_2byte_mode(regs: &pac::lcd_cam::RegisterBlock, enable: bool) {
     regs.lcd_user().modify(|_, w| {
         cfg_select! {
             esp32s3 => w.lcd_2byte_en().bit(enable),
-            _ => unsafe { w.lcd_byte_mode().bits(if enable { 1 } else { 0 }) },
+            _ => {
+                if enable {
+                    w.lcd_byte_mode().bits16()
+                } else {
+                    w.lcd_byte_mode().bits8()
+                }
+            }
         }
     });
 }

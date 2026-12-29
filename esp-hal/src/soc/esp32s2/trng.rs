@@ -19,7 +19,7 @@ pub(crate) fn ensure_randomness() {
 
     APB_SARADC::regs()
         .clkm_conf()
-        .modify(|_, w| unsafe { w.clk_sel().bits(2) });
+        .modify(|_, w| w.clk_sel().apb());
 
     LPWR::regs().ana_conf().modify(|_, w| {
         w.sar_i2c_force_pd().clear_bit();
@@ -62,7 +62,7 @@ pub(crate) fn ensure_randomness() {
 
     APB_SARADC::regs()
         .ctrl()
-        .modify(|_, w| unsafe { w.work_mode().bits(1) });
+        .modify(|_, w| w.work_mode().double());
 
     APB_SARADC::regs()
         .ctrl2()
@@ -78,7 +78,7 @@ pub(crate) fn ensure_randomness() {
     });
     APB_SARADC::regs()
         .ctrl()
-        .modify(|_, w| w.start_force().clear_bit());
+        .modify(|_, w| w.start_force().fsm());
     APB_SARADC::regs()
         .ctrl2()
         .modify(|_, w| w.timer_en().set_bit());

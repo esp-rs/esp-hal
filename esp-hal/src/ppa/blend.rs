@@ -445,20 +445,32 @@ impl<Dm: DriverMode> Blend<'_, Dm> {
         configure_dma_channels(&mut self.channels, DescriptorMode::Block);
 
         let ppa = self.ppa.regs();
-        ppa.blend_color_mode().write(|w| unsafe {
-            w.blend0_rx_cm().bits(bg_spec.color_mode);
-            w.blend1_rx_cm().bits(fg_spec.color_mode);
-            w.blend_tx_cm().bits(out_spec.color_mode);
-            w.blend0_rx_yuv_range()
-                .bit(config.background_yuv_range == ColorRange::Full);
-            w.blend0_rx_yuv2rgb_protocal()
-                .bit(config.background_yuv_standard == ColorStandard::Bt709);
-            w.blend_tx_yuv_range()
-                .bit(config.output_yuv_range == ColorRange::Full);
-            w.blend_tx_rgb2yuv_protocal()
-                .bit(config.output_yuv_standard == ColorStandard::Bt709);
+        ppa.blend_color_mode().write(|w| {
+            w.blend0_rx_cm().variant(bg_spec.blend_bg_cm());
+            match foreground.format {
+                ForegroundFormat::Argb8888 => w.blend1_rx_cm().argb8888(),
+                ForegroundFormat::Rgb888 => w.blend1_rx_cm().rgb888(),
+                ForegroundFormat::Rgb565 => w.blend1_rx_cm().rgb565(),
+            };
+            w.blend_tx_cm().variant(out_spec.blend_tx_cm());
+            match config.background_yuv_range {
+                ColorRange::Limited => w.blend0_rx_yuv_range().limit(),
+                ColorRange::Full => w.blend0_rx_yuv_range().full(),
+            };
+            match config.background_yuv_standard {
+                ColorStandard::Bt601 => w.blend0_rx_yuv2rgb_protocal().bt601(),
+                ColorStandard::Bt709 => w.blend0_rx_yuv2rgb_protocal().bt709(),
+            };
+            match config.output_yuv_range {
+                ColorRange::Limited => w.blend_tx_yuv_range().limit(),
+                ColorRange::Full => w.blend_tx_yuv_range().full(),
+            };
+            match config.output_yuv_standard {
+                ColorStandard::Bt601 => w.blend_tx_rgb2yuv_protocal().bt601(),
+                ColorStandard::Bt709 => w.blend_tx_rgb2yuv_protocal().bt709(),
+            };
             w.blend0_rx_yuv422_byte_order()
-                .bits(bg_spec.yuv422_byte_order)
+                .variant(bg_spec.blend_yuv422_byte_order())
         });
         ppa.blend_byte_order().write(|w| {
             w.blend0_rx_byte_swap_en().bit(config.background_byte_swap);
@@ -468,12 +480,20 @@ impl<Dm: DriverMode> Blend<'_, Dm> {
         });
         let (bg_mod, bg_fix, bg_inv) = config.background_alpha_update.reg_fields();
         let (fg_mod, fg_fix, fg_inv) = config.foreground_alpha_update.reg_fields();
-        ppa.blend_fix_alpha().write(|w| unsafe {
-            w.blend0_rx_alpha_mod().bits(bg_mod);
-            w.blend0_rx_fix_alpha().bits(bg_fix);
+        ppa.blend_fix_alpha().write(|w| {
+            match bg_mod {
+                super::AlphaMode::NoChange => w.blend0_rx_alpha_mod().no_change(),
+                super::AlphaMode::Replace => w.blend0_rx_alpha_mod().replace(),
+                super::AlphaMode::Scale => w.blend0_rx_alpha_mod().scale(),
+            };
+            unsafe { w.blend0_rx_fix_alpha().bits(bg_fix) };
             w.blend0_rx_alpha_inv().bit(bg_inv);
-            w.blend1_rx_alpha_mod().bits(fg_mod);
-            w.blend1_rx_fix_alpha().bits(fg_fix);
+            match fg_mod {
+                super::AlphaMode::NoChange => w.blend1_rx_alpha_mod().no_change(),
+                super::AlphaMode::Replace => w.blend1_rx_alpha_mod().replace(),
+                super::AlphaMode::Scale => w.blend1_rx_alpha_mod().scale(),
+            };
+            unsafe { w.blend1_rx_fix_alpha().bits(fg_fix) };
             w.blend1_rx_alpha_inv().bit(fg_inv)
         });
         self.ppa.set_rgb2gray(config.rgb2gray);

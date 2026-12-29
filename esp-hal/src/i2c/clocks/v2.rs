@@ -17,9 +17,9 @@ impl I2cInstance {
             I2cInstance::I2c0 => crate::peripherals::I2C0::regs(),
             I2cInstance::I2c1 => crate::peripherals::I2C1::regs(),
         };
-        regs.ctr().modify(|_, w| {
-            w.ref_always_on()
-                .bit(!matches!(new_config.sclk(), I2cFunctionClockSclk::RefTick))
+        regs.ctr().modify(|_, w| match new_config.sclk() {
+            I2cFunctionClockSclk::RefTick => w.ref_always_on().ref_tick(),
+            _ => w.ref_always_on().apb(),
         });
     }
 }

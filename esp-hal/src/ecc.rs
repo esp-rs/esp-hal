@@ -788,6 +788,52 @@ impl Info {
         curve: EllipticCurve,
         #[cfg(ecc_has_modular_arithmetic)] mod_base: EccModBase,
     ) {
+        macro_rules! work_mode_to_pac {
+            (AffinePointMultiplication) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::PointMul
+            };
+            (FiniteFieldDivision) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::Division
+            };
+            (AffinePointVerification) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::Verify
+            };
+            (AffinePointVerificationAndMultiplication) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::VerifyThenPointMul
+            };
+            (JacobianPointMultiplication) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::JacobianPointMul
+            };
+            (AffinePointAddition) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::PointAdd
+            };
+            (JacobianPointVerification) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::JacobianVerify
+            };
+            (AffinePointVerificationAndJacobianPointMultiplication) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::VerifyThenJacobianPointMul
+            };
+            (ModularAddition) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::ModAdd
+            };
+            (ModularSubtraction) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::ModSub
+            };
+            (ModularMultiplication) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::ModMul
+            };
+            (ModularDivision) => {
+                crate::pac::ecc::mult_conf::WORK_MODE::ModDiv
+            };
+        }
+        let work_mode;
+        for_each_ecc_working_mode! {
+            (all $(($_id:tt, $mode_name:ident)),*) => {
+                work_mode = match mode {
+                    $(WorkMode::$mode_name => work_mode_to_pac!($mode_name),)*
+                }
+            };
+        };
         let curve_variant;
         for_each_ecc_curve! {
             (all $(($_id:tt, $name:ident, $_bits:tt)),*) => {
@@ -796,12 +842,15 @@ impl Info {
                 }
             };
         };
-        self.regs.mult_conf().modify(|_, w| unsafe {
-            w.work_mode().bits(mode as u8);
+        self.regs.mult_conf().modify(|_, w| {
+            w.work_mode().variant(work_mode);
             w.key_length().variant(curve_variant);
 
             #[cfg(ecc_has_modular_arithmetic)]
-            w.mod_base().bit(mod_base as u8 == 1);
+            match mod_base {
+                EccModBase::OrderOfCurve => w.mod_base().order_n(),
+                EccModBase::PrimeModulus => w.mod_base().prime_p(),
+            };
 
             w.start().set_bit()
         });

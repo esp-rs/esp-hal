@@ -33,7 +33,7 @@ pub(crate) fn ensure_randomness() {
         regi2c::ADC_SAR_ENT_RTC.write_field(1);
         regi2c::ADC_SAR_DTEST_RTC.write_field(1);
 
-        apb_saradc.clkm_conf().modify(|_, w| w.clk_sel().bits(2));
+        apb_saradc.clkm_conf().modify(|_, w| w.clk_sel().apb());
         apb_saradc.ctrl().modify(|_, w| w.sar_clk_gated().set_bit());
         apb_saradc.clkm_conf().modify(|_, w| w.clk_en().set_bit());
 

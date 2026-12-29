@@ -204,14 +204,22 @@ impl I2sInstance {
         let clkrst = HP_SYS_CLKRST::regs();
         match self {
             Self::I2s0 => {
-                clkrst
-                    .i2s0_rx_ctrl0()
-                    .modify(|_, w| w.mst_clk_sel().bit(tx));
+                clkrst.i2s0_rx_ctrl0().modify(|_, w| {
+                    if tx {
+                        w.mst_clk_sel().tx()
+                    } else {
+                        w.mst_clk_sel().rx()
+                    }
+                });
             }
             Self::I2s1 => {
-                clkrst
-                    .i2s1_rx_ctrl0()
-                    .modify(|_, w| w.mst_clk_sel().bit(tx));
+                clkrst.i2s1_rx_ctrl0().modify(|_, w| {
+                    if tx {
+                        w.mst_clk_sel().tx()
+                    } else {
+                        w.mst_clk_sel().rx()
+                    }
+                });
             }
         }
     }

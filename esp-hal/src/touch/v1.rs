@@ -48,31 +48,30 @@ pub(super) fn deinit() {
 pub(super) fn apply_config(config: &Config) {
     let sens = SENS::regs();
 
-    sens.sar_touch_ctrl1().modify(|_, w| unsafe {
-        w.touch_out_sel()
-            .bit(config.threshold_mode == ThresholdMode::GreaterThan)
-            // Interrupt only on set 1
-            .touch_out_1en()
-            .set_bit()
-            .touch_meas_delay()
-            .bits(config.measurement_duration)
-            // TODO Chip Specific
-            .touch_xpd_wait()
-            .bits(0xff)
+    sens.sar_touch_ctrl1().modify(|_, w| {
+        if config.threshold_mode == ThresholdMode::GreaterThan {
+            w.touch_out_sel().above_threshold();
+        } else {
+            w.touch_out_sel().below_threshold();
+        }
+        // Interrupt only on set 1
+        w.touch_out_1en().set1only();
+        unsafe {
+            w.touch_meas_delay()
+                .bits(config.measurement_duration)
+                // TODO Chip Specific
+                .touch_xpd_wait()
+                .bits(0xff)
+        }
     });
 
-    sens.sar_touch_ctrl2().modify(|_, w| unsafe {
-        w
-            // Reset existing touch measurements
-            .touch_meas_en_clr()
-            .set_bit()
-            .touch_sleep_cycles()
-            .bits(config.sleep_cycles)
-            // Configure FSM for timer mode
-            .touch_start_fsm_en()
-            .set_bit()
-            .touch_start_force()
-            .clear_bit()
+    sens.sar_touch_ctrl2().modify(|_, w| {
+        // Reset existing touch measurements
+        w.touch_meas_en_clr().set_bit();
+        unsafe { w.touch_sleep_cycles().bits(config.sleep_cycles) };
+        // Configure FSM for timer mode
+        w.touch_start_fsm_en().set_bit();
+        w.touch_start_force().timer()
     });
 
     // start touch fsm

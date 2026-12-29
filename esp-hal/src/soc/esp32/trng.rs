@@ -64,11 +64,11 @@ pub(crate) fn ensure_randomness() {
 
         apb_ctrl
             .apb_saradc_ctrl()
-            .modify(|_, w| w.saradc_work_mode().bits(0));
+            .modify(|_, w| w.saradc_work_mode().single());
 
         apb_ctrl
             .apb_saradc_ctrl()
-            .modify(|_, w| w.saradc_sar_sel().set_bit());
+            .modify(|_, w| w.saradc_sar_sel().sar2());
 
         apb_ctrl
             .apb_saradc_ctrl()
@@ -131,7 +131,7 @@ pub(crate) fn revert_trng() {
             w.saradc_sar2_mux()
                 .clear_bit()
                 .saradc_sar_sel()
-                .clear_bit()
+                .sar1()
                 .saradc_data_to_i2s()
                 .clear_bit()
         });

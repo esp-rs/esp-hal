@@ -92,7 +92,7 @@ macro_rules! touch {
 
                 touch_pad_reg!(RTC_IO::regs(), $touch_num).modify(|_, w| {
                     w.xpd().set_bit();
-                    w.tie_opt().clear_bit()
+                    w.tie_opt().low()
                 });
             }
 

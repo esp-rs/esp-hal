@@ -2529,7 +2529,10 @@ mod chip_specific {
             rmt.ch_tx_conf0(ch_idx).modify(|_, w| {
                 w.carrier_en().bit(carrier);
                 w.carrier_eff_en().set_bit();
-                w.carrier_out_lv().bit(level.into())
+                match level {
+                    Level::Low => w.carrier_out_lv().low(),
+                    Level::High => w.carrier_out_lv().high(),
+                }
             });
         }
 
@@ -2695,10 +2698,11 @@ mod chip_specific {
             });
 
             rmt.ch_rx_conf0(ch_idx).modify(|_, w| {
-                w.carrier_en()
-                    .bit(carrier)
-                    .carrier_out_lv()
-                    .bit(level.into())
+                w.carrier_en().bit(carrier);
+                match level {
+                    Level::Low => w.carrier_out_lv().low(),
+                    Level::High => w.carrier_out_lv().high(),
+                }
             });
         }
 
@@ -2710,10 +2714,10 @@ mod chip_specific {
 
             for i in 1..self.memsize().blocks() {
                 rmt.ch_rx_conf1((ch_idx + i).into())
-                    .modify(|_, w| w.mem_owner().set_bit());
+                    .modify(|_, w| w.mem_owner().hw());
             }
             rmt.ch_rx_conf1(ch_idx.into()).modify(|_, w| {
-                w.mem_owner().set_bit();
+                w.mem_owner().hw();
                 w.mem_wr_rst().set_bit();
                 w.apb_mem_rst().set_bit();
                 w.rx_en().set_bit()
@@ -2992,10 +2996,11 @@ mod chip_specific {
                 .write(|w| unsafe { w.carrier_high().bits(high).carrier_low().bits(low) });
 
             rmt.chconf0(ch).modify(|_, w| {
-                w.carrier_en()
-                    .bit(carrier)
-                    .carrier_out_lv()
-                    .bit(level.into())
+                w.carrier_en().bit(carrier);
+                match level {
+                    Level::Low => w.carrier_out_lv().low(),
+                    Level::High => w.carrier_out_lv().high(),
+                }
             });
         }
 
@@ -3022,11 +3027,11 @@ mod chip_specific {
 
             for i in 1..self.memsize().blocks() {
                 rmt.chconf1((ch + i).into())
-                    .modify(|_, w| w.mem_owner().clear_bit());
+                    .modify(|_, w| w.mem_owner().tx());
             }
 
             rmt.chconf1(ch as usize).modify(|_, w| {
-                w.mem_owner().clear_bit();
+                w.mem_owner().tx();
                 w.mem_rd_rst().set_bit();
                 w.apb_mem_rst().set_bit();
                 w.tx_start().set_bit()
@@ -3174,10 +3179,11 @@ mod chip_specific {
                 .write(|w| unsafe { w.carrier_high().bits(high).carrier_low().bits(low) });
 
             rmt.chconf0(ch).modify(|_, w| {
-                w.carrier_en()
-                    .bit(carrier)
-                    .carrier_out_lv()
-                    .bit(level.into())
+                w.carrier_en().bit(carrier);
+                match level {
+                    Level::Low => w.carrier_out_lv().low(),
+                    Level::High => w.carrier_out_lv().high(),
+                }
             });
         }
 
@@ -3187,11 +3193,11 @@ mod chip_specific {
 
             for i in 1..self.memsize().blocks() {
                 rmt.chconf1((ch + i).into())
-                    .modify(|_, w| w.mem_owner().set_bit());
+                    .modify(|_, w| w.mem_owner().rx());
             }
 
             rmt.chconf1(ch as usize).modify(|_, w| {
-                w.mem_owner().set_bit();
+                w.mem_owner().rx();
                 w.mem_wr_rst().set_bit();
                 w.apb_mem_rst().set_bit();
                 w.rx_en().set_bit()
@@ -3269,7 +3275,7 @@ mod chip_specific {
                     w.rx_en().clear_bit();
                     w.rx_filter_en().bit(true);
                     unsafe { w.rx_filter_thres().bits(0xFF) };
-                    w.mem_owner().clear_bit();
+                    w.mem_owner().tx();
                     old
                 });
 
@@ -3285,7 +3291,7 @@ mod chip_specific {
                 rmt.chconf1(ch).modify(|_, w| {
                     w.rx_filter_en().bit(old_filter_en);
                     unsafe { w.rx_filter_thres().bits(old_filter_thres) };
-                    w.mem_owner().set_bit()
+                    w.mem_owner().rx()
                 });
             } else {
                 // Only disable, don't abort.

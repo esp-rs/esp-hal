@@ -11,11 +11,9 @@ pub(super) fn set_global_slow_clock(ledc: &RegisterBlock, clock_source: LSGlobal
     match clock_source {
         LSGlobalClkSource::APBClk => {
             #[cfg(esp32c6)]
-            pcr.ledc_sclk_conf()
-                .write(|w| unsafe { w.ledc_sclk_sel().bits(1) });
+            pcr.ledc_sclk_conf().write(|w| w.ledc_sclk_sel().pll_f80m());
             #[cfg(esp32h2)]
-            pcr.ledc_sclk_conf()
-                .write(|w| unsafe { w.ledc_sclk_sel().bits(0) });
+            pcr.ledc_sclk_conf().write(|w| w.ledc_sclk_sel().xtal());
         }
     }
     ledc.timer(0).conf().modify(|_, w| w.para_up().set_bit());
@@ -65,7 +63,7 @@ pub(super) fn output_signal(ch_num: ChannelNumber, _is_hs: bool) -> OutputSignal
 pub(super) fn set_channel(
     ledc: &RegisterBlock,
     ch_num: ChannelNumber,
-    timer_number: u8,
+    timer_number: TimerNumber,
     _is_hs: bool,
 ) {
     let cnum = ch_num as usize;
@@ -73,7 +71,12 @@ pub(super) fn set_channel(
     ch.hpoint().write(|w| unsafe { w.hpoint().bits(0x0) });
     ch.conf0().modify(|_, w| {
         w.sig_out_en().set_bit();
-        unsafe { w.timer_sel().bits(timer_number) }
+        match timer_number {
+            TimerNumber::Timer0 => w.timer_sel().timer0(),
+            TimerNumber::Timer1 => w.timer_sel().timer1(),
+            TimerNumber::Timer2 => w.timer_sel().timer2(),
+            TimerNumber::Timer3 => w.timer_sel().timer3(),
+        }
     });
     // this is needed to make low duty-resolutions / high frequencies work
     ledc.ch_gamma_wr_addr(cnum).write(|w| unsafe { w.bits(0) });

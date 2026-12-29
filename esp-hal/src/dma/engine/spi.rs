@@ -127,9 +127,12 @@ impl RegisterAccess for SpiDmaTxChannel<'_> {
             cfg_select! {
                 dma_ext_mem_configurable_block_size => {
                     if psram {
-                        unsafe {
-                            w.ext_mem_bk_size().bits(ext_mem_block_size(external));
-                        }
+                        match ext_mem_block_size(external) {
+                            0 => w.ext_mem_bk_size().size16(),
+                            1 => w.ext_mem_bk_size().size32(),
+                            2 => w.ext_mem_bk_size().size64(),
+                            _ => unreachable!(),
+                        };
                     }
                 }
                 _ => {
@@ -340,9 +343,14 @@ impl RegisterAccess for SpiDmaRxChannel<'_> {
         cfg_select! {
             dma_ext_mem_configurable_block_size => {
                 if psram {
-                    self.regs().dma_conf().modify(|_, w| unsafe {
-                        w.ext_mem_bk_size().bits(ext_mem_block_size(external))
-                    });
+                    self.regs()
+                        .dma_conf()
+                        .modify(|_, w| match ext_mem_block_size(external) {
+                            0 => w.ext_mem_bk_size().size16(),
+                            1 => w.ext_mem_bk_size().size32(),
+                            2 => w.ext_mem_bk_size().size64(),
+                            _ => unreachable!(),
+                        });
                 }
             }
             _ => {

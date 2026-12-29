@@ -160,10 +160,16 @@ impl RegisterAccess for AxiGdmaTxChannel<'_> {
     }
 
     fn set_burst(&self, internal: u8, external: u8, psram: bool) {
-        self.ch().out_conf0().modify(|_, w| unsafe {
-            w.out_burst_size_sel()
-                .bits(burst_size_sel(internal, external, psram))
-        });
+        self.ch()
+            .out_conf0()
+            .modify(|_, w| match burst_size_sel(internal, external, psram) {
+                0 => w.out_burst_size_sel().bytes8(),
+                1 => w.out_burst_size_sel().bytes16(),
+                2 => w.out_burst_size_sel().bytes32(),
+                3 => w.out_burst_size_sel().bytes64(),
+                4 => w.out_burst_size_sel().bytes128(),
+                _ => unreachable!(),
+            });
     }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
@@ -356,10 +362,16 @@ impl RegisterAccess for AxiGdmaRxChannel<'_> {
     }
 
     fn set_burst(&self, internal: u8, external: u8, psram: bool) {
-        self.ch().in_conf0().modify(|_, w| unsafe {
-            w.in_burst_size_sel()
-                .bits(burst_size_sel(internal, external, psram))
-        });
+        self.ch()
+            .in_conf0()
+            .modify(|_, w| match burst_size_sel(internal, external, psram) {
+                0 => w.in_burst_size_sel().bytes8(),
+                1 => w.in_burst_size_sel().bytes16(),
+                2 => w.in_burst_size_sel().bytes32(),
+                3 => w.in_burst_size_sel().bytes64(),
+                4 => w.in_burst_size_sel().bytes128(),
+                _ => unreachable!(),
+            });
     }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {

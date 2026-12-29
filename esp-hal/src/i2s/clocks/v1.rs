@@ -29,14 +29,14 @@ impl I2sInstance {
                 esp32 => {
                     // The ESP32 has no source selector. The peripheral uses PLL_F160M_CLK,
                     // unless the APLL is routed to it.
-                    w.clka_ena()
-                        .bit(matches!(new_config.sclk(), I2sMclkSclk::Apll))
+                    match new_config.sclk() {
+                        I2sMclkSclk::Apll => w.clka_ena().apll(),
+                        I2sMclkSclk::PllF160m => w.clka_ena().pll_f160m(),
+                    }
                 }
-                esp32s2 => unsafe {
-                    w.clk_sel().bits(match new_config.sclk() {
-                        I2sMclkSclk::Apll => 1,
-                        I2sMclkSclk::PllF160m => 2,
-                    })
+                esp32s2 => match new_config.sclk() {
+                    I2sMclkSclk::Apll => w.clk_sel().apll(),
+                    I2sMclkSclk::PllF160m => w.clk_sel().pll_f160m(),
                 },
             }
         });

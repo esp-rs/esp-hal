@@ -652,14 +652,30 @@ where
             .wdtconfig0()
             .modify(|_, w| w.wdt_en().bit(enabled));
         if enabled {
-            reg_block.wdtconfig0().modify(|_, w| unsafe {
+            reg_block.wdtconfig0().modify(|_, w| {
                 w.wdt_flashboot_mod_en().bit(false);
-                w.wdt_stg0().bits(MwdtStageAction::ResetSystem as u8);
-                w.wdt_cpu_reset_length().bits(7);
-                w.wdt_sys_reset_length().bits(7);
-                w.wdt_stg1().bits(MwdtStageAction::Off as u8);
-                w.wdt_stg2().bits(MwdtStageAction::Off as u8);
-                w.wdt_stg3().bits(MwdtStageAction::Off as u8)
+                cfg_select! {
+                    esp32 => {
+                        w.wdt_stg0().reset_sys();
+                        w.wdt_cpu_reset_length().ns3200();
+                        w.wdt_sys_reset_length().ns3200();
+                    }
+                    esp32c2 => {
+                        w.wdt_stg0().reset_system();
+                        unsafe {
+                            w.wdt_cpu_reset_length().bits(7);
+                            w.wdt_sys_reset_length().bits(7);
+                        }
+                    }
+                    _ => {
+                        w.wdt_stg0().reset_system();
+                        w.wdt_cpu_reset_length().cycles256();
+                        w.wdt_sys_reset_length().cycles256();
+                    }
+                }
+                w.wdt_stg1().off();
+                w.wdt_stg2().off();
+                w.wdt_stg3().off()
             });
         }
 
@@ -761,13 +777,28 @@ where
 
         self.set_write_protection(false);
 
-        reg_block.wdtconfig0().modify(|_, w| unsafe {
-            match stage {
-                MwdtStage::Stage0 => w.wdt_stg0().bits(action as u8),
-                MwdtStage::Stage1 => w.wdt_stg1().bits(action as u8),
-                MwdtStage::Stage2 => w.wdt_stg2().bits(action as u8),
-                MwdtStage::Stage3 => w.wdt_stg3().bits(action as u8),
-            }
+        macro_rules! write_stage {
+            ($field:expr, $action:expr) => {
+                match $action {
+                    MwdtStageAction::Off => $field.off(),
+                    MwdtStageAction::Interrupt => $field.interrupt(),
+                    MwdtStageAction::ResetCpu => cfg_select! {
+                        esp32 => $field.reset(),
+                        _ => $field.reset_cpu(),
+                    },
+                    MwdtStageAction::ResetSystem => cfg_select! {
+                        esp32 => $field.reset_sys(),
+                        _ => $field.reset_system(),
+                    },
+                }
+            };
+        }
+
+        reg_block.wdtconfig0().modify(|_, w| match stage {
+            MwdtStage::Stage0 => write_stage!(w.wdt_stg0(), action),
+            MwdtStage::Stage1 => write_stage!(w.wdt_stg1(), action),
+            MwdtStage::Stage2 => write_stage!(w.wdt_stg2(), action),
+            MwdtStage::Stage3 => write_stage!(w.wdt_stg3(), action),
         });
 
         #[cfg(timergroup_wdt_has_conf_update)]

@@ -234,7 +234,7 @@ fn handle_async_pins(bank: GpioBank, async_pins: u32, intrs: u32) {
         let pin_nr = pin_pos as u8 + bank.offset();
 
         // Disable the interrupt for this pin.
-        set_int_enable(pin_nr, Some(0), 0, false);
+        set_int_enable(pin_nr, Some(0), None, false);
 
         unsafe { AnyPin::steal(pin_nr) }.waker().wake();
     }
@@ -264,7 +264,7 @@ fn handle_async_pins(bank: GpioBank, async_pins: u32, intrs: u32) {
         let pin_nr = pin_pos as u8 + bank.offset();
 
         // Disable the interrupt for this pin.
-        set_int_enable(pin_nr, Some(0), 0, false);
+        set_int_enable(pin_nr, Some(0), None, false);
     }
 
     // This is an optimization (in case multiple pin interrupts are handled at once)

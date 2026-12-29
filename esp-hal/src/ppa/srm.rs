@@ -225,12 +225,13 @@ pub enum Rotation {
 }
 
 impl Rotation {
-    fn angle(self) -> u8 {
+    fn angle(self) -> crate::pac::ppa::srm_scal_rotate::ROTATE_ANGLE {
+        use crate::pac::ppa::srm_scal_rotate::ROTATE_ANGLE;
         match self {
-            Self::Degrees0 => 0,
-            Self::Degrees90 => 1,
-            Self::Degrees180 => 2,
-            Self::Degrees270 => 3,
+            Self::Degrees0 => ROTATE_ANGLE::Deg0,
+            Self::Degrees90 => ROTATE_ANGLE::Deg90,
+            Self::Degrees180 => ROTATE_ANGLE::Deg180,
+            Self::Degrees270 => ROTATE_ANGLE::Deg270,
         }
     }
 
@@ -482,39 +483,53 @@ impl<Dm: DriverMode> Srm<'_, Dm> {
             output.format,
         );
         ppa.srm_byte_order().write(|w| {
-            w.srm_bk_size_sel().clear_bit();
+            w.srm_bk_size_sel().size32x32();
             #[cfg(esp32p4)]
             w.srm_macro_bk_ro_bypass().bit(bypass_mb_order);
             w.srm_rx_byte_swap_en().bit(config.byte_swap);
             w.srm_rx_rgb_swap_en().bit(config.rgb_swap)
         });
-        ppa.srm_color_mode().write(|w| unsafe {
-            w.srm_rx_cm().bits(input_info.spec.color_mode);
-            w.srm_tx_cm().bits(output_info.spec.color_mode);
-            w.yuv_rx_range()
-                .bit(config.input_yuv_range == ColorRange::Full);
-            w.yuv2rgb_protocal()
-                .bit(config.input_yuv_standard == ColorStandard::Bt709);
-            w.yuv_tx_range()
-                .bit(config.output_yuv_range == ColorRange::Full);
-            w.rgb2yuv_protocal()
-                .bit(config.output_yuv_standard == ColorStandard::Bt709);
+        ppa.srm_color_mode().write(|w| {
+            w.srm_rx_cm().variant(input_info.spec.srm_cm());
+            w.srm_tx_cm().variant(output_info.spec.srm_cm());
+            match config.input_yuv_range {
+                ColorRange::Limited => w.yuv_rx_range().limit(),
+                ColorRange::Full => w.yuv_rx_range().full(),
+            };
+            match config.input_yuv_standard {
+                ColorStandard::Bt601 => w.yuv2rgb_protocal().bt601(),
+                ColorStandard::Bt709 => w.yuv2rgb_protocal().bt709(),
+            };
+            match config.output_yuv_range {
+                ColorRange::Limited => w.yuv_tx_range().limit(),
+                ColorRange::Full => w.yuv_tx_range().full(),
+            };
+            match config.output_yuv_standard {
+                ColorStandard::Bt601 => w.rgb2yuv_protocal().bt601(),
+                ColorStandard::Bt709 => w.rgb2yuv_protocal().bt709(),
+            };
             w.yuv422_rx_byte_order()
-                .bits(input_info.spec.yuv422_byte_order)
+                .variant(input_info.spec.srm_yuv422_byte_order())
         });
         let (alpha_mod, alpha_fix, alpha_inv) = config.alpha_update.reg_fields();
-        ppa.srm_fix_alpha().write(|w| unsafe {
-            w.srm_rx_alpha_mod().bits(alpha_mod);
-            w.srm_rx_fix_alpha().bits(alpha_fix);
+        ppa.srm_fix_alpha().write(|w| {
+            match alpha_mod {
+                super::AlphaMode::NoChange => w.srm_rx_alpha_mod().no_change(),
+                super::AlphaMode::Replace => w.srm_rx_alpha_mod().replace(),
+                super::AlphaMode::Scale => w.srm_rx_alpha_mod().scale(),
+            };
+            unsafe { w.srm_rx_fix_alpha().bits(alpha_fix) };
             w.srm_rx_alpha_inv().bit(alpha_inv)
         });
         self.ppa.set_rgb2gray(config.rgb2gray);
-        ppa.srm_scal_rotate().write(|w| unsafe {
-            w.srm_scal_x_int().bits((scale_x >> 4) as u8);
-            w.srm_scal_x_frag().bits((scale_x & 15) as u8);
-            w.srm_scal_y_int().bits((scale_y >> 4) as u8);
-            w.srm_scal_y_frag().bits((scale_y & 15) as u8);
-            w.srm_rotate_angle().bits(config.rotation.angle());
+        ppa.srm_scal_rotate().write(|w| {
+            unsafe {
+                w.srm_scal_x_int().bits((scale_x >> 4) as u8);
+                w.srm_scal_x_frag().bits((scale_x & 15) as u8);
+                w.srm_scal_y_int().bits((scale_y >> 4) as u8);
+                w.srm_scal_y_frag().bits((scale_y & 15) as u8);
+            }
+            w.srm_rotate_angle().variant(config.rotation.angle());
             w.srm_mirror_x().bit(config.mirror_x);
             w.srm_mirror_y().bit(config.mirror_y)
         });

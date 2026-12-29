@@ -88,7 +88,10 @@ impl Info {
             w.tx_pcm_bypass().set_bit();
             w.tx_big_endian()
                 .bit(config.endianness == Endianness::BigEndian);
-            w.tx_bit_order().bit(config.bit_order == BitOrder::LsbFirst);
+            match config.bit_order {
+                BitOrder::MsbFirst => w.tx_bit_order().msb_first(),
+                BitOrder::LsbFirst => w.tx_bit_order().lsb_first(),
+            };
             w.tx_ws_idle_pol()
                 .bit(config.ws_polarity == Polarity::ActiveHigh);
             w.tx_chan_mod().bits(0);
@@ -140,16 +143,19 @@ impl Info {
                 .bits((config.data_format.data_bits() * config.channels.count) / 2 - 1)
         });
 
-        self.regs().rx_conf().modify(|_, w| unsafe {
+        self.regs().rx_conf().modify(|_, w| {
             w.rx_mono().clear_bit();
             w.rx_mono_fst_vld().set_bit();
-            w.rx_stop_mode().bits(2);
+            w.rx_stop_mode().fifo_full_or_clear_start();
             w.rx_tdm_en().set_bit();
             w.rx_pdm_en().clear_bit();
             w.rx_pcm_bypass().set_bit();
             w.rx_big_endian()
                 .bit(config.endianness == Endianness::BigEndian);
-            w.rx_bit_order().bit(config.bit_order == BitOrder::LsbFirst);
+            match config.bit_order {
+                BitOrder::MsbFirst => w.rx_bit_order().msb_first(),
+                BitOrder::LsbFirst => w.rx_bit_order().lsb_first(),
+            };
             w.rx_ws_idle_pol()
                 .bit(config.ws_polarity == Polarity::ActiveHigh);
             w.rx_left_align().bit(config.alignment() == Alignment::Left)

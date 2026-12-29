@@ -80,9 +80,30 @@ impl I2sInstance {
             .modify(|_, w| unsafe { w.i2s_tx_clkm_div_y().bits(fraction.y) });
         pcr.i2s_tx_clkm_div_conf()
             .modify(|_, w| unsafe { w.i2s_tx_clkm_div_x().bits(fraction.x) });
-        pcr.i2s_tx_clkm_conf().modify(|_, w| unsafe {
-            w.i2s_tx_clkm_sel().bits(clk_sel(new_config.sclk()));
-            w.i2s_tx_clkm_div_num().bits(new_config.div_num() as u8)
+        pcr.i2s_tx_clkm_conf().modify(|_, w| {
+            cfg_select! {
+                any(esp32c5, esp32c6) => match new_config.sclk() {
+                    I2sClkSclk::Xtal => w.i2s_tx_clkm_sel().xtal(),
+                    I2sClkSclk::PllF240m => w.i2s_tx_clkm_sel().pll_f240m(),
+                    I2sClkSclk::PllF160m => w.i2s_tx_clkm_sel().pll_f160m(),
+                },
+                esp32c61 => match new_config.sclk() {
+                    I2sClkSclk::Xtal => w.i2s_tx_clkm_sel().xtal(),
+                    I2sClkSclk::PllF120m => w.i2s_tx_clkm_sel().pll_f120m(),
+                    I2sClkSclk::PllF160m => w.i2s_tx_clkm_sel().pll_f160m(),
+                },
+                esp32h2 => match new_config.sclk() {
+                    I2sClkSclk::Xtal => w.i2s_tx_clkm_sel().xtal(),
+                    I2sClkSclk::PllF96m => w.i2s_tx_clkm_sel().pll_f96m(),
+                    I2sClkSclk::PllF64m => w.i2s_tx_clkm_sel().pll_f64m(),
+                },
+                esp32h4 => match new_config.sclk() {
+                    I2sClkSclk::Xtal => w.i2s_tx_clkm_sel().xtal(),
+                    I2sClkSclk::PllF96m => w.i2s_tx_clkm_sel().pll_f96m(),
+                    I2sClkSclk::XtalX2 => w.i2s_tx_clkm_sel().xtal_x2f64m(),
+                },
+            };
+            unsafe { w.i2s_tx_clkm_div_num().bits(new_config.div_num() as u8) }
         });
     }
 

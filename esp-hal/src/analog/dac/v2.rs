@@ -3,8 +3,8 @@ use crate::peripherals::DAC;
 pub(super) fn enable(index: usize) {
     let dac = DAC::regs();
     dac.data_output_cfg().modify(|_, w| match index {
-        0 => w.pad_0_data_sel().clear_bit(),
-        1 => w.pad_1_data_sel().clear_bit(),
+        0 => w.pad_0_data_sel().sintx(),
+        1 => w.pad_1_data_sel().sintx(),
         _ => unreachable!(),
     });
 

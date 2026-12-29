@@ -45,10 +45,15 @@ impl RegisterAccess for AhbGdmaTxChannel<'_> {
     }
 
     fn set_burst(&self, internal: u8, external: u8, psram: bool) {
-        self.ch().out_conf0().modify(|_, w| unsafe {
-            w.out_data_burst_mode_sel()
-                .bits(data_burst_mode(internal, external, psram))
-        });
+        self.ch()
+            .out_conf0()
+            .modify(|_, w| match data_burst_mode(internal, external, psram) {
+                0 => w.out_data_burst_mode_sel().single(),
+                1 => w.out_data_burst_mode_sel().incr4(),
+                2 => w.out_data_burst_mode_sel().incr8(),
+                3 => w.out_data_burst_mode_sel().incr16(),
+                _ => unreachable!(),
+            });
     }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
@@ -251,10 +256,15 @@ impl RegisterAccess for AhbGdmaRxChannel<'_> {
     }
 
     fn set_burst(&self, internal: u8, external: u8, psram: bool) {
-        self.ch().in_conf0().modify(|_, w| unsafe {
-            w.in_data_burst_mode_sel()
-                .bits(data_burst_mode(internal, external, psram))
-        });
+        self.ch()
+            .in_conf0()
+            .modify(|_, w| match data_burst_mode(internal, external, psram) {
+                0 => w.in_data_burst_mode_sel().single(),
+                1 => w.in_data_burst_mode_sel().incr4(),
+                2 => w.in_data_burst_mode_sel().incr8(),
+                3 => w.in_data_burst_mode_sel().incr16(),
+                _ => unreachable!(),
+            });
     }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {

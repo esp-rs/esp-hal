@@ -236,9 +236,12 @@ pub(crate) fn is_digital_pad_held(gpio: u8) -> bool {
 }
 
 pub(crate) fn apply_wakeup(lp: u8, wakeup: bool, level: crate::gpio::Level) {
-    RTC_IO::regs().pin(lp as usize).modify(|_, w| unsafe {
+    RTC_IO::regs().pin(lp as usize).modify(|_, w| {
         w.wakeup_enable().bit(wakeup);
-        w.int_type().bits(crate::gpio::lp_io::wake_trigger(level))
+        match level {
+            crate::gpio::Level::Low => w.int_type().low_level(),
+            crate::gpio::Level::High => w.int_type().high_level(),
+        }
     });
 }
 
@@ -308,7 +311,11 @@ pub(crate) fn pulldown_enable(lp: u8, enable: bool) {
 // The pad driver bit is part of the digital GPIO peripheral, and this chip gives a pad a different
 // low-power number, so this function takes the digital number.
 pub(crate) fn set_open_drain_output(gpio: u8, enable: bool) {
-    GPIO::regs()
-        .pin(gpio as usize)
-        .modify(|_, w| w.pad_driver().bit(enable));
+    GPIO::regs().pin(gpio as usize).modify(|_, w| {
+        if enable {
+            w.pad_driver().open_drain()
+        } else {
+            w.pad_driver().normal()
+        }
+    });
 }

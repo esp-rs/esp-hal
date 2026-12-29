@@ -50,22 +50,11 @@ pub const FULL_SCALE: u16 = 4393;
 #[instability::unstable]
 pub const ZERO_DIFF_CODE: u16 = 2198;
 
-/// Software trigger mode, used for one-shot conversions.
-const TRIGGER_MODE_SW: u8 = 2;
-/// Trigger disabled.
-const TRIGGER_MODE_OFF: u8 = 0;
-
-/// Powers the SAR up by software, instead of leaving it to the FSM.
-const FORCE_XPD_SAR_PU: u8 = 3;
-
 /// Clock divider for the digital controller. The divider is `CLK_DIV_NUM + 1`.
 ///
 /// See `ADC_LL_CLKM_DIV_NUM_DEFAULT` in
 /// `components/esp_hal_ana_conv/esp32s31/include/hal/adc_ll.h`.
 const CLK_DIV_NUM: u8 = 4;
-
-/// Digital controller clock source select value for XTAL.
-const CLK_SRC_XTAL: u8 = 1;
 
 /// Enables the reference generator shared by both units.
 fn enable_refgen() {
@@ -84,10 +73,10 @@ fn power_on_sar_units() {
 
     APB_SARADC::regs()
         .ctrl0()
-        .modify(|_, w| unsafe { w.xpd_sar1_force().bits(FORCE_XPD_SAR_PU) });
+        .modify(|_, w| w.xpd_sar1_force().force_on());
     APB_SARADC::regs()
         .ctrl1()
-        .modify(|_, w| unsafe { w.xpd_sar2_force().bits(FORCE_XPD_SAR_PU) });
+        .modify(|_, w| w.xpd_sar2_force().force_on());
 }
 
 #[doc(hidden)]
@@ -167,8 +156,7 @@ impl RegisterAccess for crate::peripherals::ADC1<'_> {
         regs.ctrl0()
             .modify(|_, w| w.sar1_patt_p_clear().clear_bit());
 
-        regs.ctrl0()
-            .modify(|_, w| unsafe { w.sar1_trigger_mode().bits(TRIGGER_MODE_SW) });
+        regs.ctrl0().modify(|_, w| w.sar1_trigger_mode().sw());
     }
 
     fn start_sample() {
@@ -197,7 +185,7 @@ impl RegisterAccess for crate::peripherals::ADC1<'_> {
 
         APB_SARADC::regs()
             .ctrl0()
-            .modify(|_, w| unsafe { w.sar1_trigger_mode().bits(TRIGGER_MODE_OFF) });
+            .modify(|_, w| w.sar1_trigger_mode().off());
     }
 }
 
@@ -232,8 +220,7 @@ impl RegisterAccess for crate::peripherals::ADC2<'_> {
         regs.ctrl1()
             .modify(|_, w| w.sar2_patt_p_clear().clear_bit());
 
-        regs.ctrl1()
-            .modify(|_, w| unsafe { w.sar2_trigger_mode().bits(TRIGGER_MODE_SW) });
+        regs.ctrl1().modify(|_, w| w.sar2_trigger_mode().sw());
     }
 
     fn start_sample() {
@@ -262,7 +249,7 @@ impl RegisterAccess for crate::peripherals::ADC2<'_> {
 
         APB_SARADC::regs()
             .ctrl1()
-            .modify(|_, w| unsafe { w.sar2_trigger_mode().bits(TRIGGER_MODE_OFF) });
+            .modify(|_, w| w.sar2_trigger_mode().off());
     }
 }
 
@@ -293,9 +280,9 @@ where
         let configured = config.attenuations.map(|attenuation| attenuation.is_some());
 
         // Select XTAL as the digital controller clock and divide it down.
-        LP_PERI::regs().adc_ctrl().modify(|_, w| unsafe {
-            w.lp_adc_clk_sel().bits(CLK_SRC_XTAL);
-            w.lp_adc_div_num().bits(CLK_DIV_NUM)
+        LP_PERI::regs().adc_ctrl().modify(|_, w| {
+            w.lp_adc_clk_sel().xtal();
+            unsafe { w.lp_adc_div_num().bits(CLK_DIV_NUM) }
         });
 
         // Function clock of the digital controller.

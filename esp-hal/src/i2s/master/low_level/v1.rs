@@ -39,8 +39,12 @@ impl Info {
                 });
 
                 self.regs().conf().modify(|_, w| {
-                    w.tx_slave_mod().clear_bit();
-                    w.rx_slave_mod().bit(c.signal_loopback);
+                    w.tx_slave_mod().master();
+                    if c.signal_loopback {
+                        w.rx_slave_mod().slave();
+                    } else {
+                        w.rx_slave_mod().master();
+                    }
                     // Send MSB to the right channel to be consistent with ESP32-S3 et al.
                     w.tx_msb_right().set_bit();
                     w.rx_msb_right().set_bit();
@@ -96,14 +100,6 @@ impl Info {
             _ => unreachable!(),
         };
 
-        let fifo_mod = match (data_format.data_bits(), config.channels == Channels::STEREO) {
-            (8 | 16, true) => 0,
-            (8 | 16, false) => 1,
-            (24 | 32, true) => 2,
-            (24 | 32, false) => 3,
-            _ => unreachable!(),
-        };
-
         self.regs().conf().modify(|_, w| {
             w.tx_msb_shift().bit(config.msb_shift);
             // Short frame synchronization
@@ -122,8 +118,14 @@ impl Info {
                 .bit(config.endianness == Endianness::BigEndian)
         });
 
-        self.regs().fifo_conf().modify(|_, w| unsafe {
-            w.tx_fifo_mod().bits(fifo_mod);
+        self.regs().fifo_conf().modify(|_, w| {
+            match (data_format.data_bits(), config.channels == Channels::STEREO) {
+                (8 | 16, true) => w.tx_fifo_mod().dual16bit(),
+                (8 | 16, false) => w.tx_fifo_mod().single16bit(),
+                (24 | 32, true) => w.tx_fifo_mod().dual32bit(),
+                (24 | 32, false) => w.tx_fifo_mod().single32bit(),
+                _ => unreachable!(),
+            };
             w.tx_fifo_mod_force_en().set_bit()
         });
 
@@ -152,14 +154,6 @@ impl Info {
             _ => unreachable!(),
         };
 
-        let fifo_mod = match (data_format.data_bits(), config.channels == Channels::STEREO) {
-            (8 | 16, true) => 0,
-            (8 | 16, false) => 1,
-            (24 | 32, true) => 2,
-            (24 | 32, false) => 3,
-            _ => unreachable!(),
-        };
-
         self.regs().conf().modify(|_, w| {
             w.rx_msb_shift().bit(config.msb_shift);
             // Short frame synchronization
@@ -176,8 +170,14 @@ impl Info {
                 .bit(config.endianness == Endianness::BigEndian)
         });
 
-        self.regs().fifo_conf().modify(|_, w| unsafe {
-            w.rx_fifo_mod().bits(fifo_mod);
+        self.regs().fifo_conf().modify(|_, w| {
+            match (data_format.data_bits(), config.channels == Channels::STEREO) {
+                (8 | 16, true) => w.rx_fifo_mod().dual16bit(),
+                (8 | 16, false) => w.rx_fifo_mod().single16bit(),
+                (24 | 32, true) => w.rx_fifo_mod().dual32bit(),
+                (24 | 32, false) => w.rx_fifo_mod().single32bit(),
+                _ => unreachable!(),
+            };
             w.rx_fifo_mod_force_en().set_bit()
         });
 
@@ -190,8 +190,8 @@ impl Info {
 
     pub(crate) fn set_master(&self) {
         self.regs().conf().modify(|_, w| {
-            w.rx_slave_mod().clear_bit();
-            w.tx_slave_mod().clear_bit()
+            w.rx_slave_mod().master();
+            w.tx_slave_mod().master()
         });
     }
 

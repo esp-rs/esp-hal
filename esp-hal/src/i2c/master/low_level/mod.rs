@@ -452,12 +452,12 @@ impl Driver<'_> {
     fn init_master(&self, config: &Config) {
         self.regs().ctr().write(|w| {
             // Set I2C controller to master mode
-            w.ms_mode().set_bit();
+            w.ms_mode().master();
             w.sda_force_out().open_drain();
             w.scl_force_out().open_drain();
             // Use Most Significant Bit first for sending and receiving data
-            w.tx_lsb_first().clear_bit();
-            w.rx_lsb_first().clear_bit();
+            w.tx_lsb_first().msb_first();
+            w.rx_lsb_first().msb_first();
 
             w.sample_scl_level()
                 .bit(config.scl_sample_level == Level::Low);
@@ -466,7 +466,7 @@ impl Driver<'_> {
             w.arbitration_en().bit(config.bus_arbitration);
 
             #[cfg(i2c_master_version = "2")]
-            w.ref_always_on().set_bit();
+            w.ref_always_on().apb();
 
             // Ensure that clock is enabled
             w.clk_en().set_bit()
@@ -949,7 +949,7 @@ impl Driver<'_> {
                 #[cfg(i2c_master_version = "1")]
                 // wait for STOP - apparently on ESP32 we otherwise miss the ACK error for an
                 // empty write
-                if self.regs().sr().read().scl_state_last() == 6 {
+                if self.regs().sr().read().scl_state_last().is_stop() {
                     self.check_errors()?;
                 } else {
                     continue;

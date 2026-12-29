@@ -842,8 +842,12 @@ fn hold_psram_pins(hold: bool) {
 /// and <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h#L372-L377>.
 #[inline(always)]
 fn set_psram_clock_for_sleep(asleep: bool) {
-    HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| unsafe {
-        w.clk_src_sel().bits(if asleep { 0 } else { 1 });
+    HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| {
+        if asleep {
+            w.clk_src_sel().xtal();
+        } else {
+            w.clk_src_sel().mpll();
+        }
         w.core_clk_en().bit(!asleep);
         w.sys_clk_en().bit(!asleep);
         w.pll_clk_en().bit(!asleep)

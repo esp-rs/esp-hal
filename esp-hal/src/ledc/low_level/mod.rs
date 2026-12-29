@@ -71,7 +71,7 @@ pub(super) fn output_signal(ch_num: ChannelNumber, is_hs: bool) -> OutputSignal 
 pub(super) fn set_channel(
     ledc: &RegisterBlock,
     ch_num: ChannelNumber,
-    timer_number: u8,
+    timer_number: TimerNumber,
     is_hs: bool,
 ) {
     version::set_channel(ledc, ch_num, timer_number, is_hs)

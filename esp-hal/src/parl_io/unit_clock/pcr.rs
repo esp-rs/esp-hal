@@ -1,4 +1,3 @@
-use super::PAD_CLK_SEL;
 use crate::{peripherals::PCR, time::Rate};
 
 pub(super) const MAX_DIV_NUM: u32 = 0xFFFF;
@@ -8,23 +7,23 @@ pub(super) const DEFAULT_FREQUENCY: Rate = Rate::from_khz(100);
 pub(super) fn uses_pad_clock(tx: bool) -> bool {
     let pcr = PCR::regs();
     if tx {
-        pcr.parl_clk_tx_conf().read().parl_clk_tx_sel().bits() == PAD_CLK_SEL
+        pcr.parl_clk_tx_conf().read().parl_clk_tx_sel().is_pad()
     } else {
-        pcr.parl_clk_rx_conf().read().parl_clk_rx_sel().bits() == PAD_CLK_SEL
+        pcr.parl_clk_rx_conf().read().parl_clk_rx_sel().is_pad()
     }
 }
 
 pub(super) fn select_pad_clock(tx: bool) {
     let pcr = PCR::regs();
     if tx {
-        pcr.parl_clk_tx_conf().modify(|_, w| unsafe {
-            w.parl_clk_tx_sel().bits(PAD_CLK_SEL);
-            w.parl_clk_tx_div_num().bits(0)
+        pcr.parl_clk_tx_conf().modify(|_, w| {
+            w.parl_clk_tx_sel().pad();
+            unsafe { w.parl_clk_tx_div_num().bits(0) }
         });
     } else {
-        pcr.parl_clk_rx_conf().modify(|_, w| unsafe {
-            w.parl_clk_rx_sel().bits(PAD_CLK_SEL);
-            w.parl_clk_rx_div_num().bits(0)
+        pcr.parl_clk_rx_conf().modify(|_, w| {
+            w.parl_clk_rx_sel().pad();
+            unsafe { w.parl_clk_rx_div_num().bits(0) }
         });
     }
 }

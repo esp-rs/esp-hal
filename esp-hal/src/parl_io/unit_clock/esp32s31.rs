@@ -1,4 +1,3 @@
-use super::PAD_CLK_SEL;
 use crate::{
     peripherals::{HP_ALIVE_SYS, HP_SYS_CLKRST},
     time::Rate,
@@ -12,9 +11,9 @@ pub(super) const DEFAULT_FREQUENCY: Rate = Rate::from_mhz(1);
 pub(super) fn uses_pad_clock(tx: bool) -> bool {
     let clkrst = HP_SYS_CLKRST::regs();
     if tx {
-        clkrst.parlio_tx_ctrl0().read().clk_src_sel().bits() == PAD_CLK_SEL
+        clkrst.parlio_tx_ctrl0().read().clk_src_sel().is_external()
     } else {
-        clkrst.parlio_rx_ctrl0().read().clk_src_sel().bits() == PAD_CLK_SEL
+        clkrst.parlio_rx_ctrl0().read().clk_src_sel().is_external()
     }
 }
 
@@ -23,15 +22,15 @@ pub(super) fn select_pad_clock(tx: bool) {
     let pad_clk = HP_ALIVE_SYS::regs().hp_pad_parlio_ctrl();
     if tx {
         pad_clk.modify(|_, w| w.hp_pad_parlio_tx_clk_en().set_bit());
-        clkrst.parlio_tx_ctrl0().modify(|_, w| unsafe {
-            w.clk_src_sel().bits(PAD_CLK_SEL);
-            w.clk_div_num().bits(0)
+        clkrst.parlio_tx_ctrl0().modify(|_, w| {
+            w.clk_src_sel().external();
+            unsafe { w.clk_div_num().bits(0) }
         });
     } else {
         pad_clk.modify(|_, w| w.hp_pad_parlio_rx_clk_en().set_bit());
-        clkrst.parlio_rx_ctrl0().modify(|_, w| unsafe {
-            w.clk_src_sel().bits(PAD_CLK_SEL);
-            w.clk_div_num().bits(0)
+        clkrst.parlio_rx_ctrl0().modify(|_, w| {
+            w.clk_src_sel().external();
+            unsafe { w.clk_div_num().bits(0) }
         });
     }
 }

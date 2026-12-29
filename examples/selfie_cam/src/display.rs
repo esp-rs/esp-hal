@@ -98,7 +98,7 @@ impl Display {
             // bounce buffer.
             // See <https://github.com/espressif/esp-idf/blob/4d80c1b29ae/components/esp_lcd/rgb/esp_lcd_panel_rgb.c#L1250-L1253>.
             w.out_eof_mode().clear_bit();
-            unsafe { w.out_burst_size_sel().bits(1) }
+            w.out_burst_size_sel().bytes16()
         });
         channel
             .out_int()

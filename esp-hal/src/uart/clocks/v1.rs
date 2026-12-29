@@ -54,27 +54,33 @@ impl UartInstance {
 
         cfg_select! {
             uart_has_sclk_divider => {
+                use crate::pac::uart0::clk_conf::SCLK_SEL;
                 let sel = match new_config.sclk() {
                     #[cfg(esp32c2)]
-                    UartFunctionClockSclk::PllF40m => 1,
+                    UartFunctionClockSclk::PllF40m => SCLK_SEL::PllF40m,
                     #[cfg(any(esp32c3, esp32s3))]
-                    UartFunctionClockSclk::Apb => 1,
-                    UartFunctionClockSclk::RcFast => 2,
-                    UartFunctionClockSclk::Xtal => 3,
+                    UartFunctionClockSclk::Apb => SCLK_SEL::Apb,
+                    UartFunctionClockSclk::RcFast => SCLK_SEL::RcFast,
+                    UartFunctionClockSclk::Xtal => SCLK_SEL::Xtal,
                 };
 
-                regs.clk_conf().modify(|_, w| unsafe {
-                    w.sclk_sel().bits(sel);
-                    w.sclk_div_a().bits(0);
-                    w.sclk_div_b().bits(0);
-                    w.sclk_div_num().bits(new_config.div_num() as _)
+                regs.clk_conf().modify(|_, w| {
+                    w.sclk_sel().variant(sel);
+                    unsafe {
+                        w.sclk_div_a().bits(0);
+                        w.sclk_div_b().bits(0);
+                        w.sclk_div_num().bits(new_config.div_num() as _)
+                    }
                 });
             }
 
             _ => {
                 regs.conf0().modify(|_, w| {
-                    w.tick_ref_always_on()
-                        .bit(new_config.sclk() == UartFunctionClockSclk::Apb)
+                    if new_config.sclk() == UartFunctionClockSclk::Apb {
+                        w.tick_ref_always_on().apb()
+                    } else {
+                        w.tick_ref_always_on().ref_tick()
+                    }
                 });
             }
         }

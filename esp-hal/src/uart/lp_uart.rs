@@ -147,13 +147,13 @@ impl LpUart {
         // Set UART mode - do nothing for LP
 
         // Disable UART parity
-        // 8-bit world
+        // 8-bit word
         // 1-bit stop bit
-        uart.conf0().modify(|_, w| unsafe {
-            w.parity().clear_bit();
+        uart.conf0().modify(|_, w| {
+            w.parity().even();
             w.parity_en().clear_bit();
-            w.bit_num().bits(0x3);
-            w.stop_bit_num().bits(0x1)
+            w.bit_num().bits8();
+            w.stop_bit_num().bits1()
         });
         // Set tx idle
         uart.idle_conf()
@@ -387,20 +387,13 @@ impl LpUart {
     }
 
     fn change_parity(&mut self, parity: Parity) -> &mut Self {
-        if parity != Parity::None {
-            self.uart
-                .register_block()
-                .conf0()
-                .modify(|_, w| w.parity().bit((parity as u8 & 0x1) != 0));
-        }
-
         self.uart
             .register_block()
             .conf0()
             .modify(|_, w| match parity {
                 Parity::None => w.parity_en().clear_bit(),
-                Parity::Even => w.parity_en().set_bit().parity().clear_bit(),
-                Parity::Odd => w.parity_en().set_bit().parity().set_bit(),
+                Parity::Even => w.parity_en().set_bit().parity().even(),
+                Parity::Odd => w.parity_en().set_bit().parity().odd(),
             });
 
         self
@@ -410,7 +403,12 @@ impl LpUart {
         self.uart
             .register_block()
             .conf0()
-            .modify(|_, w| unsafe { w.bit_num().bits(data_bits as u8) });
+            .modify(|_, w| match data_bits {
+                DataBits::_5 => w.bit_num().bits5(),
+                DataBits::_6 => w.bit_num().bits6(),
+                DataBits::_7 => w.bit_num().bits7(),
+                DataBits::_8 => w.bit_num().bits8(),
+            });
 
         self.update();
         self
@@ -420,7 +418,11 @@ impl LpUart {
         self.uart
             .register_block()
             .conf0()
-            .modify(|_, w| unsafe { w.stop_bit_num().bits(stop_bits as u8 + 1) });
+            .modify(|_, w| match stop_bits {
+                StopBits::_1 => w.stop_bit_num().bits1(),
+                StopBits::_1p5 => w.stop_bit_num().bits1_5(),
+                StopBits::_2 => w.stop_bit_num().bits2(),
+            });
 
         self.update();
         self

@@ -295,13 +295,20 @@ impl<'d> Unit<'d> {
 
     /// Returns the mode of the last zero crossing.
     pub fn zero_mode(&self) -> ZeroMode {
-        self.unit
+        use crate::pac::pcnt::u_status::ZERO_MODE;
+        match self
+            .unit
             .register_block()
             .u_status(self.unit.info().unit)
             .read()
             .zero_mode()
-            .bits()
-            .into()
+            .variant()
+        {
+            ZERO_MODE::PosToZero => ZeroMode::PosZero,
+            ZERO_MODE::NegToZero => ZeroMode::NegZero,
+            ZERO_MODE::NegToPos => ZeroMode::Negative,
+            ZERO_MODE::PosToNeg => ZeroMode::Positive,
+        }
     }
 
     /// Enables interrupts for this unit.

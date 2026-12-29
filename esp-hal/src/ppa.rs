@@ -13,7 +13,7 @@
 
 use crate::{
     dma::aligned::{region_dma_alignment, region_needs_cache_op},
-    dma2d::{BURST_128_BYTES, Channels, MACRO_BLOCK_NONE},
+    dma2d::Channels,
     pac::ppa::RegisterBlock,
     peripherals::{DMA2D, PPA},
     soc::{is_slice_in_dram, is_slice_in_psram},
@@ -105,13 +105,20 @@ pub enum AlphaUpdate {
     Invert,
 }
 
+#[derive(Clone, Copy)]
+enum AlphaMode {
+    NoChange,
+    Replace,
+    Scale,
+}
+
 impl AlphaUpdate {
-    fn reg_fields(self) -> (u8, u8, bool) {
+    fn reg_fields(self) -> (AlphaMode, u8, bool) {
         match self {
-            Self::Preserve => (0, 0, false),
-            Self::Replace(value) => (1, value, false),
-            Self::Scale(factor) => (2, factor, false),
-            Self::Invert => (0, 0, true),
+            Self::Preserve => (AlphaMode::NoChange, 0, false),
+            Self::Replace(value) => (AlphaMode::Replace, value, false),
+            Self::Scale(factor) => (AlphaMode::Scale, factor, false),
+            Self::Invert => (AlphaMode::NoChange, 0, true),
         }
     }
 }
@@ -188,13 +195,31 @@ impl core::fmt::Display for Error {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ColorMode {
+    Argb8888,
+    Rgb888,
+    Rgb565,
+    Yuv420,
+    Yuv422,
+    Gray8,
+}
+
+#[derive(Clone, Copy)]
+enum Yuv422Order {
+    Uyvy,
+    Vyuy,
+    Yuyv,
+    Yvyu,
+}
+
 /// Hardware pixel format metadata shared by PPA engines.
 #[derive(Clone, Copy)]
 struct FormatSpec {
     bits_per_pixel: usize,
     dma_pixel_size: u32,
-    color_mode: u8,
-    yuv422_byte_order: u8,
+    color_mode: ColorMode,
+    yuv422_byte_order: Yuv422Order,
     alignment: (usize, usize),
     byte_swap_supported: bool,
     rgb_swap_supported: bool,
@@ -204,8 +229,8 @@ impl FormatSpec {
     const ARGB8888: Self = Self {
         bits_per_pixel: 32,
         dma_pixel_size: 5,
-        color_mode: 0,
-        yuv422_byte_order: 0,
+        color_mode: ColorMode::Argb8888,
+        yuv422_byte_order: Yuv422Order::Uyvy,
         alignment: (1, 1),
         byte_swap_supported: true,
         rgb_swap_supported: true,
@@ -213,8 +238,8 @@ impl FormatSpec {
     const RGB888: Self = Self {
         bits_per_pixel: 24,
         dma_pixel_size: 4,
-        color_mode: 1,
-        yuv422_byte_order: 0,
+        color_mode: ColorMode::Rgb888,
+        yuv422_byte_order: Yuv422Order::Uyvy,
         alignment: (1, 1),
         byte_swap_supported: false,
         rgb_swap_supported: true,
@@ -222,8 +247,8 @@ impl FormatSpec {
     const RGB565: Self = Self {
         bits_per_pixel: 16,
         dma_pixel_size: 3,
-        color_mode: 2,
-        yuv422_byte_order: 0,
+        color_mode: ColorMode::Rgb565,
+        yuv422_byte_order: Yuv422Order::Uyvy,
         alignment: (1, 1),
         byte_swap_supported: true,
         rgb_swap_supported: true,
@@ -231,8 +256,8 @@ impl FormatSpec {
     const YUV420: Self = Self {
         bits_per_pixel: 12,
         dma_pixel_size: 2,
-        color_mode: 8,
-        yuv422_byte_order: 0,
+        color_mode: ColorMode::Yuv420,
+        yuv422_byte_order: Yuv422Order::Uyvy,
         alignment: (2, 2),
         byte_swap_supported: false,
         rgb_swap_supported: false,
@@ -240,26 +265,82 @@ impl FormatSpec {
     const GRAY8: Self = Self {
         bits_per_pixel: 8,
         dma_pixel_size: 1,
-        color_mode: 12,
-        yuv422_byte_order: 0,
+        color_mode: ColorMode::Gray8,
+        yuv422_byte_order: Yuv422Order::Uyvy,
         alignment: (1, 1),
         byte_swap_supported: false,
         rgb_swap_supported: false,
     };
-    const UYVY422: Self = Self::yuv422(0);
-    const VYUY422: Self = Self::yuv422(1);
-    const YUYV422: Self = Self::yuv422(2);
-    const YVYU422: Self = Self::yuv422(3);
+    const UYVY422: Self = Self::yuv422(Yuv422Order::Uyvy);
+    const VYUY422: Self = Self::yuv422(Yuv422Order::Vyuy);
+    const YUYV422: Self = Self::yuv422(Yuv422Order::Yuyv);
+    const YVYU422: Self = Self::yuv422(Yuv422Order::Yvyu);
 
-    const fn yuv422(yuv422_byte_order: u8) -> Self {
+    const fn yuv422(yuv422_byte_order: Yuv422Order) -> Self {
         Self {
             bits_per_pixel: 16,
             dma_pixel_size: 3,
-            color_mode: 9,
+            color_mode: ColorMode::Yuv422,
             yuv422_byte_order,
             alignment: (2, 1),
             byte_swap_supported: false,
             rgb_swap_supported: false,
+        }
+    }
+
+    const fn blend_bg_cm(self) -> crate::pac::ppa::blend_color_mode::BLEND_BG_COLOR_MODE {
+        use crate::pac::ppa::blend_color_mode::BLEND_BG_COLOR_MODE;
+        match self.color_mode {
+            ColorMode::Argb8888 => BLEND_BG_COLOR_MODE::Argb8888,
+            ColorMode::Rgb888 => BLEND_BG_COLOR_MODE::Rgb888,
+            ColorMode::Rgb565 => BLEND_BG_COLOR_MODE::Rgb565,
+            ColorMode::Yuv420 => BLEND_BG_COLOR_MODE::Yuv420,
+            ColorMode::Yuv422 => BLEND_BG_COLOR_MODE::Yuv422,
+            ColorMode::Gray8 => BLEND_BG_COLOR_MODE::Gray8,
+        }
+    }
+
+    const fn blend_tx_cm(self) -> crate::pac::ppa::blend_color_mode::BLEND_TX_COLOR_MODE {
+        use crate::pac::ppa::blend_color_mode::BLEND_TX_COLOR_MODE;
+        match self.color_mode {
+            ColorMode::Argb8888 => BLEND_TX_COLOR_MODE::Argb8888,
+            ColorMode::Rgb888 => BLEND_TX_COLOR_MODE::Rgb888,
+            ColorMode::Rgb565 => BLEND_TX_COLOR_MODE::Rgb565,
+            ColorMode::Yuv420 => BLEND_TX_COLOR_MODE::Yuv420,
+            ColorMode::Yuv422 => BLEND_TX_COLOR_MODE::Yuv422,
+            ColorMode::Gray8 => BLEND_TX_COLOR_MODE::Gray8,
+        }
+    }
+
+    const fn srm_cm(self) -> crate::pac::ppa::srm_color_mode::SRM_COLOR_MODE {
+        use crate::pac::ppa::srm_color_mode::SRM_COLOR_MODE;
+        match self.color_mode {
+            ColorMode::Argb8888 => SRM_COLOR_MODE::Argb8888,
+            ColorMode::Rgb888 => SRM_COLOR_MODE::Rgb888,
+            ColorMode::Rgb565 => SRM_COLOR_MODE::Rgb565,
+            ColorMode::Yuv420 => SRM_COLOR_MODE::Yuv420,
+            ColorMode::Yuv422 => SRM_COLOR_MODE::Yuv422,
+            ColorMode::Gray8 => SRM_COLOR_MODE::Gray8,
+        }
+    }
+
+    const fn blend_yuv422_byte_order(self) -> crate::pac::ppa::blend_color_mode::YUV422BYTE_ORDER {
+        use crate::pac::ppa::blend_color_mode::YUV422BYTE_ORDER;
+        match self.yuv422_byte_order {
+            Yuv422Order::Uyvy => YUV422BYTE_ORDER::Uyvy,
+            Yuv422Order::Vyuy => YUV422BYTE_ORDER::Vyuy,
+            Yuv422Order::Yuyv => YUV422BYTE_ORDER::Yuyv,
+            Yuv422Order::Yvyu => YUV422BYTE_ORDER::Yvyu,
+        }
+    }
+
+    const fn srm_yuv422_byte_order(self) -> crate::pac::ppa::srm_color_mode::YUV422BYTE_ORDER {
+        use crate::pac::ppa::srm_color_mode::YUV422BYTE_ORDER;
+        match self.yuv422_byte_order {
+            Yuv422Order::Uyvy => YUV422BYTE_ORDER::Uyvy,
+            Yuv422Order::Vyuy => YUV422BYTE_ORDER::Vyuy,
+            Yuv422Order::Yuyv => YUV422BYTE_ORDER::Yuyv,
+            Yuv422Order::Yvyu => YUV422BYTE_ORDER::Yvyu,
         }
     }
 
@@ -296,19 +377,19 @@ fn configure_dma_channels<const TX: usize>(channels: &mut Channels<'_, TX>, mode
     let (tx_channels, rx_channel) = channels.indices();
     let dscr_port = matches!(mode, DescriptorMode::Port);
     for tx_channel in tx_channels {
-        dma.out_conf0_ch(tx_channel).modify(|_, w| unsafe {
+        dma.out_conf0_ch(tx_channel).modify(|_, w| {
             w.out_dscr_port_en_ch().bit(dscr_port);
             w.out_page_bound_en_ch().set_bit();
-            w.out_mem_burst_length_ch().bits(BURST_128_BYTES);
-            w.out_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
+            w.out_mem_burst_length_ch().bytes128();
+            w.out_macro_block_size_ch().none();
             w.outdscr_burst_en_ch().set_bit()
         });
     }
-    dma.in_conf0_ch(rx_channel).modify(|_, w| unsafe {
+    dma.in_conf0_ch(rx_channel).modify(|_, w| {
         w.in_dscr_port_en_ch().bit(dscr_port);
         w.in_page_bound_en_ch().set_bit();
-        w.in_mem_burst_length_ch().bits(BURST_128_BYTES);
-        w.in_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
+        w.in_mem_burst_length_ch().bytes128();
+        w.in_macro_block_size_ch().none();
         w.indscr_burst_en_ch().set_bit()
     });
 }

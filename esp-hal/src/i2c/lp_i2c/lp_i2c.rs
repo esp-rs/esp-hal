@@ -171,7 +171,7 @@ fn configure_pad(pin: &impl LpPin, function: LpFunction) {
     // Set output mode to Open Drain
     LP_GPIO::regs()
         .pin(ionum)
-        .modify(|_, w| w.pad_driver().set_bit());
+        .modify(|_, w| w.pad_driver().open_drain());
 
     // Enable output (writing to write-1-to-set register, then internally the
     // `GPIO_OUT_REG` will be set)
@@ -230,8 +230,8 @@ impl<'d> LpI2c<'d> {
             .modify(|_, w| w.nonfifo_en().clear_bit());
 
         self.i2c.register_block().ctr().modify(|_, w| {
-            w.tx_lsb_first().clear_bit();
-            w.rx_lsb_first().clear_bit()
+            w.tx_lsb_first().msb_first();
+            w.rx_lsb_first().msb_first()
         });
 
         self.reset_fifo();
@@ -619,17 +619,16 @@ impl<'d> LpI2c<'d> {
     }
 
     fn select_lp_fast_clock(&mut self) {
-        // 0 selects LP_FAST / RTC_FAST.
         cfg_select! {
             esp32p4 => {
                 LP_PERI::regs()
                     .core_clk_sel()
-                    .modify(|_, w| unsafe { w.lp_i2c_clk_sel().bits(0) });
+                    .modify(|_, w| w.lp_i2c_clk_sel().lp_fast());
             }
             _ => {
                 LPWR::regs()
                     .lpperi()
-                    .modify(|_, w| w.lp_i2c_clk_sel().clear_bit());
+                    .modify(|_, w| w.lp_i2c_clk_sel().lp_fast());
             }
         }
     }

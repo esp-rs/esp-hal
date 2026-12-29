@@ -17,7 +17,7 @@ pub trait UsbFsDm: crate::private::Sealed {
 fn set_high_drive(pin: &impl Pin) {
     IO_MUX::regs()
         .gpio(pin.number() as usize)
-        .modify(|_, w| unsafe { w.fun_drv().bits(3) });
+        .modify(|_, w| w.fun_drv().ma40());
 }
 
 for_each_analog_function! {

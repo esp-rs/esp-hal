@@ -236,16 +236,16 @@ fn retime(new: PsramTimingParams, mpll: MpllClkConfig) {
         set_latencies(old_rd_dummy_bits, &new);
     }
     // PSRAM moves to XTAL_CLK with its clock gated while the MPLL changes.
-    HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| unsafe {
-        w.clk_src_sel().bits(0);
+    HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| {
+        w.clk_src_sel().xtal();
         w.core_clk_en().clear_bit();
         w.pll_clk_en().clear_bit()
     });
     crate::soc::clocks::set_mpll_rate_unlocked(mpll);
     // The presets divide their MPLL rates, see `timing_for_mpll`.
     let _ = oct_hex::set_bus_clock_from(mpll.value() / 1_000_000, new.clock);
-    HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| unsafe {
-        w.clk_src_sel().bits(1);
+    HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| {
+        w.clk_src_sel().mpll();
         w.pll_clk_en().set_bit();
         w.core_clk_en().set_bit()
     });

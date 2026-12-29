@@ -46,10 +46,10 @@ pub(super) fn init() {
     // No pads until `add_pad` adds them.
     select_pads(0);
     // Select the raw measurement.
-    SENS::regs().sar_touch_conf().modify(|_, w| unsafe {
+    SENS::regs().sar_touch_conf().modify(|_, w| {
         cfg_select! {
-            esp32s2 => w.touch_data_sel().bits(0),
-            _ => w.sar_touch_data_sel().bits(0),
+            esp32s2 => unsafe { w.touch_data_sel().bits(0) },
+            _ => w.sar_touch_data_sel().raw(),
         }
     });
 }

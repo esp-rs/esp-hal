@@ -80,11 +80,11 @@ fn try_start() {
     let regs = TIMG1::regs();
     regs.wdtwprotect()
         .write(|w| unsafe { w.wdt_wkey().bits(WDT_WKEY) });
-    regs.wdtconfig0().modify(|_, w| unsafe {
+    regs.wdtconfig0().modify(|_, w| {
         w.wdt_flashboot_mod_en().clear_bit();
-        w.wdt_stg1().bits(MwdtStageAction::Off as u8);
-        w.wdt_stg2().bits(MwdtStageAction::Off as u8);
-        w.wdt_stg3().bits(MwdtStageAction::Off as u8);
+        w.wdt_stg1().off();
+        w.wdt_stg2().off();
+        w.wdt_stg3().off();
         w.wdt_edge_int_en().clear_bit();
         w.wdt_level_int_en().set_bit();
         w.wdt_en().set_bit()

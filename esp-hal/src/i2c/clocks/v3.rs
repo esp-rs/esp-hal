@@ -25,11 +25,12 @@ impl I2cInstance {
             #[cfg(soc_has_i2c1)]
             I2cInstance::I2c1 => crate::peripherals::I2C1::regs(),
         };
-        // sclk_sel: 0 = XTAL, 1 = RC_FAST
-        regs.clk_conf().modify(|_, w| unsafe {
-            w.sclk_sel()
-                .bit(matches!(new_config.sclk(), I2cFunctionClockSclk::RcFast));
-            w.sclk_div_num().bits(new_config.div_num() as _)
+        regs.clk_conf().modify(|_, w| {
+            match new_config.sclk() {
+                I2cFunctionClockSclk::RcFast => w.sclk_sel().rc_fast(),
+                _ => w.sclk_sel().xtal(),
+            };
+            unsafe { w.sclk_div_num().bits(new_config.div_num() as _) }
         });
     }
 }

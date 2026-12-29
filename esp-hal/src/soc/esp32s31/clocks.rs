@@ -192,14 +192,15 @@ fn enable_bbpll_clk_impl(_clocks: &mut ClockTree, en: bool) {
 /// keeps the PLL on when the CPU moves to another clock.
 /// See <https://github.com/espressif/esp-idf/blob/383dda6c182/components/esp_hw_support/port/esp32s31/esp_clk_tree.c#L412-L413>.
 pub(crate) fn request_flash_clock_source(clocks: &mut ClockTree) {
+    use crate::pac::hp_sys_clkrst::flash_ctrl0::CLK_SRC_SEL;
     match HP_SYS_CLKRST::regs()
         .flash_ctrl0()
         .read()
         .clk_src_sel()
-        .bits()
+        .variant()
     {
-        1 => request_bbpll_clk(clocks),
-        2 => request_cpll_clk(clocks),
+        Some(CLK_SRC_SEL::Bbpll) => request_bbpll_clk(clocks),
+        Some(CLK_SRC_SEL::Cpll) => request_cpll_clk(clocks),
         _ => {}
     }
 }
@@ -300,7 +301,7 @@ fn set_mpll_dividers(mpll: MpllClkConfig) {
         .modify(|_, w| unsafe { w.clk_div_num().bits(div_50m) });
     HP_SYS_CLKRST::regs()
         .ref_500m_ctrl0()
-        .modify(|_, w| w.sel().set_bit());
+        .modify(|_, w| w.sel().mpll());
 }
 
 /// Powers the MPLL up for `mpll`, before [`set_mpll_frequency_unlocked`] sets the rate. The
@@ -617,14 +618,14 @@ fn configure_cpu_root_clk_impl(
     _old: Option<CpuRootClkConfig>,
     new: CpuRootClkConfig,
 ) {
-    HP_SYS_CLKRST::regs().soc_clk_sel().modify(|_, w| unsafe {
-        w.soc_clk_sel().bits(match new {
-            CpuRootClkConfig::Xtal => 0,
-            CpuRootClkConfig::Cpll => 1,
-            CpuRootClkConfig::RcFast => 2,
-            CpuRootClkConfig::PllF240m => 3,
-        })
-    });
+    HP_SYS_CLKRST::regs()
+        .soc_clk_sel()
+        .modify(|_, w| match new {
+            CpuRootClkConfig::Xtal => w.soc_clk_sel().xtal(),
+            CpuRootClkConfig::Cpll => w.soc_clk_sel().cpll(),
+            CpuRootClkConfig::RcFast => w.soc_clk_sel().rc_fast(),
+            CpuRootClkConfig::PllF240m => w.soc_clk_sel().pll_f240m(),
+        });
 }
 
 // Idle frequency scaling. These functions write the registers, but do not change the
@@ -764,11 +765,9 @@ fn configure_lp_fast_clk_impl(
 ) {
     LP_AON_CLK_RST::regs()
         .root_clk_conf()
-        .modify(|_, w| unsafe {
-            w.fast_clk_sel().bits(match new {
-                LpFastClkConfig::RcFast => 0,
-                LpFastClkConfig::Xtal => 1,
-            })
+        .modify(|_, w| match new {
+            LpFastClkConfig::RcFast => w.fast_clk_sel().rc_fast(),
+            LpFastClkConfig::Xtal => w.fast_clk_sel().xtal(),
         });
 }
 
@@ -783,12 +782,10 @@ fn configure_lp_slow_clk_impl(
 ) {
     LP_AON_CLK_RST::regs()
         .root_clk_conf()
-        .modify(|_, w| unsafe {
-            w.slow_clk_sel().bits(match new {
-                LpSlowClkConfig::RcSlow => 0,
-                #[cfg(use_xtal32k)]
-                LpSlowClkConfig::Xtal32k => 1,
-            })
+        .modify(|_, w| match new {
+            LpSlowClkConfig::RcSlow => w.slow_clk_sel().rc_slow(),
+            #[cfg(use_xtal32k)]
+            LpSlowClkConfig::Xtal32k => w.slow_clk_sel().xtal32k(),
         });
 }
 
@@ -806,18 +803,17 @@ fn configure_timg_calibration_clock_impl(
     _old: Option<TimgCalibrationClockConfig>,
     new: TimgCalibrationClockConfig,
 ) {
-    let (source, divider): (u8, u16) = match new {
-        TimgCalibrationClockConfig::RcFastDivClk => (7, 50),
-        TimgCalibrationClockConfig::RcSlowClk => (8, 1),
+    use crate::pac::hp_sys_clkrst::timergrp0_tgrt_ctrl0::CLK_SRC_SEL;
+    let (source, divider): (CLK_SRC_SEL, u16) = match new {
+        TimgCalibrationClockConfig::RcFastDivClk => (CLK_SRC_SEL::RcFast, 50),
+        TimgCalibrationClockConfig::RcSlowClk => (CLK_SRC_SEL::RcSlow, 1),
         #[cfg(use_xtal32k)]
-        TimgCalibrationClockConfig::Xtal32kClk => (10, 1),
+        TimgCalibrationClockConfig::Xtal32kClk => (CLK_SRC_SEL::Xtal32k, 1),
     };
-    HP_SYS_CLKRST::regs()
-        .timergrp0_tgrt_ctrl0()
-        .modify(|_, w| unsafe {
-            w.clk_src_sel().bits(source);
-            w.clk_div_num().bits(divider - 1)
-        });
+    HP_SYS_CLKRST::regs().timergrp0_tgrt_ctrl0().modify(|_, w| {
+        w.clk_src_sel().variant(source);
+        unsafe { w.clk_div_num().bits(divider - 1) }
+    });
 }
 
 // CRYPTO_CLK
@@ -834,13 +830,13 @@ fn configure_crypto_clk_impl(
     _old: Option<CryptoClkConfig>,
     new: CryptoClkConfig,
 ) {
-    HP_SYS_CLKRST::regs().crypto_ctrl0().modify(|_, w| unsafe {
-        w.crypto_clk_src_sel().bits(match new {
-            CryptoClkConfig::Xtal => 0,
-            CryptoClkConfig::RcFast => 1,
-            CryptoClkConfig::PllF240m => 2,
-        })
-    });
+    HP_SYS_CLKRST::regs()
+        .crypto_ctrl0()
+        .modify(|_, w| match new {
+            CryptoClkConfig::Xtal => w.crypto_clk_src_sel().xtal(),
+            CryptoClkConfig::RcFast => w.crypto_clk_src_sel().rc_fast(),
+            CryptoClkConfig::PllF240m => w.crypto_clk_src_sel().pll_f240m(),
+        });
 }
 
 // IOMUX_FUNCTION_CLOCK
@@ -850,12 +846,13 @@ fn configure_iomux_function_clock_impl(
     _old_config: Option<IomuxFunctionClockConfig>,
     new_config: IomuxFunctionClockConfig,
 ) {
-    HP_SYS_CLKRST::regs().iomux_ctrl0().modify(|_, w| unsafe {
-        w.clk_src_sel().bit(matches!(
-            new_config.source,
-            IomuxFunctionClockSource::PllF80m
-        ));
-        w.clk_div_num().bits(new_config.div_num as u8)
+    HP_SYS_CLKRST::regs().iomux_ctrl0().modify(|_, w| {
+        if matches!(new_config.source, IomuxFunctionClockSource::PllF80m) {
+            w.clk_src_sel().ref_f80m();
+        } else {
+            w.clk_src_sel().xtal();
+        }
+        unsafe { w.clk_div_num().bits(new_config.div_num as u8) }
     });
 }
 
@@ -878,24 +875,43 @@ impl TimgInstance {
         _old: Option<TimgFunctionClockConfig>,
         new: TimgFunctionClockConfig,
     ) {
-        let bits = match new {
-            TimgFunctionClockConfig::XtalClk => 0,
-            TimgFunctionClockConfig::RcFastClk => 1,
-            TimgFunctionClockConfig::PllF80m => 2,
-        };
         match self {
-            TimgInstance::Timg0 => HP_SYS_CLKRST::regs()
-                .timergrp0_ctrl0()
-                .modify(|_, w| unsafe {
-                    w.t0_src_sel().bits(bits);
-                    w.t1_src_sel().bits(bits)
-                }),
-            TimgInstance::Timg1 => HP_SYS_CLKRST::regs()
-                .timergrp1_ctrl0()
-                .modify(|_, w| unsafe {
-                    w.t0_src_sel().bits(bits);
-                    w.t1_src_sel().bits(bits)
-                }),
+            TimgInstance::Timg0 => {
+                HP_SYS_CLKRST::regs()
+                    .timergrp0_ctrl0()
+                    .modify(|_, w| match new {
+                        TimgFunctionClockConfig::XtalClk => {
+                            w.t0_src_sel().xtal();
+                            w.t1_src_sel().xtal()
+                        }
+                        TimgFunctionClockConfig::RcFastClk => {
+                            w.t0_src_sel().rc_fast();
+                            w.t1_src_sel().rc_fast()
+                        }
+                        TimgFunctionClockConfig::PllF80m => {
+                            w.t0_src_sel().ref_f80m();
+                            w.t1_src_sel().ref_f80m()
+                        }
+                    })
+            }
+            TimgInstance::Timg1 => {
+                HP_SYS_CLKRST::regs()
+                    .timergrp1_ctrl0()
+                    .modify(|_, w| match new {
+                        TimgFunctionClockConfig::XtalClk => {
+                            w.t0_src_sel().xtal();
+                            w.t1_src_sel().xtal()
+                        }
+                        TimgFunctionClockConfig::RcFastClk => {
+                            w.t0_src_sel().rc_fast();
+                            w.t1_src_sel().rc_fast()
+                        }
+                        TimgFunctionClockConfig::PllF80m => {
+                            w.t0_src_sel().ref_f80m();
+                            w.t1_src_sel().ref_f80m()
+                        }
+                    })
+            }
         };
     }
 
@@ -915,18 +931,25 @@ impl TimgInstance {
         _old: Option<TimgWdtClockConfig>,
         new: TimgWdtClockConfig,
     ) {
-        let bits = match new {
-            TimgWdtClockConfig::XtalClk => 0,
-            TimgWdtClockConfig::RcFastClk => 1,
-            TimgWdtClockConfig::PllF80m => 2,
-        };
         match self {
-            TimgInstance::Timg0 => HP_SYS_CLKRST::regs()
-                .timergrp0_ctrl0()
-                .modify(|_, w| unsafe { w.wdt_src_sel().bits(bits) }),
-            TimgInstance::Timg1 => HP_SYS_CLKRST::regs()
-                .timergrp1_ctrl0()
-                .modify(|_, w| unsafe { w.wdt_src_sel().bits(bits) }),
+            TimgInstance::Timg0 => {
+                HP_SYS_CLKRST::regs()
+                    .timergrp0_ctrl0()
+                    .modify(|_, w| match new {
+                        TimgWdtClockConfig::XtalClk => w.wdt_src_sel().xtal(),
+                        TimgWdtClockConfig::RcFastClk => w.wdt_src_sel().rc_fast(),
+                        TimgWdtClockConfig::PllF80m => w.wdt_src_sel().ref_f80m(),
+                    })
+            }
+            TimgInstance::Timg1 => {
+                HP_SYS_CLKRST::regs()
+                    .timergrp1_ctrl0()
+                    .modify(|_, w| match new {
+                        TimgWdtClockConfig::XtalClk => w.wdt_src_sel().xtal(),
+                        TimgWdtClockConfig::RcFastClk => w.wdt_src_sel().rc_fast(),
+                        TimgWdtClockConfig::PllF80m => w.wdt_src_sel().ref_f80m(),
+                    })
+            }
         };
     }
 }
@@ -951,14 +974,13 @@ impl RmtInstance {
         _old_config: Option<RmtSclkConfig>,
         new_config: RmtSclkConfig,
     ) {
-        // Register values: 0 = XTAL, 1 = RC_FAST, 2 = REF_F80M (PLL_F80M).
-        HP_SYS_CLKRST::regs().rmt_ctrl0().modify(|_, w| unsafe {
-            w.clk_src_sel().bits(match new_config {
-                RmtSclkConfig::XtalClk => 0,
-                RmtSclkConfig::RcFastClk => 1,
-                RmtSclkConfig::PllF80m => 2,
-            })
-        });
+        HP_SYS_CLKRST::regs()
+            .rmt_ctrl0()
+            .modify(|_, w| match new_config {
+                RmtSclkConfig::XtalClk => w.clk_src_sel().xtal(),
+                RmtSclkConfig::RcFastClk => w.clk_src_sel().rc_fast(),
+                RmtSclkConfig::PllF80m => w.clk_src_sel().ref_f80m(),
+            });
     }
 }
 
@@ -993,18 +1015,16 @@ impl TwaiInstance {
         _old_config: Option<TwaiFunctionClockConfig>,
         new_config: TwaiFunctionClockConfig,
     ) {
-        let bits = match new_config {
-            TwaiFunctionClockConfig::Xtal => 0,
-            TwaiFunctionClockConfig::PllF80m => 2,
-        };
         let regs = HP_SYS_CLKRST::regs();
         match self {
-            TwaiInstance::Twai0 => regs
-                .twai0_ctrl0()
-                .modify(|_, w| unsafe { w.clk_src_sel().bits(bits) }),
-            TwaiInstance::Twai1 => regs
-                .twai1_ctrl0()
-                .modify(|_, w| unsafe { w.clk_src_sel().bits(bits) }),
+            TwaiInstance::Twai0 => regs.twai0_ctrl0().modify(|_, w| match new_config {
+                TwaiFunctionClockConfig::Xtal => w.clk_src_sel().xtal(),
+                TwaiFunctionClockConfig::PllF80m => w.clk_src_sel().ref_f80m(),
+            }),
+            TwaiInstance::Twai1 => regs.twai1_ctrl0().modify(|_, w| match new_config {
+                TwaiFunctionClockConfig::Xtal => w.clk_src_sel().xtal(),
+                TwaiFunctionClockConfig::PllF80m => w.clk_src_sel().ref_f80m(),
+            }),
         };
     }
 }
@@ -1050,13 +1070,13 @@ fn gate_psram_clock(en: bool) {
 
 #[inline(always)]
 fn select_psram_clock(config: PsramFunctionClockConfig) {
-    HP_SYS_CLKRST::regs().psram_ctrl0().modify(|_, w| unsafe {
-        w.clk_src_sel().bits(match config {
-            PsramFunctionClockConfig::Xtal => 0,
-            PsramFunctionClockConfig::Mpll => 1,
-            PsramFunctionClockConfig::Cpll => 2,
-        })
-    });
+    HP_SYS_CLKRST::regs()
+        .psram_ctrl0()
+        .modify(|_, w| match config {
+            PsramFunctionClockConfig::Xtal => w.clk_src_sel().xtal(),
+            PsramFunctionClockConfig::Mpll => w.clk_src_sel().mpll(),
+            PsramFunctionClockConfig::Cpll => w.clk_src_sel().cpll(),
+        });
 }
 
 impl PcntInstance {
@@ -1107,13 +1127,12 @@ impl CordicInstance {
             };
             w.clk_div_denonimator().bits(denominator as u8)
         });
-        let source = match config.source() {
-            CordicFunctionClockSource::Xtal => 0,
-            CordicFunctionClockSource::RcFast => 1,
-            CordicFunctionClockSource::PllF160m => 2,
-        };
-        ctrl.modify(|_, w| unsafe {
-            w.clk_src_sel().bits(source);
+        ctrl.modify(|_, w| {
+            match config.source() {
+                CordicFunctionClockSource::Xtal => w.clk_src_sel().xtal(),
+                CordicFunctionClockSource::RcFast => w.clk_src_sel().rc_fast(),
+                CordicFunctionClockSource::PllF160m => w.clk_src_sel().pll_f160m(),
+            };
             w.clk_en().bit(enabled)
         });
     }
@@ -1134,18 +1153,16 @@ impl ParlIoInstance {
         _old_config: Option<ParlIoClkConfig>,
         new_config: ParlIoClkConfig,
     ) {
-        // The driver selects the pad clock (3) itself.
+        // The driver selects the pad clock itself.
         HP_ALIVE_SYS::regs()
             .hp_pad_parlio_ctrl()
             .modify(|_, w| w.hp_pad_parlio_rx_clk_en().clear_bit());
         HP_SYS_CLKRST::regs()
             .parlio_rx_ctrl0()
-            .modify(|_, w| unsafe {
-                w.clk_src_sel().bits(match new_config {
-                    ParlIoClkConfig::XtalClk => 0,
-                    ParlIoClkConfig::RcFastClk => 1,
-                    ParlIoClkConfig::PllF160m => 2,
-                })
+            .modify(|_, w| match new_config {
+                ParlIoClkConfig::XtalClk => w.clk_src_sel().xtal(),
+                ParlIoClkConfig::RcFastClk => w.clk_src_sel().rc_fast(),
+                ParlIoClkConfig::PllF160m => w.clk_src_sel().pll_f160m(),
             });
     }
 
@@ -1163,18 +1180,16 @@ impl ParlIoInstance {
         _old_config: Option<ParlIoClkConfig>,
         new_config: ParlIoClkConfig,
     ) {
-        // The driver selects the pad clock (3) itself.
+        // The driver selects the pad clock itself.
         HP_ALIVE_SYS::regs()
             .hp_pad_parlio_ctrl()
             .modify(|_, w| w.hp_pad_parlio_tx_clk_en().clear_bit());
         HP_SYS_CLKRST::regs()
             .parlio_tx_ctrl0()
-            .modify(|_, w| unsafe {
-                w.clk_src_sel().bits(match new_config {
-                    ParlIoClkConfig::XtalClk => 0,
-                    ParlIoClkConfig::RcFastClk => 1,
-                    ParlIoClkConfig::PllF160m => 2,
-                })
+            .modify(|_, w| match new_config {
+                ParlIoClkConfig::XtalClk => w.clk_src_sel().xtal(),
+                ParlIoClkConfig::RcFastClk => w.clk_src_sel().rc_fast(),
+                ParlIoClkConfig::PllF160m => w.clk_src_sel().pll_f160m(),
             });
     }
 }
@@ -1192,14 +1207,12 @@ impl LcdCamInstance {
             w.lcdcam_mem_lp_force_ctrl().set_bit();
             w.lcdcam_mem_lp_en().bit(!en)
         });
-        // Shared LCD/CAM core clock. Source 0 = XTAL. Divider stores N - 1.
-        HP_SYS_CLKRST::regs()
-            .lcdcam_lcdcam_ctrl0()
-            .modify(|_, w| unsafe {
-                w.clk_en().bit(en);
-                w.clk_src_sel().bits(0);
-                w.clk_div_num().bits(0)
-            });
+        // Shared LCD/CAM core clock. Divider stores N - 1.
+        HP_SYS_CLKRST::regs().lcdcam_lcdcam_ctrl0().modify(|_, w| {
+            w.clk_en().bit(en);
+            w.clk_src_sel().xtal();
+            unsafe { w.clk_div_num().bits(0) }
+        });
     }
 
     fn enable_lcd_clock_impl(self, clocks: &mut ClockTree, en: bool) {
@@ -1215,19 +1228,19 @@ impl LcdCamInstance {
         _old_config: Option<LcdCamLcdClockConfig>,
         new_config: LcdCamLcdClockConfig,
     ) {
-        // Register stores N - 1. Source: 0 = XTAL, 1 = PLL_F160M, 2 = APLL.
+        // Register stores N - 1.
         let div_num = (new_config.div_num() - 1) as u8;
-        HP_SYS_CLKRST::regs()
-            .lcdcam_lcd_ctrl0()
-            .modify(|_, w| unsafe {
-                w.clk_src_sel().bits(match new_config.sclk() {
-                    LcdCamLcdClockSclk::XtalClk => 0,
-                    LcdCamLcdClockSclk::PllF160m => 1,
-                });
+        HP_SYS_CLKRST::regs().lcdcam_lcd_ctrl0().modify(|_, w| {
+            match new_config.sclk() {
+                LcdCamLcdClockSclk::XtalClk => w.clk_src_sel().xtal(),
+                LcdCamLcdClockSclk::PllF160m => w.clk_src_sel().pll_f160m(),
+            };
+            unsafe {
                 w.clk_div_num().bits(div_num);
                 w.clk_div_denominator().bits(new_config.div_a() as u8);
                 w.clk_div_numerator().bits(new_config.div_b() as u8)
-            });
+            }
+        });
     }
 
     fn enable_cam_clock_impl(self, clocks: &mut ClockTree, en: bool) {
@@ -1244,17 +1257,17 @@ impl LcdCamInstance {
         new_config: LcdCamCamClockConfig,
     ) {
         let div_num = (new_config.div_num() - 1) as u8;
-        HP_SYS_CLKRST::regs()
-            .lcdcam_cam_ctrl0()
-            .modify(|_, w| unsafe {
-                w.clk_src_sel().bits(match new_config.sclk() {
-                    LcdCamCamClockSclk::XtalClk => 0,
-                    LcdCamCamClockSclk::PllF160m => 1,
-                });
+        HP_SYS_CLKRST::regs().lcdcam_cam_ctrl0().modify(|_, w| {
+            match new_config.sclk() {
+                LcdCamCamClockSclk::XtalClk => w.clk_src_sel().xtal(),
+                LcdCamCamClockSclk::PllF160m => w.clk_src_sel().pll_f160m(),
+            };
+            unsafe {
                 w.clk_div_num().bits(div_num);
                 w.clk_div_denominator().bits(new_config.div_a() as u8);
                 w.clk_div_numerator().bits(new_config.div_b() as u8)
-            });
+            }
+        });
     }
 }
 

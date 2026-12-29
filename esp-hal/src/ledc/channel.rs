@@ -344,7 +344,7 @@ mod ehal1 {
 }
 
 impl<S: crate::ledc::timer::TimerSpeed> Channel<'_, S> {
-    fn set_channel(&mut self, timer_number: u8) {
+    fn set_channel(&mut self, timer_number: crate::ledc::timer::Number) {
         low_level::set_channel(self.ledc, self.number, timer_number, S::IS_HS);
         low_level::start_duty_without_fading(self.ledc, self.number, S::IS_HS);
     }
@@ -377,9 +377,7 @@ where
                 .apply_output_config(&OutputConfig::default().with_drive_mode(cfg));
             self.output_pin.set_output_enable(true);
 
-            let timer_number = timer.number() as u8;
-
-            self.set_channel(timer_number);
+            self.set_channel(timer.number());
             self.update_channel();
 
             let signal = low_level::output_signal(self.number, S::IS_HS);

@@ -61,10 +61,10 @@ impl<'d> LpCore<'d> {
         match clk_src {
             LpCoreClockSource::RcFastClk => LPWR::regs()
                 .lp_clk_conf()
-                .modify(|_, w| w.fast_clk_sel().clear_bit()),
+                .modify(|_, w| w.fast_clk_sel().rc_fast()),
             LpCoreClockSource::XtalD2Clk => LPWR::regs()
                 .lp_clk_conf()
-                .modify(|_, w| w.fast_clk_sel().set_bit()),
+                .modify(|_, w| w.fast_clk_sel().xtal_d2()),
         };
 
         let mut this = Self { _lp_core: lp_core };

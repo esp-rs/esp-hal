@@ -129,14 +129,14 @@ pub async fn start(
 /// Turns on the camera unit's YUV422 to RGB565 converter. It writes the high byte of each
 /// pixel first.
 fn convert_to_rgb565() {
-    LCD_CAM::regs().cam_rgb_yuv().write(|w| unsafe {
+    LCD_CAM::regs().cam_rgb_yuv().write(|w| {
         // YUV to RGB, from YUV422, without YUV to YUV conversion.
         w.cam_conv_trans_mode().clear_bit();
-        w.cam_conv_yuv_mode().bits(0);
-        w.cam_conv_yuv2yuv_mode().bits(3);
-        w.cam_conv_protocol_mode().clear_bit();
-        w.cam_conv_data_in_mode().set_bit();
-        w.cam_conv_data_out_mode().set_bit();
+        w.cam_conv_yuv_mode().yuv422();
+        w.cam_conv_yuv2yuv_mode().none();
+        w.cam_conv_protocol_mode().bt601();
+        w.cam_conv_data_in_mode().full();
+        w.cam_conv_data_out_mode().full();
         w.cam_conv_mode_8bits_on().set_bit();
         w.cam_conv_enable().set_bit()
     });

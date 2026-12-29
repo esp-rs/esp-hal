@@ -169,7 +169,13 @@ pub(crate) fn is_digital_pad_held(gpio: u8) -> bool {
 pub(crate) fn set_open_drain_output(gpio: u8, enable: bool) {
     crate::peripherals::GPIO::regs()
         .pin(gpio as usize)
-        .modify(|_, w| w.pad_driver().bit(enable));
+        .modify(|_, w| {
+            if enable {
+                w.pad_driver().open_drain()
+            } else {
+                w.pad_driver().normal()
+            }
+        });
 }
 
 #[cfg(lp_i2c_master_driver_supported)]

@@ -52,7 +52,7 @@ pub enum Resolution {
 
 #[doc(hidden)]
 pub trait RegisterAccess {
-    fn set_resolution(resolution: u8);
+    fn set_resolution(resolution: Resolution);
 
     fn set_attenuation(channel: usize, attenuation: u8);
 
@@ -76,13 +76,23 @@ pub trait RegisterAccess {
 }
 
 impl RegisterAccess for ADC1<'_> {
-    fn set_resolution(resolution: u8) {
+    fn set_resolution(resolution: Resolution) {
         SENS::regs()
             .sar_start_force()
-            .modify(|_, w| unsafe { w.sar1_bit_width().bits(resolution) });
+            .modify(|_, w| match resolution {
+                Resolution::_9Bit => w.sar1_bit_width().bits9(),
+                Resolution::_10Bit => w.sar1_bit_width().bits10(),
+                Resolution::_11Bit => w.sar1_bit_width().bits11(),
+                Resolution::_12Bit => w.sar1_bit_width().bits12(),
+            });
         SENS::regs()
             .sar_read_ctrl()
-            .modify(|_, w| unsafe { w.sar1_sample_bit().bits(resolution) });
+            .modify(|_, w| match resolution {
+                Resolution::_9Bit => w.sar1_sample_bit().bits9(),
+                Resolution::_10Bit => w.sar1_sample_bit().bits10(),
+                Resolution::_11Bit => w.sar1_sample_bit().bits11(),
+                Resolution::_12Bit => w.sar1_sample_bit().bits12(),
+            });
     }
 
     fn set_attenuation(channel: usize, attenuation: u8) {
@@ -152,13 +162,23 @@ impl RegisterAccess for ADC1<'_> {
 }
 
 impl RegisterAccess for ADC2<'_> {
-    fn set_resolution(resolution: u8) {
+    fn set_resolution(resolution: Resolution) {
         SENS::regs()
             .sar_start_force()
-            .modify(|_, w| unsafe { w.sar2_bit_width().bits(resolution) });
+            .modify(|_, w| match resolution {
+                Resolution::_9Bit => w.sar2_bit_width().bits9(),
+                Resolution::_10Bit => w.sar2_bit_width().bits10(),
+                Resolution::_11Bit => w.sar2_bit_width().bits11(),
+                Resolution::_12Bit => w.sar2_bit_width().bits12(),
+            });
         SENS::regs()
             .sar_read_ctrl2()
-            .modify(|_, w| unsafe { w.sar2_sample_bit().bits(resolution) });
+            .modify(|_, w| match resolution {
+                Resolution::_9Bit => w.sar2_sample_bit().bits9(),
+                Resolution::_10Bit => w.sar2_sample_bit().bits10(),
+                Resolution::_11Bit => w.sar2_sample_bit().bits11(),
+                Resolution::_12Bit => w.sar2_sample_bit().bits12(),
+            });
     }
 
     fn set_attenuation(channel: usize, attenuation: u8) {
@@ -264,7 +284,7 @@ where
         let sensors = SENS::regs();
 
         // Set reading and sampling resolution
-        ADCX::set_resolution(config.resolution as u8);
+        ADCX::set_resolution(config.resolution);
 
         // Set attenuation for pins
         let attenuations = config.attenuations;

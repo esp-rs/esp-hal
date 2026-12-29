@@ -38,30 +38,31 @@ impl SpiInstance {
         old_config: Option<SpiFunctionClockConfig>,
         new_config: SpiFunctionClockConfig,
     ) {
-        let source = match new_config.sclk() {
-            SpiFunctionClockSclk::Xtal => 0,
-            SpiFunctionClockSclk::RcFast => 1,
-            // SDIO_PLL0
-            // APLL
-            SpiFunctionClockSclk::Spll => 4,
-        };
         let div_num = new_config.div_num() as u8;
 
         match self {
             Self::Spi2 => {
-                HP_SYS_CLKRST::regs()
-                    .peri_clk_ctrl116()
-                    .modify(|_, w| unsafe {
-                        w.gpspi2_clk_src_sel().bits(source);
+                HP_SYS_CLKRST::regs().peri_clk_ctrl116().modify(|_, w| {
+                    match new_config.sclk() {
+                        SpiFunctionClockSclk::Xtal => w.gpspi2_clk_src_sel().xtal(),
+                        SpiFunctionClockSclk::RcFast => w.gpspi2_clk_src_sel().rc_fast(),
+                        SpiFunctionClockSclk::Spll => w.gpspi2_clk_src_sel().spll(),
+                    };
+                    unsafe {
                         w.gpspi2_hs_clk_div_num().bits(div_num);
                         w.gpspi2_mst_clk_div_num().bits(0)
-                    });
+                    }
+                });
             }
             Self::Spi3 => {
                 let regs = HP_SYS_CLKRST::regs();
                 let set_source = || {
                     regs.peri_clk_ctrl116()
-                        .modify(|_, w| unsafe { w.gpspi3_clk_src_sel().bits(source) });
+                        .modify(|_, w| match new_config.sclk() {
+                            SpiFunctionClockSclk::Xtal => w.gpspi3_clk_src_sel().xtal(),
+                            SpiFunctionClockSclk::RcFast => w.gpspi3_clk_src_sel().rc_fast(),
+                            SpiFunctionClockSclk::Spll => w.gpspi3_clk_src_sel().spll(),
+                        });
                 };
                 let set_divider = || {
                     regs.peri_clk_ctrl117().modify(|_, w| unsafe {

@@ -299,37 +299,16 @@ impl Driver {
         version::set_data_mode(self, data_mode);
     }
 
-    #[cfg(not(spi_master_bit_order_is_bool))]
     fn set_bit_order(&self, read_order: BitOrder, write_order: BitOrder) {
-        let read_value = match read_order {
-            BitOrder::MsbFirst => 0,
-            BitOrder::LsbFirst => 1,
-        };
-        let write_value = match write_order {
-            BitOrder::MsbFirst => 0,
-            BitOrder::LsbFirst => 1,
-        };
-        self.regs().ctrl().modify(|_, w| unsafe {
-            w.rd_bit_order().bits(read_value);
-            w.wr_bit_order().bits(write_value);
-            w
-        });
-    }
-
-    #[cfg(spi_master_bit_order_is_bool)]
-    fn set_bit_order(&self, read_order: BitOrder, write_order: BitOrder) {
-        let read_value = match read_order {
-            BitOrder::MsbFirst => false,
-            BitOrder::LsbFirst => true,
-        };
-        let write_value = match write_order {
-            BitOrder::MsbFirst => false,
-            BitOrder::LsbFirst => true,
-        };
         self.regs().ctrl().modify(|_, w| {
-            w.rd_bit_order().bit(read_value);
-            w.wr_bit_order().bit(write_value);
-            w
+            match read_order {
+                BitOrder::MsbFirst => w.rd_bit_order().msb_first(),
+                BitOrder::LsbFirst => w.rd_bit_order().lsb_first(),
+            };
+            match write_order {
+                BitOrder::MsbFirst => w.wr_bit_order().msb_first(),
+                BitOrder::LsbFirst => w.wr_bit_order().lsb_first(),
+            }
         });
     }
 

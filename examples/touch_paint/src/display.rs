@@ -114,7 +114,7 @@ impl Display {
         channel.out_pri().write(|w| unsafe { w.tx_pri().bits(6) });
         channel
             .out_conf0()
-            .modify(|_, w| unsafe { w.out_burst_size_sel().bits(1) });
+            .modify(|_, w| w.out_burst_size_sel().bytes16());
 
         Self { transfer }
     }

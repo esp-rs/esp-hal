@@ -779,13 +779,15 @@ pub trait PrivateInstance: crate::private::Sealed {
             w.tx_bits_mod().bits(bits)
         });
 
-        self.regs().fifo_conf().write(|w| unsafe {
+        self.regs().fifo_conf().write(|w| {
             w.rx_fifo_mod_force_en().set_bit();
             w.tx_fifo_mod_force_en().set_bit();
-            w.rx_fifo_mod().bits(1);
-            w.tx_fifo_mod().bits(1);
-            w.rx_data_num().bits(32);
-            w.tx_data_num().bits(32);
+            w.rx_fifo_mod().single16bit();
+            w.tx_fifo_mod().single16bit();
+            unsafe {
+                w.rx_data_num().bits(32);
+                w.tx_data_num().bits(32);
+            }
             w.dscr_en().set_bit()
         });
 

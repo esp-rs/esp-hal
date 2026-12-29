@@ -292,12 +292,10 @@ fn configure_hp_root_clk_impl(
 ) {
     // TODO: Limit AHB to ensure it's running at <= XTAL_CLK && CPU_CLK must be an integer multiple
     // of AHB
-    PCR::regs().sysclk_conf().modify(|_, w| unsafe {
-        w.soc_clk_sel().bits(match new_config {
-            HpRootClkConfig::Xtal => 0,
-            HpRootClkConfig::RcFast => 1,
-            HpRootClkConfig::PllF160m => 2,
-        })
+    PCR::regs().sysclk_conf().modify(|_, w| match new_config {
+        HpRootClkConfig::Xtal => w.soc_clk_sel().xtal(),
+        HpRootClkConfig::RcFast => w.soc_clk_sel().rc_fast(),
+        HpRootClkConfig::PllF160m => w.soc_clk_sel().pll_f160m(),
     });
 }
 
@@ -400,13 +398,13 @@ fn configure_lp_fast_clk_impl(
     _old_config: Option<LpFastClkConfig>,
     new_config: LpFastClkConfig,
 ) {
-    LP_CLKRST::regs().lp_clk_conf().modify(|_, w| unsafe {
-        w.fast_clk_sel().bits(match new_config {
-            LpFastClkConfig::RcFast => 0,
-            LpFastClkConfig::XtalD2 => 1,
-            LpFastClkConfig::Xtal => 2,
-        })
-    });
+    LP_CLKRST::regs()
+        .lp_clk_conf()
+        .modify(|_, w| match new_config {
+            LpFastClkConfig::RcFast => w.fast_clk_sel().rc_fast(),
+            LpFastClkConfig::XtalD2 => w.fast_clk_sel().xtal_d2(),
+            LpFastClkConfig::Xtal => w.fast_clk_sel().xtal(),
+        });
 }
 
 // LP_SLOW_CLK
@@ -420,15 +418,15 @@ fn configure_lp_slow_clk_impl(
     _old_config: Option<LpSlowClkConfig>,
     new_config: LpSlowClkConfig,
 ) {
-    LP_CLKRST::regs().lp_clk_conf().modify(|_, w| unsafe {
-        w.slow_clk_sel().bits(match new_config {
-            LpSlowClkConfig::RcSlow => 0,
+    LP_CLKRST::regs()
+        .lp_clk_conf()
+        .modify(|_, w| match new_config {
+            LpSlowClkConfig::RcSlow => w.slow_clk_sel().rc_slow(),
             #[cfg(use_xtal32k)]
-            LpSlowClkConfig::Xtal32k => 1,
+            LpSlowClkConfig::Xtal32k => w.slow_clk_sel().xtal32k(),
             // LpSlowClkConfig::Ext32k => 2,
-            LpSlowClkConfig::OscSlow => 3,
-        })
-    });
+            LpSlowClkConfig::OscSlow => w.slow_clk_sel().osc_slow(),
+        });
 }
 
 // CRYPTO_PLL_DIV
@@ -448,12 +446,10 @@ fn configure_crypto_clk_impl(
     _old_config: Option<CryptoClkConfig>,
     new_config: CryptoClkConfig,
 ) {
-    PCR::regs().sec_conf().modify(|_, w| unsafe {
-        w.sec_clk_sel().bits(match new_config {
-            CryptoClkConfig::Xtal => 0,
-            CryptoClkConfig::RcFast => 1,
-            CryptoClkConfig::PllF480m => 2,
-        })
+    PCR::regs().sec_conf().modify(|_, w| match new_config {
+        CryptoClkConfig::Xtal => w.sec_clk_sel().xtal(),
+        CryptoClkConfig::RcFast => w.sec_clk_sel().rc_fast(),
+        CryptoClkConfig::PllF480m => w.sec_clk_sel().pll_f480m(),
     });
 }
 
@@ -495,13 +491,13 @@ impl AdcInstance {
         _old_config: Option<AdcFunctionClockConfig>,
         new_config: AdcFunctionClockConfig,
     ) {
-        PCR::regs().saradc_clkm_conf().modify(|_, w| unsafe {
-            w.saradc_clkm_sel().bits(match new_config {
-                AdcFunctionClockConfig::Xtal => 0,
-                AdcFunctionClockConfig::RcFast => 1,
-                AdcFunctionClockConfig::PllF80m => 2,
-            })
-        });
+        PCR::regs()
+            .saradc_clkm_conf()
+            .modify(|_, w| match new_config {
+                AdcFunctionClockConfig::Xtal => w.saradc_clkm_sel().xtal(),
+                AdcFunctionClockConfig::RcFast => w.saradc_clkm_sel().rc_fast(),
+                AdcFunctionClockConfig::PllF80m => w.saradc_clkm_sel().pll_f80m(),
+            });
     }
 }
 
@@ -527,7 +523,6 @@ impl TimgInstance {
         _old_config: Option<TimgFunctionClockConfig>,
         new_config: TimgFunctionClockConfig,
     ) {
-        // TODO: add variants to PAC
         let timg = match self {
             TimgInstance::Timg0 => 0,
             TimgInstance::Timg1 => 1,
@@ -535,12 +530,10 @@ impl TimgInstance {
         PCR::regs()
             .timergroup(timg)
             .timer_clk_conf()
-            .modify(|_, w| unsafe {
-                w.timer_clk_sel().bits(match new_config {
-                    TimgFunctionClockConfig::XtalClk => 0,
-                    TimgFunctionClockConfig::RcFastClk => 1,
-                    TimgFunctionClockConfig::PllF80m => 2,
-                })
+            .modify(|_, w| match new_config {
+                TimgFunctionClockConfig::XtalClk => w.timer_clk_sel().xtal(),
+                TimgFunctionClockConfig::RcFastClk => w.timer_clk_sel().rc_fast(),
+                TimgFunctionClockConfig::PllF80m => w.timer_clk_sel().pll_f80m(),
             });
     }
 

@@ -553,22 +553,20 @@ fn configure_cpu_clk_impl(
     let pll_selector = clocks.cpu_pll_div_in;
     let bbpll_config = clocks.pll_clk.map(|pll| pll.value()).unwrap_or_default();
     let is_240mhz = pll_selector == Some(CpuPllDivInConfig::Pll) && bbpll_config == 480_000_000;
-    let clock_source_sel1_bit = match clocks.cpu_pll_div {
-        Some(CpuPllDivConfig {
-            divisor: CpuPllDivDivisor::_2,
-        }) => {
-            if is_240mhz {
-                2
-            } else {
-                1
-            }
-        }
-        _ => 0, // divide-by-4 or don't care
-    };
-
     SYSTEM::regs()
         .cpu_per_conf()
-        .modify(|_, w| unsafe { w.cpuperiod_sel().bits(clock_source_sel1_bit) });
+        .modify(|_, w| match clocks.cpu_pll_div {
+            Some(CpuPllDivConfig {
+                divisor: CpuPllDivDivisor::_2,
+            }) => {
+                if is_240mhz {
+                    w.cpuperiod_sel().mhz240()
+                } else {
+                    w.cpuperiod_sel().mhz160()
+                }
+            }
+            _ => w.cpuperiod_sel().mhz80(), // divide-by-4 or don't care
+        });
 
     LPWR::regs().clk_conf().modify(|_, w| match new_config {
         CpuClkConfig::Xtal => w.soc_clk_sel().xtal(),
@@ -731,13 +729,11 @@ fn configure_timg_calibration_clock_impl(
     _old_config: Option<TimgCalibrationClockConfig>,
     new_config: TimgCalibrationClockConfig,
 ) {
-    TIMG0::regs().rtccalicfg().modify(|_, w| unsafe {
-        w.rtc_cali_clk_sel().bits(match new_config {
-            TimgCalibrationClockConfig::RcSlowClk => 0,
-            TimgCalibrationClockConfig::RcFastDivClk => 1,
-            #[cfg(use_xtal32k)]
-            TimgCalibrationClockConfig::Xtal32kClk => 2,
-        })
+    TIMG0::regs().rtccalicfg().modify(|_, w| match new_config {
+        TimgCalibrationClockConfig::RcSlowClk => w.rtc_cali_clk_sel().rc_slow(),
+        TimgCalibrationClockConfig::RcFastDivClk => w.rtc_cali_clk_sel().rc_fast_div(),
+        #[cfg(use_xtal32k)]
+        TimgCalibrationClockConfig::Xtal32kClk => w.rtc_cali_clk_sel().xtal32k(),
     });
 }
 
@@ -770,9 +766,13 @@ impl RmtInstance {
         new_config: RmtSclkConfig,
     ) {
         for ch_num in 0..8 {
-            RMT::regs()
-                .chconf1(ch_num)
-                .modify(|_, w| w.ref_always_on().bit(new_config == RmtSclkConfig::ApbClk));
+            RMT::regs().chconf1(ch_num).modify(|_, w| {
+                if new_config == RmtSclkConfig::ApbClk {
+                    w.ref_always_on().apb()
+                } else {
+                    w.ref_always_on().ref_tick()
+                }
+            });
         }
     }
 }

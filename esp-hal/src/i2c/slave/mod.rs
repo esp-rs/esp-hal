@@ -639,12 +639,6 @@ struct Driver<'a> {
 }
 
 impl Driver<'_> {
-    // Stretch-cause encodings for ESP32-C3 and ESP32-C6:
-    // https://github.com/espressif/esp-idf/blob/d445e947156f276dfe0db5804e4edf6ae90fe6fb/components/esp_hal_i2c/esp32c3/include/hal/i2c_ll.h#L363-L377
-    const STRETCH_ADDRESS_MATCH: u8 = 0;
-    const STRETCH_TX_EMPTY: u8 = 1;
-    const STRETCH_RX_FULL: u8 = 2;
-
     fn regs(&self) -> &RegisterBlock {
         self.info.regs()
     }
@@ -676,14 +670,14 @@ impl Driver<'_> {
 
     fn init_slave(&self) {
         self.regs().ctr().write(|w| {
-            w.ms_mode().clear_bit();
+            w.ms_mode().slave();
             w.rx_full_ack_level().clear_bit();
-            w.sda_force_out().set_bit();
-            w.scl_force_out().set_bit();
+            w.sda_force_out().direct_output();
+            w.scl_force_out().direct_output();
             #[cfg(i2c_master_has_arbitration_en)]
             w.arbitration_en().clear_bit();
-            w.tx_lsb_first().clear_bit();
-            w.rx_lsb_first().clear_bit();
+            w.tx_lsb_first().msb_first();
+            w.rx_lsb_first().msb_first();
             w
         });
 
@@ -786,7 +780,7 @@ impl Driver<'_> {
             let status = regs.sr().read();
             // ACK stretching can retain the previous TX stretch cause.
             let tx_finished = status.slave_rw().bit_is_set()
-                && status.stretch_cause().bits() == Self::STRETCH_TX_EMPTY
+                && status.stretch_cause().is_tx_empty()
                 && r.nack().bit_is_set();
             if r.slave_stretch().bit_is_clear() || tx_finished {
                 return Err(Error::Timeout);
@@ -838,7 +832,8 @@ impl Driver<'_> {
 
     fn address_pending(status: &crate::pac::i2c0::sr::R) -> bool {
         // SLAVE_ADDRESSED retains the preceding match during address shift/ACK.
-        matches!(status.scl_main_state_last().bits(), 1 | 2)
+        let state = status.scl_main_state_last();
+        state.is_address_shift() || state.is_ack_address()
     }
 
     fn take_receive_events(&self, boundary: &mut ReceiveBoundary) -> crate::pac::i2c0::int_raw::R {
@@ -874,7 +869,7 @@ impl Driver<'_> {
         let fifo_overflow = ints.rxfifo_ovf().bit_is_set();
         let stretched = ints.slave_stretch().bit_is_set();
         let read_pending = stretched
-            && status.stretch_cause().bits() == Self::STRETCH_ADDRESS_MATCH
+            && status.stretch_cause().is_address_match()
             && status.slave_rw().bit_is_set();
         let fifo_count = status.rxfifo_cnt().bits() as usize;
         let addressed = status.slave_addressed().bit_is_set() && !Self::address_pending(&status);
@@ -882,7 +877,7 @@ impl Driver<'_> {
         let next_write_byte = stretched
             && active_write
             // Byte-ACK stretching can retain an earlier RX-full cause.
-            && (fifo_count < FIFO_SIZE || status.stretch_cause().bits() != Self::STRETCH_RX_FULL);
+            && (fifo_count < FIFO_SIZE || !status.stretch_cause().is_rx_full());
         // FIFO insertion precedes ACK stretching. Until ACK, a buffered byte
         // may belong to either side of a previously observed boundary.
         let wait_for_ack = boundary.is_pending() && fifo_count > 0 && active_write && !stretched;
@@ -928,7 +923,7 @@ impl Driver<'_> {
         // Keep the next request stretched until the next listen call.
         if write_pending && write_complete {
             regs.int_clr().write(|w| w.rxfifo_ovf().clear_bit_by_one());
-            if fifo_overflow && status.stretch_cause().bits() == Self::STRETCH_RX_FULL {
+            if fifo_overflow && status.stretch_cause().is_rx_full() {
                 self.release_stretch();
             }
             return Some(if overflow {
@@ -1007,7 +1002,7 @@ impl Driver<'_> {
         }
 
         if ints.slave_stretch().bit_is_set() {
-            if regs.sr().read().stretch_cause().bits() == Self::STRETCH_TX_EMPTY {
+            if regs.sr().read().stretch_cause().is_tx_empty() {
                 let byte = buffer.get(*bytes_written).copied().unwrap_or(0xff);
                 regs.data().write(|w| unsafe { w.fifo_rdata().bits(byte) });
                 *bytes_written = bytes_written.saturating_add(1);

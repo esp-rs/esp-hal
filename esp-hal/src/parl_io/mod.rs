@@ -340,24 +340,6 @@ pub enum EnableMode {
 
 #[cfg(parl_io_version = "1")]
 impl EnableMode {
-    fn pulse_submode_sel(&self) -> Option<u8> {
-        match self {
-            EnableMode::PulseMode1 => Some(0),
-            EnableMode::PulseMode2 => Some(1),
-            EnableMode::PulseMode3 => Some(2),
-            EnableMode::PulseMode4 => Some(3),
-            EnableMode::PulseMode5 => Some(4),
-            EnableMode::PulseMode6 => Some(5),
-            EnableMode::PulseMode7 => Some(6),
-            EnableMode::PulseMode8 => Some(7),
-            EnableMode::PulseMode9 => Some(8),
-            EnableMode::PulseMode10 => Some(9),
-            EnableMode::PulseMode11 => Some(10),
-            EnableMode::PulseMode12 => Some(11),
-            _ => None,
-        }
-    }
-
     fn level_submode_sel(&self) -> Option<u8> {
         match self {
             EnableMode::HighLevel => Some(0),
@@ -402,18 +384,6 @@ pub enum EnableMode {
 
 #[cfg(parl_io_version = "2")]
 impl EnableMode {
-    fn pulse_submode_sel(&self) -> Option<u8> {
-        match self {
-            EnableMode::PulseMode1 => Some(0),
-            EnableMode::PulseMode2 => Some(1),
-            EnableMode::PulseMode3 => Some(2),
-            EnableMode::PulseMode4 => Some(3),
-            EnableMode::PulseMode5 => Some(4),
-            EnableMode::PulseMode6 => Some(5),
-            _ => None,
-        }
-    }
-
     fn level_submode_sel(&self) -> Option<u8> {
         match self {
             EnableMode::HighLevel => Some(0),
@@ -537,9 +507,6 @@ impl core::fmt::Display for ConfigError {
 #[cfg_attr(esp32p4, path = "unit_clock/esp32p4.rs")]
 #[cfg_attr(esp32s31, path = "unit_clock/esp32s31.rs")]
 mod unit_clock;
-
-/// Clock source value that selects the clock from the GPIO pad.
-const PAD_CLK_SEL: u8 = 3;
 
 fn apply_clock_divider(is_tx: bool, frequency: Rate) -> Result<(), ConfigError> {
     if unit_clock::uses_pad_clock(is_tx) {
@@ -890,9 +857,7 @@ where
         Instance::rx_valid_pin_signal().connect_to(&self.valid_pin);
         Instance::set_rx_valid_line();
         Instance::set_rx_sw_en(false);
-        if let Some(sel) = self.enable_mode.pulse_submode_sel() {
-            Instance::set_rx_pulse_submode_sel(sel);
-        }
+        Instance::set_rx_pulse_submode_sel(self.enable_mode);
         if let Some(sel) = self.enable_mode.level_submode_sel() {
             Instance::set_rx_level_submode_sel(sel);
         }
@@ -937,9 +902,7 @@ where
         self.rx_pins.configure();
         Instance::set_rx_valid_line();
         Instance::set_rx_sw_en(false);
-        if let Some(sel) = self.enable_mode.pulse_submode_sel() {
-            Instance::set_rx_pulse_submode_sel(sel);
-        }
+        Instance::set_rx_pulse_submode_sel(self.enable_mode);
         if let Some(sel) = self.enable_mode.level_submode_sel() {
             Instance::set_rx_level_submode_sel(sel);
         }
@@ -2164,9 +2127,13 @@ mod private {
         pub fn set_tx_bit_width(width: WidSel) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .tx_cfg0()
-                .modify(|_, w| unsafe { w.tx_bus_wid_sel().bits(width as u8) });
+            reg_block.tx_cfg0().modify(|_, w| match width {
+                WidSel::Bits16 => w.tx_bus_wid_sel().bits16(),
+                WidSel::Bits8 => w.tx_bus_wid_sel().bits8(),
+                WidSel::Bits4 => w.tx_bus_wid_sel().bits4(),
+                WidSel::Bits2 => w.tx_bus_wid_sel().bits2(),
+                WidSel::Bits1 => w.tx_bus_wid_sel().bits1(),
+            });
         }
 
         pub fn set_tx_idle_value(value: u16) {
@@ -2178,9 +2145,10 @@ mod private {
 
         pub fn set_tx_sample_edge(value: SampleEdge) {
             let reg_block = PARL_IO::regs();
-            reg_block
-                .tx_cfg0()
-                .modify(|_, w| w.tx_smp_edge_sel().bit(value as u8 == 1));
+            reg_block.tx_cfg0().modify(|_, w| match value {
+                SampleEdge::Normal => w.tx_smp_edge_sel().normal(),
+                SampleEdge::Invert => w.tx_smp_edge_sel().invert(),
+            });
         }
 
         pub fn set_tx_bit_order(value: BitPackOrder) {
@@ -2242,9 +2210,13 @@ mod private {
         pub fn set_rx_bit_width(width: WidSel) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .rx_cfg0()
-                .modify(|_, w| unsafe { w.rx_bus_wid_sel().bits(width as u8) });
+            reg_block.rx_cfg0().modify(|_, w| match width {
+                WidSel::Bits16 => w.rx_bus_wid_sel().bits16(),
+                WidSel::Bits8 => w.rx_bus_wid_sel().bits8(),
+                WidSel::Bits4 => w.rx_bus_wid_sel().bits4(),
+                WidSel::Bits2 => w.rx_bus_wid_sel().bits2(),
+                WidSel::Bits1 => w.rx_bus_wid_sel().bits1(),
+            });
         }
 
         pub fn rx_valid_pin_signal() -> InputSignal {
@@ -2284,42 +2256,61 @@ mod private {
         pub fn set_rx_sample_mode(sample_mode: SampleMode) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .rx_cfg0()
-                .modify(|_, w| unsafe { w.rx_smp_mode_sel().bits(sample_mode as u8) });
+            reg_block.rx_cfg0().modify(|_, w| match sample_mode {
+                SampleMode::ExternalLevel => w.rx_smp_mode_sel().external_level(),
+                SampleMode::ExternalPulse => w.rx_smp_mode_sel().external_pulse(),
+                SampleMode::InternalSoftwareEnable => w.rx_smp_mode_sel().software(),
+            });
         }
 
         pub fn set_eof_gen_sel(mode: EofMode) {
             let reg_block = PARL_IO::regs();
 
-            reg_block.rx_cfg0().modify(|_, w| {
-                w.rx_eof_gen_sel()
-                    .bit(matches!(mode, EofMode::EnableSignal))
+            reg_block.rx_cfg0().modify(|_, w| match mode {
+                EofMode::ByteLen => w.rx_eof_gen_sel().data_len(),
+                EofMode::EnableSignal => w.rx_eof_gen_sel().external_enable(),
             });
         }
 
-        pub fn set_rx_pulse_submode_sel(sel: u8) {
+        pub fn set_rx_pulse_submode_sel(mode: super::EnableMode) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .rx_cfg0()
-                .modify(|_, w| unsafe { w.rx_pulse_submode_sel().bits(sel) });
+            reg_block.rx_cfg0().modify(|_, w| match mode {
+                super::EnableMode::PulseMode1 => w.rx_pulse_submode_sel().pos_start_inc_end_inc(),
+                super::EnableMode::PulseMode2 => w.rx_pulse_submode_sel().pos_start_inc_end_exc(),
+                super::EnableMode::PulseMode3 => w.rx_pulse_submode_sel().pos_start_exc_end_inc(),
+                super::EnableMode::PulseMode4 => w.rx_pulse_submode_sel().pos_start_exc_end_exc(),
+                super::EnableMode::PulseMode5 => w.rx_pulse_submode_sel().pos_start_inc_len_end(),
+                super::EnableMode::PulseMode6 => w.rx_pulse_submode_sel().pos_start_exc_len_end(),
+                super::EnableMode::PulseMode7 => w.rx_pulse_submode_sel().neg_start_inc_end_inc(),
+                super::EnableMode::PulseMode8 => w.rx_pulse_submode_sel().neg_start_inc_end_exc(),
+                super::EnableMode::PulseMode9 => w.rx_pulse_submode_sel().neg_start_exc_end_inc(),
+                super::EnableMode::PulseMode10 => w.rx_pulse_submode_sel().neg_start_exc_end_exc(),
+                super::EnableMode::PulseMode11 => w.rx_pulse_submode_sel().neg_start_inc_len_end(),
+                super::EnableMode::PulseMode12 => w.rx_pulse_submode_sel().neg_start_exc_len_end(),
+                super::EnableMode::HighLevel | super::EnableMode::LowLevel => w,
+            });
         }
 
         pub fn set_rx_level_submode_sel(sel: u8) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .rx_cfg0()
-                .modify(|_, w| w.rx_level_submode_sel().bit(sel == 1));
+            reg_block.rx_cfg0().modify(|_, w| {
+                if sel == 1 {
+                    w.rx_level_submode_sel().low()
+                } else {
+                    w.rx_level_submode_sel().high()
+                }
+            });
         }
 
         pub fn set_rx_clk_edge_sel(edge: SampleEdge) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .rx_cfg0()
-                .modify(|_, w| w.rx_clk_edge_sel().bit(edge as u8 == 1));
+            reg_block.rx_cfg0().modify(|_, w| match edge {
+                SampleEdge::Normal => w.rx_clk_edge_sel().normal(),
+                SampleEdge::Invert => w.rx_clk_edge_sel().invert(),
+            });
         }
 
         pub fn set_rx_start(value: bool) {
@@ -2379,9 +2370,14 @@ mod private {
         pub fn set_tx_bit_width(width: WidSel) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .tx_data_cfg()
-                .modify(|_, w| unsafe { w.tx_bus_wid_sel().bits(width as u8) });
+            reg_block.tx_data_cfg().modify(|_, w| match width {
+                WidSel::Bits1 => w.tx_bus_wid_sel().bits1(),
+                WidSel::Bits2 => w.tx_bus_wid_sel().bits2(),
+                WidSel::Bits4 => w.tx_bus_wid_sel().bits4(),
+                WidSel::Bits8 => w.tx_bus_wid_sel().bits8(),
+                #[cfg(parl_io_max_data_width = "16")]
+                WidSel::Bits16 => w.tx_bus_wid_sel().bits16(),
+            });
         }
 
         pub fn set_tx_idle_value(value: u16) {
@@ -2403,9 +2399,10 @@ mod private {
 
         pub fn set_tx_bit_order(value: BitPackOrder) {
             let reg_block = PARL_IO::regs();
-            reg_block
-                .tx_data_cfg()
-                .modify(|_, w| w.tx_data_order_inv().bit(value as u8 == 1));
+            reg_block.tx_data_cfg().modify(|_, w| match value {
+                BitPackOrder::Lsb => w.tx_data_order_inv().lsb_first(),
+                BitPackOrder::Msb => w.tx_data_order_inv().msb_first(),
+            });
         }
 
         pub fn clear_tx_interrupts() {
@@ -2477,17 +2474,23 @@ mod private {
         pub fn set_tx_eof_gen_sel(value: TxEofSource) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .tx_genrl_cfg()
-                .modify(|_, w| w.tx_eof_gen_sel().bit(matches!(value, TxEofSource::DmaEof)));
+            reg_block.tx_genrl_cfg().modify(|_, w| match value {
+                TxEofSource::BitLen => w.tx_eof_gen_sel().data_len(),
+                TxEofSource::DmaEof => w.tx_eof_gen_sel().dma_eof(),
+            });
         }
 
         pub fn set_rx_bit_width(width: WidSel) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .rx_data_cfg()
-                .modify(|_, w| unsafe { w.rx_bus_wid_sel().bits(width as u8) });
+            reg_block.rx_data_cfg().modify(|_, w| match width {
+                WidSel::Bits1 => w.rx_bus_wid_sel().bits1(),
+                WidSel::Bits2 => w.rx_bus_wid_sel().bits2(),
+                WidSel::Bits4 => w.rx_bus_wid_sel().bits4(),
+                WidSel::Bits8 => w.rx_bus_wid_sel().bits8(),
+                #[cfg(parl_io_max_data_width = "16")]
+                WidSel::Bits16 => w.rx_bus_wid_sel().bits16(),
+            });
         }
 
         pub fn rx_valid_pin_signal() -> InputSignal {
@@ -2537,26 +2540,34 @@ mod private {
         pub fn set_rx_sample_mode(sample_mode: SampleMode) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .rx_mode_cfg()
-                .modify(|_, w| unsafe { w.rx_smp_mode_sel().bits(sample_mode as u8) });
+            reg_block.rx_mode_cfg().modify(|_, w| match sample_mode {
+                SampleMode::ExternalLevel => w.rx_smp_mode_sel().external_level(),
+                SampleMode::ExternalPulse => w.rx_smp_mode_sel().external_pulse(),
+                SampleMode::InternalSoftwareEnable => w.rx_smp_mode_sel().software(),
+            });
         }
 
         pub fn set_eof_gen_sel(mode: EofMode) {
             let reg_block = PARL_IO::regs();
 
-            reg_block.rx_genrl_cfg().modify(|_, w| {
-                w.rx_eof_gen_sel()
-                    .bit(matches!(mode, EofMode::EnableSignal))
+            reg_block.rx_genrl_cfg().modify(|_, w| match mode {
+                EofMode::ByteLen => w.rx_eof_gen_sel().data_len(),
+                EofMode::EnableSignal => w.rx_eof_gen_sel().external_enable(),
             });
         }
 
-        pub fn set_rx_pulse_submode_sel(sel: u8) {
+        pub fn set_rx_pulse_submode_sel(mode: super::EnableMode) {
             let reg_block = PARL_IO::regs();
 
-            reg_block
-                .rx_mode_cfg()
-                .modify(|_, w| unsafe { w.rx_pulse_submode_sel().bits(sel) });
+            reg_block.rx_mode_cfg().modify(|_, w| match mode {
+                super::EnableMode::PulseMode1 => w.rx_pulse_submode_sel().start_inc_end_inc(),
+                super::EnableMode::PulseMode2 => w.rx_pulse_submode_sel().start_inc_end_exc(),
+                super::EnableMode::PulseMode3 => w.rx_pulse_submode_sel().start_exc_end_inc(),
+                super::EnableMode::PulseMode4 => w.rx_pulse_submode_sel().start_exc_end_exc(),
+                super::EnableMode::PulseMode5 => w.rx_pulse_submode_sel().start_inc_len_end(),
+                super::EnableMode::PulseMode6 => w.rx_pulse_submode_sel().start_exc_len_end(),
+                super::EnableMode::HighLevel => w,
+            });
         }
 
         pub fn set_rx_level_submode_sel(_sel: u8) {
@@ -2592,9 +2603,10 @@ mod private {
 
         pub fn set_rx_bit_order(value: BitPackOrder) {
             let reg_block = PARL_IO::regs();
-            reg_block
-                .rx_data_cfg()
-                .modify(|_, w| w.rx_data_order_inv().bit(value as u8 == 1));
+            reg_block.rx_data_cfg().modify(|_, w| match value {
+                BitPackOrder::Lsb => w.rx_data_order_inv().lsb_first(),
+                BitPackOrder::Msb => w.rx_data_order_inv().msb_first(),
+            });
         }
 
         pub fn set_rx_timeout_ticks(value: Option<u16>) {

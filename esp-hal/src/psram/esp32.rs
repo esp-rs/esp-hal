@@ -667,7 +667,7 @@ pub(crate) mod utils {
     ) {
         SPI1::regs().slave().modify(|_, w| {
             w.trans_inten().clear_bit();
-            w.mode().clear_bit()
+            w.mode().master()
         });
         SPI1::regs()
             .pin()
@@ -677,8 +677,8 @@ pub(crate) mod utils {
             w.doutdin().clear_bit()
         });
         SPI1::regs().ctrl().modify(|_, w| {
-            w.wr_bit_order().clear_bit();
-            w.rd_bit_order().clear_bit()
+            w.wr_bit_order().msb_first();
+            w.rd_bit_order().msb_first()
         });
         SPI1::regs().user1().modify(|_, w| unsafe { w.bits(0) });
 

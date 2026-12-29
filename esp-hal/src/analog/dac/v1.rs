@@ -52,7 +52,7 @@ fn select_direct_source(index: usize) {
     // See <https://github.com/espressif/esp-idf/blob/4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d/components/esp_hal_ana_conv/esp32s2/include/hal/dac_ll.h#L66-L81>.
     SENS::regs()
         .sar_dac_ctrl2()
-        .modify(|_, w| w.dac_cw_en(index as u8).clear_bit());
+        .modify(|_, w| w.dac_cw_en(index as u8).register());
     SENS::regs()
         .sar_dac_ctrl1()
         .modify(|_, w| w.dac_dig_force().clear_bit());

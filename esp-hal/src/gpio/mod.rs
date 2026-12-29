@@ -1347,13 +1347,13 @@ impl<'d> Flex<'d> {
     #[instability::unstable]
     pub fn unlisten(&mut self) {
         GPIO_LOCK.lock(|| {
-            set_int_enable(self.pin.number(), Some(0), 0, false);
+            set_int_enable(self.pin.number(), Some(0), None, false);
         });
     }
 
     fn unlisten_and_clear(&mut self) {
         GPIO_LOCK.lock(|| {
-            set_int_enable(self.pin.number(), Some(0), 0, false);
+            set_int_enable(self.pin.number(), Some(0), None, false);
             self.clear_interrupt();
         });
     }
@@ -1846,12 +1846,18 @@ impl<'lt> AnyPin<'lt> {
 
         #[cfg(gpio_has_input_sync)]
         self.with_gpio_lock(|| {
-            GPIO::regs()
-                .pin(self.number() as usize)
-                .modify(|_, w| unsafe {
-                    w.sync1_bypass().bits(config.input_sync_stage1 as u8);
-                    w.sync2_bypass().bits(config.input_sync_stage2 as u8)
-                });
+            GPIO::regs().pin(self.number() as usize).modify(|_, w| {
+                match config.input_sync_stage1 {
+                    InputSync::Disabled => w.sync1_bypass().disable(),
+                    InputSync::NegativeEdge => w.sync1_bypass().neg_edge(),
+                    InputSync::PositiveEdge => w.sync1_bypass().pos_edge(),
+                };
+                match config.input_sync_stage2 {
+                    InputSync::Disabled => w.sync2_bypass().disable(),
+                    InputSync::NegativeEdge => w.sync2_bypass().neg_edge(),
+                    InputSync::PositiveEdge => w.sync2_bypass().pos_edge(),
+                }
+            });
         });
     }
 
@@ -1887,7 +1893,7 @@ impl<'lt> AnyPin<'lt> {
             set_int_enable(
                 self.number(),
                 Some(gpio_intr_enable(true)),
-                event as u8,
+                Some(event),
                 true,
             );
         });
@@ -1905,17 +1911,24 @@ impl<'lt> AnyPin<'lt> {
         low_level::prepare_pin_pull(self, pull_up, pull_down);
 
         io_mux_reg(self.number()).modify(|_, w| {
-            unsafe { w.fun_drv().bits(config.drive_strength as u8) };
+            match config.drive_strength {
+                DriveStrength::_5mA => w.fun_drv().ma5(),
+                DriveStrength::_10mA => w.fun_drv().ma10(),
+                DriveStrength::_20mA => w.fun_drv().ma20(),
+                DriveStrength::_40mA => w.fun_drv().ma40(),
+            };
             w.fun_wpu().bit(pull_up);
             w.fun_wpd().bit(pull_down);
             w
         });
 
         self.with_gpio_lock(|| {
-            GPIO::regs().pin(self.number() as usize).modify(|_, w| {
-                w.pad_driver()
-                    .bit(config.drive_mode == DriveMode::OpenDrain)
-            });
+            GPIO::regs()
+                .pin(self.number() as usize)
+                .modify(|_, w| match config.drive_mode {
+                    DriveMode::PushPull => w.pad_driver().normal(),
+                    DriveMode::OpenDrain => w.pad_driver().open_drain(),
+                });
         });
     }
 

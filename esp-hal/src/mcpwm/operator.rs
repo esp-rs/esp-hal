@@ -197,9 +197,12 @@ impl<'d, const OP: u8, PWM: PwmPeripheral> Operator<'d, OP, PWM> {
         // SAFETY:
         // We only write to our OPERATORx_TIMERSEL register
         let block = unsafe { &*PWM::block() };
-        block
-            .operator_timersel()
-            .modify(|_, w| unsafe { w.operator_timersel(OP).bits(TIM) });
+        block.operator_timersel().modify(|_, w| match TIM {
+            0 => w.operator_timersel(OP).timer0(),
+            1 => w.operator_timersel(OP).timer1(),
+            2 => w.operator_timersel(OP).timer2(),
+            _ => unreachable!(),
+        });
     }
 
     /// Configures the A output with the given pin and configuration.
