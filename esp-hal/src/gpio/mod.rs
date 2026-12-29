@@ -1365,10 +1365,17 @@ impl<'d> Flex<'d> {
     }
 
     fn unlisten_and_clear(&mut self) {
-        GPIO_LOCK.lock(|| {
-            set_int_enable(self.pin.number(), Some(0), 0, false);
+        let old = GPIO_LOCK.lock(|| {
+            let pin = self.pin.number();
+            set_int_enable(pin, Some(0), 0, false);
             self.clear_interrupt();
+            self.pin
+                .bank()
+                .async_operations()
+                .fetch_and(!self.pin.mask(), core::sync::atomic::Ordering::Relaxed);
+            WAKERS.lock(|wakers| wakers[pin as usize].take())
         });
+        drop(old);
     }
 
     /// Returns whether the pin is listening for interrupts.

@@ -51,8 +51,6 @@
 //! (If the user were to clear the interrupt status, we would need to re-enable
 //! it, for PinFuture to detect the completion).
 
-use core::{mem, slice::IterMut, task::Waker};
-
 use portable_atomic::Ordering;
 use strum::EnumCount;
 
@@ -65,15 +63,7 @@ use crate::{
     system::Cpu,
 };
 use crate::{
-    gpio::{
-        AnyPin,
-        GPIO_LOCK,
-        GpioBank,
-        NUM_GPIO_SLOTS,
-        WAKERS,
-        Wakers,
-        low_level::set_int_enable,
-    },
+    gpio::{AnyPin, GPIO_LOCK, GpioBank, WAKERS, Wakers, low_level::set_int_enable},
     private::CFnPtr,
     ram,
 };
@@ -121,10 +111,10 @@ pub(crate) fn bind_default_interrupt_handler() {
 fn default_gpio_interrupt_handler() {
     GPIO_LOCK.lock(|| {
         let banks = interrupt_status();
-        dispatch(|wakers, pending| {
+        WAKERS.lock(|wakers| {
             for (bank, intrs) in banks {
                 let async_pins = bank.async_operations().load(Ordering::Relaxed);
-                handle_async_pins(wakers, pending, bank, async_pins, intrs);
+                handle_async_pins(wakers, bank, async_pins, intrs);
 
                 // Without a user handler, manual interrupts are also single-shot.
                 let mut intrs = intrs & !async_pins;
@@ -174,10 +164,10 @@ pub(super) unsafe fn handle_gpio_interrupt_impl() {
 
 #[inline]
 fn process_async_banks(banks: [(GpioBank, u32); GpioBank::COUNT]) {
-    dispatch(|wakers, pending| {
+    WAKERS.lock(|wakers| {
         for (bank, intrs) in banks {
             let async_pins = bank.async_operations().load(Ordering::Relaxed);
-            handle_async_pins(wakers, pending, bank, async_pins, intrs);
+            handle_async_pins(wakers, bank, async_pins, intrs);
         }
     });
 }
@@ -200,7 +190,7 @@ pub(super) unsafe fn wake_pin_impl(pin: u8) {
             return;
         }
 
-        dispatch(|wakers, pending| handle_async_pins(wakers, pending, bank, async_pins, mask));
+        WAKERS.lock(|wakers| handle_async_pins(wakers, bank, async_pins, mask));
     });
 }
 
@@ -217,60 +207,36 @@ fn interrupt_status() -> [(GpioBank, u32); GpioBank::COUNT] {
     ]
 }
 
-type Pending<'a> = IterMut<'a, Option<Waker>>;
-
-#[inline]
-fn dispatch(f: impl FnOnce(&mut Wakers, &mut Pending<'_>)) {
-    // A wake callback can reenter the GPIO interrupt API. Release the waker
-    // lock before calling it, but keep GPIO_LOCK until the handler returns.
-    let mut pending = [const { None }; NUM_GPIO_SLOTS];
-    let mut free = pending.iter_mut();
-    WAKERS.lock(|wakers| f(wakers, &mut free));
-    let count = NUM_GPIO_SLOTS - free.len();
-    for waker in pending.iter_mut().take(count).filter_map(Option::take) {
-        waker.wake();
-    }
-    // All slots are empty. Otherwise LLVM emits an unrolled drop for every pin.
-    mem::forget(pending);
-}
-
 #[cfg_attr(xtensa, ram)]
-fn handle_async_pins(
-    wakers: &mut Wakers,
-    pending: &mut Pending<'_>,
-    bank: GpioBank,
-    async_pins: u32,
-    intrs: u32,
-) {
-    let mut async_intrs = async_pins & intrs;
-    while let Some(pin_pos) = async_intrs.lowest_one() {
-        async_intrs -= 1 << pin_pos;
-
+fn handle_async_pins(wakers: &mut Wakers, bank: GpioBank, async_pins: u32, intrs: u32) {
+    let fired = async_pins & intrs;
+    let mut remaining = fired;
+    while let Some(pin_pos) = remaining.lowest_one() {
+        remaining -= 1 << pin_pos;
         let pin_nr = pin_pos as u8 + bank.offset();
-
         set_int_enable(pin_nr, Some(0), 0, false);
-        if let Some(waker @ Some(_)) = wakers.get_mut(pin_nr as usize)
-            && let Some(slot) = pending.next()
-        {
-            mem::swap(slot, waker);
-        }
     }
 
-    // This is an optimization (in case multiple pin interrupts are handled at once)
-    // so that PinFuture doesn't have to clear interrupt status bits one by one
-    // for each pin. We need to clear after disabling the interrupt, so that a pin
-    // event can't re-set the bit.
-    bank.write_interrupt_status_clear(async_pins & intrs);
+    // Disable the interrupts first so a new event cannot set the status again.
+    bank.write_interrupt_status_clear(fired);
 
-    // Publish completion before waking the task. Another core can arm other
-    // pins between the initial load and this update.
+    // Publish completion before callbacks can change other pins in the same bank.
     cfg_select! {
         single_core => bank
             .async_operations()
             .store(async_pins & !intrs, Ordering::Relaxed),
         _ => {
-            bank.async_operations()
-                .fetch_and(!(async_pins & intrs), Ordering::Relaxed);
+            // Another core can arm other pins while we process this bank.
+            bank.async_operations().fetch_and(!fired, Ordering::Relaxed);
+        }
+    }
+
+    let mut remaining = fired;
+    while let Some(pin_pos) = remaining.lowest_one() {
+        remaining -= 1 << pin_pos;
+        let pin = pin_pos as u8 + bank.offset();
+        if let Some(waker) = wakers.get_mut(pin as usize).and_then(Option::take) {
+            waker.wake();
         }
     }
 }

@@ -259,14 +259,20 @@ impl core::future::Future for PinFuture<'_, '_> {
     fn poll(self: core::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // Clone and drop outside the mutex. Waker callbacks can call GPIO methods.
         let mut waker = Some(cx.waker().clone());
-        WAKERS.lock(|wakers| {
-            if self.is_done() {
-                return Poll::Ready(());
-            }
+        WAKERS
+            .try_lock(|wakers| {
+                if self.is_done() {
+                    return Poll::Ready(());
+                }
 
-            core::mem::swap(&mut wakers[self.pin.pin.number() as usize], &mut waker);
-            Poll::Pending
-        })
+                core::mem::swap(&mut wakers[self.pin.pin.number() as usize], &mut waker);
+                Poll::Pending
+            })
+            .unwrap_or_else(|| {
+                // A wake callback on the other core may need a lock held by this task.
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            })
     }
 }
 
@@ -274,11 +280,6 @@ impl Drop for PinFuture<'_, '_> {
     fn drop(&mut self) {
         if !self.is_done() {
             self.pin.unlisten_and_clear();
-            self.bank()
-                .async_operations()
-                .fetch_and(!self.mask(), Ordering::Relaxed);
-            let old = WAKERS.lock(|wakers| wakers[self.pin.pin.number() as usize].take());
-            drop(old);
         }
     }
 }
