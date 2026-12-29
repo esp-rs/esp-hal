@@ -111,16 +111,26 @@ pub(crate) fn bind_default_interrupt_handler() {
 fn default_gpio_interrupt_handler() {
     GPIO_LOCK.lock(|| {
         let banks = interrupt_status();
+
+        // Handle the async interrupts
         WAKERS.lock(|wakers| {
             for (bank, intrs) in banks {
+                // Get the mask of active async pins and clear the relevant bits to signal
+                // completion. This way the user may clear the interrupt status
+                // without worrying about the async bit being cleared.
                 let async_pins = bank.async_operations().load(Ordering::Relaxed);
+
+                // Wake up the tasks
                 handle_async_pins(wakers, bank, async_pins, intrs);
 
                 // Without a user handler, manual interrupts are also single-shot.
                 let mut intrs = intrs & !async_pins;
                 while let Some(pin_pos) = intrs.lowest_one() {
                     intrs -= 1 << pin_pos;
-                    disable_cpu_interrupt(pin_pos as u8 + bank.offset());
+
+                    let pin_nr = pin_pos as u8 + bank.offset();
+
+                    disable_cpu_interrupt(pin_nr);
                 }
             }
         });
@@ -159,7 +169,10 @@ pub(super) extern "C" fn user_gpio_interrupt_handler() {
 /// Must be called from a GPIO interrupt context.
 #[ram]
 pub(super) unsafe fn handle_gpio_interrupt_impl() {
-    GPIO_LOCK.lock(|| process_async_banks(interrupt_status()));
+    GPIO_LOCK.lock(|| {
+        let banks = interrupt_status();
+        process_async_banks(banks);
+    });
 }
 
 #[inline]
