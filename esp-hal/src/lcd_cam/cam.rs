@@ -91,24 +91,14 @@ use core::{
 };
 
 use crate::{
-    Async,
-    Blocking,
-    DriverMode,
+    Async, Blocking, DriverMode,
     dma::{ChannelRx, DmaConfigError, DmaError, DmaPeripheral, DmaRxBuffer, asynch::DmaRxFuture},
     gpio::{
-        InputConfig,
-        InputSignal,
-        OutputConfig,
-        OutputSignal,
+        InputConfig, InputSignal, OutputConfig, OutputSignal,
         interconnect::{PeripheralInput, PeripheralOutput},
     },
     lcd_cam::{
-        BitOrder,
-        ByteOrder,
-        CamDmaRxChannel,
-        ClockError,
-        DmaConfig,
-        ErasedRxChannel,
+        BitOrder, ByteOrder, CamDmaRxChannel, ClockError, DmaConfig, ErasedRxChannel,
         calculate_clkm,
     },
     pac,
@@ -152,6 +142,70 @@ pub enum VsyncFilterThreshold {
     Eight,
 }
 
+/// Pixel format of the converter's input or output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum PixelFormat {
+    /// RGB565, high byte first on an 8-bit bus.
+    Rgb565,
+    /// YUV 4:2:2
+    Yuv422,
+    /// YUV 4:2:0, only supported as a destination.
+    Yuv420,
+}
+
+/// YUV conversion standard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ColorStandard {
+    /// ITU-R BT.601
+    #[default]
+    Bt601,
+    /// ITU-R BT.709
+    Bt709,
+}
+
+/// Color range.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ColorRange {
+    /// Limited range.
+    Limited,
+    /// Full range.
+    #[default]
+    Full,
+}
+
+/// Hardware pixel format conversion of the received data.
+///
+/// Requires [`VhdeMode::VsyncHsync`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, procmacros::BuilderLite)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Conversion {
+    /// The format sent by the camera.
+    source: PixelFormat,
+    /// The format written to memory.
+    destination: PixelFormat,
+    /// The YUV conversion standard.
+    standard: ColorStandard,
+    /// The color range of the source data.
+    source_range: ColorRange,
+    /// The color range of the destination data.
+    destination_range: ColorRange,
+}
+
+impl Default for Conversion {
+    fn default() -> Self {
+        Self {
+            source: PixelFormat::Yuv422,
+            destination: PixelFormat::Rgb565,
+            standard: Default::default(),
+            source_range: Default::default(),
+            destination_range: Default::default(),
+        }
+    }
+}
+
 /// Vsync/Hsync or Data Enable Mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -177,6 +231,10 @@ pub enum ConfigError {
 
     /// The line interrupt value is too large. Max value is 127.
     LineInterrupt,
+
+    /// The source and destination formats are not a supported pair, or
+    /// conversion is used in DE mode.
+    Conversion,
 }
 
 /// Represents the camera interface.
@@ -273,6 +331,14 @@ impl<'d, Dm: DriverMode> Camera<'d, Dm> {
             return Err(ConfigError::LineInterrupt);
         }
 
+        if let Some(conversion) = config.conversion
+            && (conversion.source == conversion.destination
+                || conversion.source == PixelFormat::Yuv420
+                || config.vh_de_mode == VhdeMode::De)
+        {
+            return Err(ConfigError::Conversion);
+        }
+
         ClockTree::with(|clocks| {
             LcdCamInstance::LcdCam.configure_cam_clock(clocks, clock_config);
             if !self.cam.clock_requested {
@@ -314,9 +380,31 @@ impl<'d, Dm: DriverMode> Camera<'d, Dm> {
             w.cam_vsync_inv().bit(config.invert_vsync)
         });
 
-        self.regs()
-            .cam_rgb_yuv()
-            .write(|w| w.cam_conv_enable().clear_bit());
+        self.regs().cam_rgb_yuv().write(|w| unsafe {
+            let Some(conversion) = config.conversion else {
+                return w.cam_conv_enable().clear_bit();
+            };
+
+            let to_yuv = conversion.destination != PixelFormat::Rgb565;
+            let yuv_to_yuv = to_yuv && conversion.source != PixelFormat::Rgb565;
+            let is_420 = conversion.destination == PixelFormat::Yuv420;
+
+            // In RGB to YUV mode this selects the output, otherwise the input,
+            // which is always 4:2:2.
+            w.cam_conv_yuv_mode().bits(u8::from(!yuv_to_yuv && is_420));
+            // 3 disables YUV to YUV conversion.
+            w.cam_conv_yuv2yuv_mode()
+                .bits(if yuv_to_yuv { u8::from(is_420) } else { 3 });
+            w.cam_conv_trans_mode().bit(to_yuv);
+            w.cam_conv_protocol_mode()
+                .bit(conversion.standard == ColorStandard::Bt709);
+            w.cam_conv_data_in_mode()
+                .bit(conversion.source_range == ColorRange::Full);
+            w.cam_conv_data_out_mode()
+                .bit(conversion.destination_range == ColorRange::Full);
+            w.cam_conv_mode_8bits_on().bit(!config.enable_2byte_mode);
+            w.cam_conv_enable().set_bit()
+        });
 
         self.regs()
             .cam_ctrl()
@@ -714,6 +802,9 @@ pub struct Config {
 
     /// Inverts PCLK signal.
     invert_pixel_clock: bool,
+
+    /// Pixel format conversion, disabled if `None`.
+    conversion: Option<Conversion>,
 }
 
 impl Default for Config {
@@ -731,6 +822,7 @@ impl Default for Config {
             invert_hsync: false,
             invert_h_enable: false,
             invert_pixel_clock: false,
+            conversion: None,
         }
     }
 }

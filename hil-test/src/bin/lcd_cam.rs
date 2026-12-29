@@ -17,17 +17,13 @@ use esp_hal::pcnt::{
 use esp_hal::{
     Async,
     dma::{DmaChannel, DmaLoopBuf, DmaRxBuf, DmaTxBuf},
-    dma_loop_buffer,
-    dma_rx_buffer,
-    dma_tx_buffer,
+    dma_loop_buffer, dma_rx_buffer, dma_tx_buffer,
     gpio::Level,
     lcd_cam::{
         LcdCam,
         cam::{self, Camera, VhdeMode},
         lcd::{
-            ClockMode,
-            Phase,
-            Polarity,
+            ClockMode, Phase, Polarity,
             dpi::{self, Dpi, DpiInterrupt, Format, FrameTiming},
             i8080::{Command, Config, I8080},
         },
@@ -802,6 +798,122 @@ mod camera_tests {
         hil_test::assert!(transfer.interrupts().is_empty());
 
         let _ = transfer.stop();
+    }
+
+    // 4:2:2 needs whole pixel pairs: 24 pixels of 2 bytes per line.
+    #[cfg(esp32s3)]
+    const LINE_BYTES: usize = 48;
+    #[cfg(esp32s3)]
+    const CONV_BYTES: usize = LINE_BYTES * 50;
+
+    #[cfg(esp32s3)]
+    fn camera_config() -> cam::Config {
+        cam::Config::default()
+            .with_frequency(Rate::from_mhz(2))
+            .with_vh_de_mode(VhdeMode::VsyncHsync)
+    }
+
+    /// Sends a frame filled with `pattern` and returns what the converter wrote.
+    #[cfg(esp32s3)]
+    fn convert(ctx: Context, conversion: cam::Conversion, pattern: [u8; 4]) -> (usize, DmaRxBuf) {
+        let (mut camera, mut dpi, mut tx, rx, _) = loopback(ctx);
+
+        camera
+            .apply_config(&camera_config().with_conversion(conversion))
+            .unwrap();
+        let timing = FrameTiming {
+            horizontal_total_width: 65,
+            hsync_width: 5,
+            horizontal_blank_front_porch: 10,
+            horizontal_active_width: LINE_BYTES,
+            vertical_total_height: 65,
+            vsync_width: 5,
+            vertical_blank_front_porch: 10,
+            vertical_active_height: 50,
+            hsync_position: 0,
+        };
+        dpi.apply_config(&dpi_test_config().with_timing(timing))
+            .unwrap();
+
+        tx.set_length(CONV_BYTES);
+        for (i, b) in tx.as_mut_slice()[..CONV_BYTES].iter_mut().enumerate() {
+            *b = pattern[i % 4];
+        }
+
+        let camera_transfer = camera.receive(rx).map_err(|e| e.0).unwrap();
+        let dpi_transfer = dpi.send(true, tx).map_err(|e| e.0).unwrap();
+        let (result, _, received) = camera_transfer.wait();
+        let _ = dpi_transfer.stop();
+        hil_test::assert_eq!(result, Ok(()));
+        (received.number_of_received_bytes(), received)
+    }
+
+    // Red in full range BT.601: RGB565 and the matching Y, U, V.
+    #[cfg(esp32s3)]
+    const RED: (u16, [u8; 3]) = (0xF800, [76, 85, 255]);
+
+    #[test]
+    #[cfg(esp32s3)]
+    fn test_camera_converts_rgb565_to_yuv422(ctx: Context) {
+        let (rgb, [y, u, v]) = RED;
+        let [hi, lo] = rgb.to_be_bytes();
+        let conversion = cam::Conversion::default()
+            .with_source(cam::PixelFormat::Rgb565)
+            .with_destination(cam::PixelFormat::Yuv422);
+
+        let (len, rx) = convert(ctx, conversion, [hi, lo, hi, lo]);
+        hil_test::assert_eq!(len, CONV_BYTES);
+
+        let got = &rx.as_slice()[LINE_BYTES * 10..][..4];
+        for (got_byte, want) in got.iter().zip([y, u, y, v]) {
+            hil_test::assert!(got_byte.abs_diff(want) <= 5, "got {:?}", got);
+        }
+    }
+
+    #[test]
+    #[cfg(esp32s3)]
+    fn test_camera_converts_yuv422_to_rgb565(ctx: Context) {
+        let (_, [y, u, v]) = RED;
+        let (len, rx) = convert(ctx, cam::Conversion::default(), [y, u, y, v]);
+        hil_test::assert_eq!(len, CONV_BYTES);
+
+        let got = &rx.as_slice()[LINE_BYTES * 10..][..2];
+        let pixel = u16::from_be_bytes([got[0], got[1]]);
+        hil_test::assert!(
+            pixel >> 11 >= 29 && (pixel >> 5) & 0x3F <= 2 && pixel & 0x1F <= 2,
+            "got {:?}",
+            got
+        );
+    }
+
+    #[test]
+    #[cfg(esp32s3)]
+    fn test_camera_converts_yuv422_to_yuv420(ctx: Context) {
+        let conversion = cam::Conversion::default().with_destination(cam::PixelFormat::Yuv420);
+        let (len, _) = convert(ctx, conversion, [76, 85, 76, 255]);
+        hil_test::assert_eq!(len, CONV_BYTES * 3 / 4);
+    }
+
+    #[test]
+    #[cfg(esp32s3)]
+    fn test_camera_rejects_invalid_conversion(ctx: Context) {
+        let (mut camera, ..) = loopback(ctx);
+        let valid = cam::Conversion::default();
+        let same = valid.with_destination(cam::PixelFormat::Yuv422);
+        let from_420 = valid.with_source(cam::PixelFormat::Yuv420);
+
+        for config in [
+            camera_config().with_conversion(same),
+            camera_config().with_conversion(from_420),
+            camera_config()
+                .with_vh_de_mode(VhdeMode::De)
+                .with_conversion(valid),
+        ] {
+            hil_test::assert_eq!(
+                camera.apply_config(&config),
+                Err(cam::ConfigError::Conversion)
+            );
+        }
     }
 }
 
