@@ -320,6 +320,7 @@ macro_rules! usb_serial_jtag {
                 $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO13, GPIO12)
             }
             esp32h2 => $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO27, GPIO26),
+            esp32h21 => $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO18, GPIO17),
             esp32h4 => {
                 if $usb_fs_phy {
                     $crate::usb_serial_jtag!(@pins $peripherals, $config, GPIO22, GPIO21)

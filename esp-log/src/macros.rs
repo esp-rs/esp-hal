@@ -108,6 +108,7 @@ macro_rules! init_uart_split {
 /// | ESP32-C5, ESP32-H4 | GPIO14 | GPIO13 |
 /// | ESP32-C6, ESP32-C61 | GPIO13 | GPIO12 |
 /// | ESP32-H2 | GPIO27 | GPIO26 |
+/// | ESP32-H21 | GPIO18 | GPIO17 |
 /// | ESP32-P4 | GPIO25 | GPIO24 |
 /// | ESP32-S3 | GPIO20 | GPIO19 |
 /// | ESP32-S31 | GPIO34 | GPIO33 |
@@ -397,6 +398,18 @@ macro_rules! __usb_pin {
     };
 }
 
+#[cfg(feature = "esp32h21")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __usb_pin {
+    (dp, $p:expr) => {
+        $p.GPIO18
+    };
+    (dm, $p:expr) => {
+        $p.GPIO17
+    };
+}
+
 #[cfg(feature = "esp32p4")]
 #[doc(hidden)]
 #[macro_export]
@@ -439,6 +452,7 @@ macro_rules! __usb_pin {
     feature = "esp32c6",
     feature = "esp32c61",
     feature = "esp32h2",
+    feature = "esp32h21",
     feature = "esp32h4",
     feature = "esp32p4",
     feature = "esp32s3",
