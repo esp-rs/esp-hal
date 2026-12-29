@@ -82,7 +82,7 @@ mod placeholder;
 
 #[cfg(sleep_driver_supported)]
 pub(crate) mod wakeup;
-use core::{fmt::Display, task::Waker};
+use core::fmt::Display;
 
 use embassy_sync::blocking_mutex::Mutex;
 use esp_sync::RawMutex;
@@ -92,6 +92,7 @@ pub use placeholder::NoPin;
 pub use wakeup::WakeupConfig;
 
 use crate::{
+    asynch::Wakers,
     interrupt::{InterruptHandler, Priority},
     peripherals::{GPIO, IO_MUX},
     private::{self, Sealed},
@@ -111,24 +112,11 @@ for_each_gpio! {
 
 pub(crate) static GPIO_LOCK: RawMutex = RawMutex::new();
 
-struct Wakers([Option<Waker>; NUM_GPIO_SLOTS]);
-
-impl Wakers {
-    fn register(&mut self, pin: u8, waker: &Waker) {
-        match &mut self.0[pin as usize] {
-            Some(current) => current.clone_from(waker),
-            slot @ None => *slot = Some(waker.clone()),
-        }
-    }
-
-    fn take(&mut self, pin: u8) -> Option<Waker> {
-        self.0.get_mut(pin as usize).and_then(Option::take)
-    }
-}
+type GpioWakers = Wakers<NUM_GPIO_SLOTS>;
 
 // A user handler can take a critical section while it holds GPIO_LOCK. A task
 // that polls a wait inside that critical section must not wait for GPIO_LOCK.
-static WAKERS: Mutex<RawMutex, Wakers> = Mutex::new(Wakers([const { None }; NUM_GPIO_SLOTS]));
+static WAKERS: Mutex<RawMutex, GpioWakers> = Mutex::new(GpioWakers::new());
 
 /// Represents a pin-peripheral connection that, when dropped, disconnects the
 /// peripheral from the pin.
@@ -1390,7 +1378,7 @@ impl<'d> Flex<'d> {
                 .bank()
                 .async_operations()
                 .fetch_and(!self.pin.mask(), core::sync::atomic::Ordering::Relaxed);
-            WAKERS.lock(|wakers| wakers.take(pin))
+            WAKERS.lock(|wakers| wakers.take(pin as usize))
         });
         drop(old);
     }

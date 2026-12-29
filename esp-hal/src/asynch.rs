@@ -58,6 +58,26 @@ mod deadline {
 ))]
 pub(crate) use deadline::{wait_until, wake_at};
 
+/// Waker slots for drivers that synchronize access to the whole array.
+pub(crate) struct Wakers<const N: usize>([Option<Waker>; N]);
+
+impl<const N: usize> Wakers<N> {
+    pub(crate) const fn new() -> Self {
+        Self([const { None }; N])
+    }
+
+    pub(crate) fn register(&mut self, index: usize, waker: &Waker) {
+        match &mut self.0[index] {
+            Some(current) => current.clone_from(waker),
+            slot @ None => *slot = Some(waker.clone()),
+        }
+    }
+
+    pub(crate) fn take(&mut self, index: usize) -> Option<Waker> {
+        self.0.get_mut(index).and_then(Option::take)
+    }
+}
+
 /// Utility struct to register and wake a waker.
 pub struct AtomicWaker {
     waker: EmbassyAtomicWaker,

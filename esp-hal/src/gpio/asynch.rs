@@ -263,7 +263,7 @@ impl core::future::Future for PinFuture<'_, '_> {
                     return Poll::Ready(());
                 }
 
-                wakers.register(self.pin.pin.number(), cx.waker());
+                wakers.register(self.pin.pin.number() as usize, cx.waker());
                 Poll::Pending
             })
             .unwrap_or_else(|| {

@@ -63,7 +63,7 @@ use crate::{
     system::Cpu,
 };
 use crate::{
-    gpio::{AnyPin, GPIO_LOCK, GpioBank, WAKERS, Wakers, low_level::set_int_enable},
+    gpio::{AnyPin, GPIO_LOCK, GpioBank, GpioWakers, WAKERS, low_level::set_int_enable},
     private::CFnPtr,
     ram,
 };
@@ -208,7 +208,7 @@ fn interrupt_status() -> [(GpioBank, u32); GpioBank::COUNT] {
 }
 
 #[cfg_attr(xtensa, ram)]
-fn handle_async_pins(wakers: &mut Wakers, bank: GpioBank, async_pins: u32, intrs: u32) {
+fn handle_async_pins(wakers: &mut GpioWakers, bank: GpioBank, async_pins: u32, intrs: u32) {
     let fired = async_pins & intrs;
     let mut remaining = fired;
     while let Some(pin_pos) = remaining.lowest_one() {
@@ -235,7 +235,7 @@ fn handle_async_pins(wakers: &mut Wakers, bank: GpioBank, async_pins: u32, intrs
     while let Some(pin_pos) = remaining.lowest_one() {
         remaining -= 1 << pin_pos;
         let pin = pin_pos as u8 + bank.offset();
-        if let Some(waker) = wakers.take(pin) {
+        if let Some(waker) = wakers.take(pin as usize) {
             waker.wake();
         }
     }
