@@ -1,7 +1,7 @@
 //! Asynchronous utilities.
 use core::task::Waker;
 
-use embassy_sync::waitqueue::AtomicWaker as EmbassyAtomicWaker;
+use esp_sync::NonReentrantMutex;
 
 // Keep this list in sync with the drivers that wait for a deadline.
 #[cfg(any(
@@ -58,9 +58,37 @@ mod deadline {
 ))]
 pub(crate) use deadline::{wait_until, wake_at};
 
+/// Waker slots for drivers that synchronize access to the whole array.
+pub(crate) struct Wakers<const N: usize>([Option<Waker>; N]);
+
+impl<const N: usize> Wakers<N> {
+    pub(crate) const fn new() -> Self {
+        Self([const { None }; N])
+    }
+
+    pub(crate) fn register(&mut self, index: usize, waker: &Waker) {
+        match &mut self.0[index] {
+            Some(current) => current.clone_from(waker),
+            slot @ None => *slot = Some(waker.clone()),
+        }
+    }
+
+    pub(crate) fn take(&mut self, index: usize) -> Option<Waker> {
+        self.0.get_mut(index).and_then(Option::take)
+    }
+
+    fn wake_by_ref(&self, index: usize) {
+        if let Some(waker) = &self.0[index] {
+            waker.wake_by_ref();
+        }
+    }
+}
+
 /// Utility struct to register and wake a waker.
+///
+/// Waker callbacks must not reenter the same `AtomicWaker`.
 pub struct AtomicWaker {
-    waker: EmbassyAtomicWaker,
+    waker: NonReentrantMutex<Wakers<1>>,
 }
 
 impl core::panic::RefUnwindSafe for AtomicWaker {}
@@ -70,19 +98,19 @@ impl AtomicWaker {
     #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
         Self {
-            waker: EmbassyAtomicWaker::new(),
+            waker: NonReentrantMutex::new(Wakers::new()),
         }
     }
 
     /// Registers a waker. Overwrites the previous waker, if any.
     #[inline]
     pub fn register(&self, w: &Waker) {
-        self.waker.register(w);
+        self.waker.with(|wakers| wakers.register(0, w));
     }
 
-    /// Wakes the registered waker, if any.
+    /// Wakes the registered waker, if any, and keeps it registered.
     #[crate::ram]
     pub fn wake(&self) {
-        self.waker.wake();
+        self.waker.with(|wakers| wakers.wake_by_ref(0));
     }
 }
