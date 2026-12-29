@@ -58,8 +58,8 @@ peripherals = [
     { name = "HP_APM" },
     { name = "HP_SYS" },
     { name = "I2C_ANA_MST" },
-    { name = "I2C0", interrupts = { peri = "I2C_EXT0" } },
-    { name = "I2C1", interrupts = { peri = "I2C_EXT1" } },
+    { name = "I2C0", interrupts = { peri = "I2C_EXT0" }, stable = true, clock_group = "I2C" },
+    { name = "I2C1", interrupts = { peri = "I2C_EXT1" }, stable = true, clock_group = "I2C" },
     { name = "I2S0", interrupts = { peri = "I2S0" } },
     { name = "IEEE802154", interrupts = { mac = "ZB_MAC" } },
     { name = "INTERRUPT_CORE0" },
@@ -239,7 +239,7 @@ support_status = "not_supported"
 channels = [["CPU_GPIO_0", "CPU_GPIO_1", "CPU_GPIO_2", "CPU_GPIO_3", "CPU_GPIO_4", "CPU_GPIO_5", "CPU_GPIO_6", "CPU_GPIO_7"]]
 
 [device.i2c_master]
-support_status = "not_supported"
+support_status = { status = "supported", issue = 6760 }
 version = 4
 instances = [
     { name = "i2c0", sys_instance = "I2cExt0", scl = "I2CEXT0_SCL", sda = "I2CEXT0_SDA" },
@@ -260,7 +260,7 @@ bus_timeout_is_exponential = true
 has_pd_en = true
 
 [device.i2c_slave]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6761 }
 instances = [
     { name = "i2c0" },
     { name = "i2c1" },
