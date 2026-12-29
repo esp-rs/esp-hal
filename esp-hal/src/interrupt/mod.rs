@@ -203,6 +203,10 @@ impl InterruptHandler {
 
 const STATUS_WORDS: usize = property!("interrupts.status_registers");
 
+/// [`Interrupt::MASK`] as a `static`, because the compiler can place a constant in flash.
+#[cfg_attr(place_switch_tables_in_ram, crate::ram)]
+static INTERRUPT_MASK: [u32; Interrupt::MASK.len()] = Interrupt::MASK;
+
 /// Representation of peripheral-interrupt status bits.
 #[derive(Clone, Copy, Default, Debug)]
 #[instability::unstable]
@@ -271,10 +275,10 @@ impl InterruptStatus {
     pub fn current() -> InterruptStatus {
         let cpu = Cpu::current();
         InterruptStatus {
-            // `Interrupt::MASK` and the status registers can have different word counts.
+            // `INTERRUPT_MASK` and the status registers can have different word counts.
             status: core::array::from_fn(|word| {
                 Self::interrupt_status_word(cpu, word)
-                    & Interrupt::MASK.get(word).copied().unwrap_or(0)
+                    & INTERRUPT_MASK.get(word).copied().unwrap_or(0)
             }),
         }
     }
