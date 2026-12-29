@@ -19,7 +19,7 @@ use crate::{
 #[cfg_attr(esp32c5, path = "os_adapter_esp32c5.rs")]
 #[cfg_attr(esp32c6, path = "os_adapter_esp32c6.rs")]
 #[cfg_attr(esp32c61, path = "os_adapter_esp32c61.rs")]
-#[cfg_attr(esp32h2, path = "os_adapter_esp32h2.rs")]
+#[cfg_attr(any(esp32h2, esp32h21), path = "os_adapter_esp32h2_h21.rs")]
 pub(crate) mod chip_specific;
 mod os_mempool;
 
@@ -1115,12 +1115,12 @@ pub(crate) struct BleNplCountInfoT {
 
 unsafe extern "C" {
     fn r_ble_rtc_wake_up_state_clr();
-    #[cfg(not(esp32c2))]
+    #[cfg(all(not(esp32c2), sleep_driver_supported))]
     fn r_ble_lll_sleep_should_skip_light_sleep_check() -> bool;
 }
 
 /// Returns whether the controller refuses a light sleep, because its next event is too close.
-#[cfg(not(esp32c2))]
+#[cfg(all(not(esp32c2), sleep_driver_supported))]
 pub(super) fn controller_skips_light_sleep() -> bool {
     unsafe { r_ble_lll_sleep_should_skip_light_sleep_check() }
 }
@@ -1144,8 +1144,12 @@ unsafe extern "C" fn controller_wakeup_cb(arg: *mut c_void) {
         const RTC_FREQ_MASK: u32 = 0xfffff;
         let params = arg.cast::<u32>();
         if !params.is_null() {
-            let by_bt =
-                esp_hal::rtc_cntl::wakeup_cause().contains(esp_hal::rtc_cntl::WakeupSource::Bt);
+            let by_bt = cfg_select! {
+                sleep_driver_supported => {
+                    esp_hal::rtc_cntl::wakeup_cause().contains(esp_hal::rtc_cntl::WakeupSource::Bt)
+                }
+                _ => false,
+            };
             let mut value = params.read_volatile();
             if by_bt {
                 value |= BT_WAKEUP;
@@ -1188,7 +1192,7 @@ fn register_modem_sleep() {
         esp32c2 => 2_300,
         esp32c5 => 2_500,
         any(esp32c6, esp32c61) => 3_200,
-        esp32h2 => 5_100,
+        any(esp32h2, esp32h21) => 5_100,
     };
 
     unsafe {

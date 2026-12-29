@@ -2,6 +2,8 @@ fn ble_ieee802154_clock_enable(en: bool) {
     regs!(MODEM_SYSCON).clk_conf().modify(|_, w| {
         w.clk_zb_apb_en().bit(en);
         w.clk_zb_mac_en().bit(en);
+        #[cfg(esp32h21)]
+        w.clk_zb_mac_sys_en().bit(en);
         // Modem security engine (AES-ECB/CCM) clocks — required by the BLE
         // controller's hardware `r_ble_hw_encrypt_block` for link-layer
         // encryption, and by 802.15.4 frame security. Mirrors esp32c6.
@@ -21,6 +23,8 @@ fn ble_ieee802154_clock_enable(en: bool) {
         w.clk_fe_32m_en().bit(en);
         w.clk_fe_adc_en().bit(en);
         w.clk_fe_apb_en().bit(en);
+        #[cfg(esp32h21)]
+        w.clk_fe_txlogain_en().bit(en);
         w.clk_fe_sdm_en().bit(en)
     });
 

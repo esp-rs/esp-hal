@@ -107,6 +107,8 @@ pub(crate) mod sys {
     pub use esp_wifi_sys_esp32h2::*;
     #[cfg(esp32h4)]
     pub use esp_wifi_sys_esp32h4::*;
+    #[cfg(esp32h21)]
+    pub use esp_wifi_sys_esp32h21::*;
     #[cfg(esp32s2)]
     pub use esp_wifi_sys_esp32s2::*;
     #[cfg(esp32s3)]
