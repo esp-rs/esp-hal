@@ -129,45 +129,19 @@ fn cache_writeback_range_unprotected(map: u32, addr: u32, size: u32, line_size: 
 #[inline(always)]
 fn cache_writeback(map: u32, addr: u32, size: u32) {
     let cache = crate::peripherals::CACHE::regs();
-    cfg_select! {
-        // The ESP32-C61 PAC prefixes these CACHE sync registers and fields with `cache_`.
-        esp32c61 => {
-            cache.cache_sync_map().write(|w| unsafe { w.bits(map) });
-            cache.cache_sync_addr().write(|w| unsafe { w.bits(addr) });
-            cache.cache_sync_size().write(|w| unsafe { w.bits(size) });
+    cache.sync_map().write(|w| unsafe { w.bits(map) });
+    cache.sync_addr().write(|w| unsafe { w.bits(addr) });
+    cache.sync_size().write(|w| unsafe { w.bits(size) });
 
-            for _ in 0..2 {
-                // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty
-                // lines.
-                unsafe {
-                    cache
-                        .cache_sync_ctrl()
-                        .write_with_zero(|w| w.cache_writeback_ena().set_bit())
-                };
-                while cache
-                    .cache_sync_ctrl()
-                    .read()
-                    .cache_sync_done()
-                    .bit_is_clear()
-                {}
-            }
-        }
-        _ => {
-            cache.sync_map().write(|w| unsafe { w.bits(map) });
-            cache.sync_addr().write(|w| unsafe { w.bits(addr) });
-            cache.sync_size().write(|w| unsafe { w.bits(size) });
-
-            for _ in 0..2 {
-                // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty
-                // lines.
-                unsafe {
-                    cache
-                        .sync_ctrl()
-                        .write_with_zero(|w| w.writeback_ena().set_bit())
-                };
-                while cache.sync_ctrl().read().sync_done().bit_is_clear() {}
-            }
-        }
+    for _ in 0..2 {
+        // The register resets with `INVALIDATE_ENA` set, and an invalidate drops the dirty
+        // lines.
+        unsafe {
+            cache
+                .sync_ctrl()
+                .write_with_zero(|w| w.writeback_ena().set_bit())
+        };
+        while cache.sync_ctrl().read().sync_done().bit_is_clear() {}
     }
 }
 
