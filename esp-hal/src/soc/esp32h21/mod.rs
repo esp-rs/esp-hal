@@ -50,9 +50,7 @@ fn rng_ll_enable() {
 }
 
 /// Invalidate a specific range of addresses in the cache.
-#[cfg(feature = "unstable")]
 #[crate::ram]
-#[expect(dead_code, reason = "No enabled driver needs cache maintenance yet.")]
 pub(crate) unsafe fn cache_invalidate_addr(addr: u32, size: u32) {
     unsafe extern "C" {
         fn Cache_Invalidate_Addr(addr: u32, size: u32);

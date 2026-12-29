@@ -17,16 +17,21 @@ use super::Error;
 struct FlashMmapGuard {
     entry_id: u32,
     vaddr: *const u8,
-    #[cfg_attr(
-        esp32,
-        expect(dead_code, reason = "the ESP32 can only flush the whole cache")
-    )]
     page_size: u32,
     /// When `false` the entry was already mapped and must not be invalidated.
     owned: bool,
 }
 
 impl FlashMmapGuard {
+    /// Address of `offset` in this mapping and bytes left before the next page.
+    fn window(&self, offset: u32) -> (*const u8, u32) {
+        let within = offset & (self.page_size - 1);
+        (
+            self.vaddr.wrapping_add(within as usize),
+            self.page_size - within,
+        )
+    }
+
     /// A slot this driver mapped itself, and has to unmap again.
     fn new_owned(entry_id: u32, vaddr: *const u8, page_size: u32) -> Self {
         Self {
@@ -40,16 +45,14 @@ impl FlashMmapGuard {
 
 /// Map a flash physical address to a virtual address for encrypted reading.
 ///
-/// The returned mapping is ready to be read through: a temporary slot can
-/// retain cache lines from its previous mapping, so the complete mapping is
-/// invalidated before this function returns.
+/// New mappings are invalidated here. For existing ones the caller must invalidate
+/// stale cache lines if flash may have been written.
 fn map_flash_page(paddr: u32) -> Result<FlashMmapGuard, Error> {
     let page_size = mmu_page_size();
     let page_paddr = paddr & !(page_size - 1);
 
     if let Some(entry_id) = find_existing_entry(page_paddr) {
         let vaddr = entry_id_to_vaddr(entry_id).ok_or(Error::NotSupported)?;
-        invalidate_cache(vaddr as u32, page_size);
         return Ok(FlashMmapGuard {
             entry_id,
             vaddr,
@@ -67,6 +70,10 @@ fn map_flash_page(paddr: u32) -> Result<FlashMmapGuard, Error> {
             Ok(FlashMmapGuard::new_owned(entry_id, vaddr, page_size))
         }
         esp32 => {
+            // CacheGuard can call flash while the cache is off at low optimization levels.
+            if cfg!(is_debug_build) {
+                return Err(Error::NotSupported);
+            }
             let entry_id = find_free_entry().ok_or(Error::NotSupported)?;
             let vaddr = entry_id_to_vaddr(entry_id).ok_or(Error::NotSupported)?;
             // Writing the entry and making it visible to the cache must happen
@@ -100,6 +107,9 @@ fn unmap_flash_page(guard: FlashMmapGuard) {
     }
 }
 
+#[cfg(all(feature = "rt", not(code_in_psram)))]
+pub(crate) mod startup;
+
 /// Read decrypted flash bytes via temporary MMU mappings.
 ///
 /// The cache must stay on. With code in flash, callers park the other core and disable interrupts.
@@ -115,17 +125,16 @@ pub(super) fn read_flash_encrypted(offset: u32, data: &mut [u32]) -> Result<(), 
         )
     };
 
-    let page_size = mmu_page_size();
     let mut remaining = bytes;
     let mut current_offset = offset;
 
     while !remaining.is_empty() {
-        let page_base = current_offset & !(page_size - 1);
-        let in_page = (current_offset - page_base) as usize;
-        let chunk = remaining.len().min(page_size as usize - in_page);
-
-        let guard = map_flash_page(page_base)?;
-        let src = unsafe { guard.vaddr.add(in_page) };
+        let guard = map_flash_page(current_offset)?;
+        if !guard.owned {
+            invalidate_cache(guard.vaddr as u32, guard.page_size);
+        }
+        let (src, available) = guard.window(current_offset);
+        let chunk = remaining.len().min(available as usize);
         unsafe {
             ptr::copy_nonoverlapping(src, remaining.as_mut_ptr(), chunk);
         }
@@ -412,7 +421,9 @@ mod indexed {
     fn mmu_page_size_code() -> u32 {
         let ctrl = SPI0::regs().mmu_power_ctrl().read();
         cfg_select! {
-            any(esp32c5, esp32c61, esp32h4, esp32s31) => ctrl.mmu_page_size().bits() as u32,
+            any(esp32c5, esp32c61, esp32h21, esp32h4, esp32s31) => {
+                ctrl.mmu_page_size().bits() as u32
+            }
             _ => ctrl.spi_mmu_page_size().bits() as u32,
         }
     }

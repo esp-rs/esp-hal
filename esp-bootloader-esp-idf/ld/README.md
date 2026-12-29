@@ -59,7 +59,7 @@ A bootloader support crate provides `linkall.x`, which must:
   in RAM). esp-hal's scripts can refer to them, for example in `NOCROSSREFS_TO`.
 - Set `ENTRY(_esp_bootloader_entry)` and define `_esp_bootloader_entry`. Here it is an alias of the
   runtime entry (`_start` from riscv-rt, `Reset` from xtensa-lx-rt), because the 2nd-stage
-  bootloader has already loaded every segment. A crate whose boot ROM only maps flash defines its
+  bootloader has loaded the runtime and `.data`. A crate whose boot ROM only maps flash defines its
   own entry stub instead: it runs without a stack, copies the RAM sections from flash and then
   jumps to `_start` / `Reset`. On Xtensa `Reset` lives in `.rwtext`, so the copy must happen first.
 - If the runtime must copy `.data`, set `__sidata` to the source address and `__sdata` and
@@ -103,7 +103,34 @@ range homogeneous:
 - esp-riscv-rt's trap entry treats a stack pointer below `_dram_data_start` as a stack overflow, so
   set it to the DRAM address where the RAM code ends (here: the end of `.rwtext`).
 
-Optionally, the crate defines `extern "C" fn __esp_bootloader_init()`. esp-hal calls it right before
+### Startup hooks
+
+After the runtime initializes internal RAM, esp-hal clears PSRAM BSS if present.
+It then calls this optional hook before the first call into PSRAM:
+
+```rust
+unsafe extern "C" fn __esp_bootloader_memory_setup(
+    ctx: *mut (),
+    read: unsafe extern "C" fn(*mut (), u32) -> u32,
+    load: unsafe extern "C" fn(*mut (), u32, u32, u32),
+    app: u32,
+)
+```
+
+`app` is the physical flash offset of the application, or `u32::MAX` if unknown.
+`read(ctx, offset)` reads one word. `load(ctx, offset, dst, len)` copies `len` bytes to `dst`.
+Use absolute flash offsets and word-aligned addresses and lengths. Call the callbacks one at a
+time and do not retain `ctx`. On RISC-V, put the hook in `.init`. With code in PSRAM, the hook
+cannot use `.text`, `.rodata`, `.rwtext` or the panic handler. On Xtensa, use ordinary `.text`.
+
+`memory_setup.x` requests the strong symbol with `EXTERN` because `hal-defaults.x` supplies a
+no-op. The ESP-IDF hook restores `.rtc_fast.data` and `.rtc_slow.data` through the last padded
+word on every boot. It leaves persistent memory intact. With code in PSRAM, it also loads the
+image from `ORIGIN(ROM)` to `_psram_code_end`. The HAL checks the PSRAM bounds.
+If all ranges are empty, the hook returns without a flash read. Otherwise, an unknown app offset
+or incomplete image stops startup.
+
+Independently, the crate can define `extern "C" fn __esp_bootloader_init()`. esp-hal calls it right before
 `main` from `hal_main`, once `.data` and `.bss` are initialized. It defaults to a no-op through
 `hal-defaults.x`. Use it for hardware setup the bootloader would otherwise have done and which needs
 statics.

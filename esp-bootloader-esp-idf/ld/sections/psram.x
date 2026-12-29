@@ -1,8 +1,8 @@
 /* The MMU page size. */
 _psram_page_size = 0x10000;
 
-/* Statics from `#[ram(unstable(psram, zeroed))]`, zeroed by the start-up after it copies the
-   code. Include this file before `rwdata.x`: the first matching output section takes an input
+/* Startup clears `#[ram(unstable(psram, zeroed))]` before the memory setup hook.
+   Include this file before `rwdata.x`: the first matching output section takes an input
    section, and `.bss` there takes `.bss.*`. The address is a forward reference to the end of
    `ROM`. The linker resolves it because `PSRAM_BSS` has its own location counter. */
 SECTIONS {

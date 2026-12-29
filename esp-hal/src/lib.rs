@@ -391,6 +391,8 @@ unstable_module! {
     pub mod dma;
     #[cfg(etm_driver_supported)]
     pub mod etm;
+    #[cfg(flash_driver_supported)]
+    pub mod flash;
     #[cfg(soc_has_psram)] // DMA needs some things from here
     pub mod psram;
 }
@@ -402,6 +404,11 @@ unstable_module! {
     ecc_driver_supported
 ))]
 mod work_queue;
+
+// Startup needs the flash MMU even on chips without a public flash driver.
+#[cfg(all(feature = "rt", not(flash_driver_supported)))]
+#[allow(unused)]
+mod flash;
 
 unstable_driver! {
     #[cfg(aes_driver_supported)]
@@ -417,8 +424,6 @@ unstable_driver! {
     pub mod dma2d;
     #[cfg(ecc_driver_supported)]
     pub mod ecc;
-    #[cfg(flash_driver_supported)]
-    pub mod flash;
     #[cfg(hmac_driver_supported)]
     pub mod hmac;
     #[cfg(i2s_driver_supported)]
@@ -490,7 +495,12 @@ WARNING: use --release
 "}
 
 /// Panics if esp-hal is built at `opt-level` 0 or 1, because `operation` needs `opt-level` 2 or 3.
-#[cfg(any(flash_driver_supported, soc_has_psram, cpu_retention = "software"))]
+#[cfg(any(
+    feature = "rt",
+    flash_driver_supported,
+    soc_has_psram,
+    cpu_retention = "software"
+))]
 #[inline(always)]
 #[track_caller]
 pub(crate) fn needs_optimized_build(operation: &str) {

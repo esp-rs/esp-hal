@@ -25,10 +25,7 @@ mod implementation;
 #[cfg(soc_cpu_has_branch_predictor)]
 pub(crate) mod branch_predictor;
 
-#[cfg(any(
-    all(feature = "unstable", flash_driver_supported),
-    cpu_retention = "software"
-))]
+#[cfg(any(feature = "rt", flash_driver_supported, cpu_retention = "software"))]
 pub(crate) mod cache;
 
 #[cfg(soc_has_xtal32k_pads)]
@@ -216,6 +213,9 @@ pub(crate) fn addr_in_range(addr: usize, range: Range<usize>) -> bool {
     range.contains(&addr)
 }
 
+#[cfg(feature = "rt")]
+pub(crate) mod memory_setup;
+
 // With code in PSRAM, `.init.rust` stays in flash, outside the link check on `.init`: `hal_main`
 // calls `.text` after the copy.
 #[cfg(feature = "rt")]
@@ -236,11 +236,14 @@ fn start_main() -> ! {
         fn main() -> !;
     }
 
-    #[cfg(code_in_psram)]
-    {
-        crate::psram::code_in_psram::unmap_flash();
-        // The interrupt handlers are in `.text`, so the trap vector is `_pre_init_trap` until here.
-        crate::interrupt::setup_interrupts();
+    cfg_select! {
+        code_in_psram => {
+            crate::psram::code_in_psram::unmap_flash();
+            // The interrupt handlers are in `.text`, so the trap vector is `_pre_init_trap` until
+            // here.
+            crate::interrupt::setup_interrupts();
+        }
+        _ => crate::flash::mmu::startup::start(),
     }
 
     unsafe {
@@ -387,41 +390,11 @@ unsafe extern "C" fn init_ram() {
         #[cfg(xtensa)]
         zero_bss(&raw const _rtc_slow_bss_start, &raw const _rtc_slow_bss_end);
 
-        #[cfg(xtensa)]
-        const CLEAR_PERSISTENT_MASK: u32 = {
-            // Fold `from_repr` at compile time so `-Os` / `-Oz` cannot emit a switch table in
-            // `.data` before `Reset` copies `.data`.
-            let mut mask = 0u32;
-            let mut code = 0usize;
-            while code < 32 {
-                if matches!(
-                    SocResetReason::from_repr(code),
-                    None | Some(SocResetReason::ChipPowerOn)
-                ) {
-                    mask |= 1 << code;
-                }
-                code += 1;
-            }
-            mask
-        };
-
-        let fast_start = (&raw const _rtc_fast_persistent_start).addr();
-        let fast_end = (&raw const _rtc_fast_persistent_end).addr();
-        let clear_persistent = cfg_select! {
-            riscv => {
-                fast_start < fast_end
-                    && crate::rom::rtc_get_reset_reason(0) == SocResetReason::ChipPowerOn as u32
-            }
-            xtensa => {
-                CLEAR_PERSISTENT_MASK
-                    .checked_shr(crate::rom::rtc_get_reset_reason(0))
-                    .unwrap_or(1)
-                    & 1
-                    != 0
-            }
-        };
-        if clear_persistent {
-            zero(fast_start, fast_end);
+        if crate::rom::rtc_get_reset_reason(0) == SocResetReason::ChipPowerOn as u32 {
+            zero_bss(
+                &raw const _rtc_fast_persistent_start,
+                &raw const _rtc_fast_persistent_end,
+            );
             #[cfg(xtensa)]
             zero_bss(
                 &raw const _rtc_slow_persistent_start,

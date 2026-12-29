@@ -2,6 +2,7 @@
    (`src/xtensa.rs`) has to follow them directly. */
 ENTRY(_esp_bootloader_entry)
 EXTERN(_esp_bootloader_entry)
+EXTERN(__esp_bootloader_memory_setup)
 
 /* High level exception and interrupt routines, from xtensa-lx-rt's `exception.x`. That file
    places `.vectors` without a load address in flash, so it can't be included. */
@@ -69,14 +70,13 @@ SECTIONS {
     LONG(_direct_boot_data_src) LONG(_direct_boot_data_dst) LONG(_direct_boot_data_end)
     _direct_boot_copy_table_end = ABSOLUTE(.) - IROM_BASE + DROM_BASE;
 
-    /* RTC memory keeps its contents over deep sleep, so `early_init` copies these only when the
-       chip did not wake up from it. */
-    _direct_boot_rtc_copy_table_start = ABSOLUTE(.) - IROM_BASE + DROM_BASE;
-    LONG(_direct_boot_rtc_fast_text_src) LONG(_direct_boot_rtc_fast_text_dst) LONG(_direct_boot_rtc_fast_text_end)
-    LONG(_direct_boot_rtc_fast_data_src) LONG(_direct_boot_rtc_fast_data_dst) LONG(_direct_boot_rtc_fast_data_end)
-    LONG(_direct_boot_rtc_slow_text_src) LONG(_direct_boot_rtc_slow_text_dst) LONG(_direct_boot_rtc_slow_text_end)
-    LONG(_direct_boot_rtc_slow_data_src) LONG(_direct_boot_rtc_slow_data_dst) LONG(_direct_boot_rtc_slow_data_end)
-    _direct_boot_rtc_copy_table_end = ABSOLUTE(.) - IROM_BASE + DROM_BASE;
+    /* The memory setup hook reads (flash offset, destination, byte count) at physical offsets. */
+    _direct_boot_memory_table_start = ABSOLUTE(.) - IROM_BASE;
+    LONG(LOADADDR(.rtc_fast.data)) LONG(ADDR(.rtc_fast.data)) LONG(SIZEOF(.rtc_fast.data))
+    LONG(LOADADDR(.rtc_slow.data)) LONG(ADDR(.rtc_slow.data)) LONG(SIZEOF(.rtc_slow.data))
+    LONG(LOADADDR(.rtc_fast.text)) LONG(ADDR(.rtc_fast.text)) LONG(SIZEOF(.rtc_fast.text))
+    LONG(LOADADDR(.rtc_slow.text)) LONG(ADDR(.rtc_slow.text)) LONG(SIZEOF(.rtc_slow.text))
+    _direct_boot_memory_table_end = ABSOLUTE(.) - IROM_BASE;
   } > ROTEXT
 
   /* Each Xtensa vector has a fixed 64 byte slot, see xtensa-lx-rt's `exception.x`. */
@@ -306,6 +306,8 @@ SECTIONS {
   }
 }
 
+ASSERT((_direct_boot_memory_table_end - _direct_boot_memory_table_start) % 12 == 0, "Incomplete memory copy table entry")
+
 /* `.vectors` and the RAM code up to the end of `.rwtext` are copied through their DRAM view. */
 _direct_boot_vectors_src = DROM_BASE + LOADADDR(.vectors);
 _direct_boot_vectors_dst = ADDR(.vectors) - IRAM_DRAM_OFFSET;
@@ -321,22 +323,6 @@ ERROR(esp-bootloader-direct-boot): the load addresses of the RAM code are not co
 _direct_boot_data_src = DROM_BASE + LOADADDR(.data);
 _direct_boot_data_dst = ADDR(.data);
 _direct_boot_data_end = _direct_boot_data_dst + SIZEOF(.data);
-
-_direct_boot_rtc_fast_text_src = DROM_BASE + LOADADDR(.rtc_fast.text);
-_direct_boot_rtc_fast_text_dst = ADDR(.rtc_fast.text);
-_direct_boot_rtc_fast_text_end = _direct_boot_rtc_fast_text_dst + SIZEOF(.rtc_fast.text);
-
-_direct_boot_rtc_fast_data_src = DROM_BASE + LOADADDR(.rtc_fast.data);
-_direct_boot_rtc_fast_data_dst = ADDR(.rtc_fast.data);
-_direct_boot_rtc_fast_data_end = _direct_boot_rtc_fast_data_dst + SIZEOF(.rtc_fast.data);
-
-_direct_boot_rtc_slow_text_src = DROM_BASE + LOADADDR(.rtc_slow.text);
-_direct_boot_rtc_slow_text_dst = ADDR(.rtc_slow.text);
-_direct_boot_rtc_slow_text_end = _direct_boot_rtc_slow_text_dst + SIZEOF(.rtc_slow.text);
-
-_direct_boot_rtc_slow_data_src = DROM_BASE + LOADADDR(.rtc_slow.data);
-_direct_boot_rtc_slow_data_dst = ADDR(.rtc_slow.data);
-_direct_boot_rtc_slow_data_end = _direct_boot_rtc_slow_data_dst + SIZEOF(.rtc_slow.data);
 
 ASSERT(SIZEOF(.vectors) == 0x400, "
 ERROR(esp-bootloader-direct-boot): .vectors must be exactly 0x400 bytes - a vector overflowed its 64-byte slot");

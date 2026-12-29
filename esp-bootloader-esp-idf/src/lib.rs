@@ -142,6 +142,13 @@ pub mod ota_updater;
 #[cfg(recovery_bootloader)]
 pub mod bootloader_updater;
 
+#[cfg(any(not(feature = "std"), test))]
+mod memory_setup;
+
+const IMAGE_HEADER_MAGIC: u8 = 0xE9;
+const IMAGE_HEADER_LEN: u32 = 24;
+const IMAGE_MAX_SEGMENTS: u8 = 16;
+
 // We run tests on the host which happens to be MacOS machines and mach-o
 // doesn't like `link-sections` this way
 #[cfg(not(target_os = "macos"))]
