@@ -1,8 +1,6 @@
 //! Framing for the `defmt` global logger, generic over the encoder so it can be tested on the host.
 
-use critical_section::RestoreState;
-
-use crate::{Access, ErasedWrite};
+use crate::{Access, ErasedWrite, LOCK, RestoreState};
 
 /// Marks the start of a defmt frame. It is not valid UTF-8, so espflash can tell defmt frames
 /// apart from other output on the same stream.
@@ -21,7 +19,7 @@ pub(crate) trait FrameEncoder {
 pub(crate) struct Framer<E> {
     encoder: E,
     access: Option<Access>,
-    /// Critical-section restore states: `[0]` for a normal frame, `[1]` for a frame that took over
+    /// Restore states of [`LOCK`]: `[0]` for a normal frame, `[1]` for a frame that took over
     /// an interrupted one.
     restore: [RestoreState; 2],
 }
@@ -35,15 +33,15 @@ impl<E: FrameEncoder> Framer<E> {
         }
     }
 
-    /// Enters a critical section and starts a frame.
+    /// Takes [`LOCK`] and starts a frame.
     ///
     /// # Safety
     ///
     /// Must be paired with [`Self::release`].
     pub(crate) unsafe fn acquire(&mut self) {
         // Safety: paired with the `release` in `Self::release`.
-        let restore = unsafe { critical_section::acquire() };
-        // Safety: we are in a critical section.
+        let restore = unsafe { LOCK.acquire() };
+        // Safety: we hold `LOCK`.
         let Some(access) = (unsafe { crate::acquire() }) else {
             self.restore[0] = restore;
             return;
@@ -63,7 +61,7 @@ impl<E: FrameEncoder> Framer<E> {
         self.access = Some(access);
     }
 
-    /// Ends the frame and leaves the critical section.
+    /// Ends the frame and releases [`LOCK`].
     ///
     /// # Safety
     ///
@@ -74,14 +72,14 @@ impl<E: FrameEncoder> Framer<E> {
                 let writer = writer_of(&access);
                 self.encoder.end_frame(|bytes| writer.write_bytes(bytes));
                 writer.flush_bytes();
-                // Safety: we are in the critical section of `acquire`.
+                // Safety: we have held `LOCK` since `acquire`.
                 unsafe { crate::release(&access) };
                 access.reentered as usize
             }
             None => 0,
         };
         // Safety: paired with the `acquire` in `Self::acquire`.
-        unsafe { critical_section::release(self.restore[slot]) };
+        unsafe { LOCK.release(self.restore[slot]) };
     }
 
     pub(crate) fn write(&mut self, bytes: &[u8]) {

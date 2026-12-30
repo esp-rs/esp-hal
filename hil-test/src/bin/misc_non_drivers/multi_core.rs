@@ -596,4 +596,52 @@ mod tests {
             Err(esp_hal::system::Error::CoreAlreadyRunning)
         ));
     }
+
+    #[test]
+    #[cfg(feature = "log-serial")]
+    fn log_write_does_not_block_critical_sections_of_the_other_core(p: Peripherals) {
+        static WRITING: AtomicBool = AtomicBool::new(false);
+        static ENTERED: AtomicBool = AtomicBool::new(false);
+        static ENTERED_DURING_WRITE: AtomicBool = AtomicBool::new(false);
+
+        /// Waits in the first write until the APP core was in a critical section.
+        struct WaitingWriter;
+
+        impl embedded_io::ErrorType for WaitingWriter {
+            type Error = core::convert::Infallible;
+        }
+
+        impl embedded_io::Write for WaitingWriter {
+            fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
+                if !WRITING.swap(true, Ordering::AcqRel) {
+                    let deadline = deadline(100);
+                    while !ENTERED.load(Ordering::Acquire) && Instant::now() < deadline {}
+                    ENTERED_DURING_WRITE.store(ENTERED.load(Ordering::Acquire), Ordering::Release);
+                }
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> Result<(), Self::Error> {
+                Ok(())
+            }
+        }
+
+        static mut WRITER: WaitingWriter = WaitingWriter;
+        hil_test::esp_log::init(unsafe { &mut *(&raw mut WRITER) });
+
+        let _guard = CpuControl::new(p.CPU_CTRL)
+            .start_app_core(app_core_stack(), || {
+                while !WRITING.load(Ordering::Acquire) {}
+                critical_section::with(|_| ENTERED.store(true, Ordering::Release));
+                loop {}
+            })
+            .unwrap();
+
+        defmt::error!("blocks in the writer");
+
+        // A failed assertion needs a logger that prints.
+        hil_test::init_logger!(p);
+        hil_test::assert!(WRITING.load(Ordering::Acquire));
+        hil_test::assert!(ENTERED_DURING_WRITE.load(Ordering::Acquire));
+    }
 }

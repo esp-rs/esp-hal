@@ -32,17 +32,22 @@ default-target = "riscv32imac-unknown-none-elf"
 features       = ["esp32c6", "log-04", "timestamp"]
 
 [lib]
-bench = false
-test  = true
+bench   = false
+# Doctests link the library built for the host, where esp-sync does not compile.
+doctest = false
+test    = true
 
 [dependencies]
-critical-section  = "1.2"
 document-features = "0.2"
 embedded-io       = "0.7"
 
 # Logging interfaces, they are mutually exclusive so they need to be behind separate features.
 defmt  = { version = "1.1", optional = true }
 log-04 = { package = "log", version = "0.4", optional = true }
+
+# esp-sync does not compile on the host.
+[target.'cfg(target_os = "none")'.dependencies]
+esp-sync = { version = "0.4.0", path = "../esp-sync" }
 
 [build-dependencies]
 log-04 = { package = "log", version = "0.4" }
@@ -98,36 +103,36 @@ colors = []
 timestamp = []
 
 #! ### Chip selection
-#! The `init_uart!` and `init_usb!` macros need one of the following features, which selects the
-#! default pins. The macros create esp-hal's unstable UART and USB-Serial-JTAG drivers in the
-#! application, so the application also enables esp-hal's `unstable` feature.
+#! Enable exactly one of the features below. It also selects the default pins of the `init_uart!`
+#! and `init_usb!` macros. The macros create esp-hal's unstable UART and USB-Serial-JTAG drivers in
+#! the application, so an application that uses them also enables esp-hal's `unstable` feature.
 
 ##
-esp32    = []
+esp32    = ["esp-sync/esp32"]
 ##
-esp32c2  = []
+esp32c2  = ["esp-sync/esp32c2"]
 ##
-esp32c3  = []
+esp32c3  = ["esp-sync/esp32c3"]
 ##
-esp32c5  = []
+esp32c5  = ["esp-sync/esp32c5"]
 ##
-esp32c6  = []
+esp32c6  = ["esp-sync/esp32c6"]
 ##
-esp32c61 = []
+esp32c61 = ["esp-sync/esp32c61"]
 ##
-esp32h2  = []
+esp32h2  = ["esp-sync/esp32h2"]
 ##
-esp32h21 = []
+esp32h21 = ["esp-sync/esp32h21"]
 ##
-esp32h4  = []
+esp32h4  = ["esp-sync/esp32h4"]
 ##
-esp32p4  = []
+esp32p4  = ["esp-sync/esp32p4"]
 ##
-esp32s2  = []
+esp32s2  = ["esp-sync/esp32s2"]
 ##
-esp32s3  = []
+esp32s3  = ["esp-sync/esp32s3"]
 ##
-esp32s31 = []
+esp32s31 = ["esp-sync/esp32s31"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(test)'] }

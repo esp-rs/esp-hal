@@ -12,9 +12,8 @@
 //! [`init_uart_split!`](crate::init_uart_split) and [`init_usb_split!`](crate::init_usb_split) also
 //! return the receiver of the port. The macros create the esp-hal drivers through the `esp_hal`
 //! crate of the application. If the application renames that dependency, pass the name as the
-//! second argument, for example `esp_log::init_uart!(peripherals, hal)`. The macros need the chip
-//! feature of this crate, and esp-hal's `unstable` feature, because they use the unstable UART and
-//! USB-Serial-JTAG drivers.
+//! second argument, for example `esp_log::init_uart!(peripherals, hal)`. The macros need esp-hal's
+//! `unstable` feature, because they use the unstable UART and USB-Serial-JTAG drivers.
 //!
 //! [`init`] takes any other [`embedded_io::Write`], for example a UART on other pins:
 //!
@@ -36,12 +35,20 @@
 //! `ESP_LOG=off` disables logging.
 //! [`init_with_level`] ignores `ESP_LOG` and uses a single maximum level instead.
 //!
+//! ## Locking
+//!
+//! Every write disables interrupts on the current core and holds a lock that belongs to the logger.
+//! The other core can run critical sections during a write, but waits if it logs.
+//!
+//! The writer, the timestamp function and the formatting of the logged values run with this lock
+//! held. On multi-core chips, do not log while holding a lock that one of them also takes,
+//! including a `critical_section`: the two cores can deadlock.
+//!
 //! ## Panics
 //!
-//! Every write runs in a critical section. If a panic (or another fatal exception) interrupts a
-//! write on the same core, the logger hands the writer to the panic report instead of blocking or
-//! dropping the report, and keeps accepting output afterwards. A panic on another core waits until
-//! the interrupted write finishes.
+//! If a panic (or another fatal exception) interrupts a write on the same core, the logger hands
+//! the writer to the panic report instead of blocking or dropping the report, and keeps accepting
+//! output afterwards. A panic on another core waits until the interrupted write finishes.
 //!
 //! ## Feature Flags
 #![doc = document_features::document_features!(feature_label = r#"<span class="stab portability"><code>{feature}</code></span>"#)]
@@ -49,6 +56,17 @@
 #![cfg_attr(not(test), no_std)]
 
 use core::cell::UnsafeCell;
+
+cfg_select! {
+    test => {
+        use tests::{RawMutex, RestoreState};
+    }
+    _ => {
+        use esp_sync::RawMutex;
+        #[cfg(feature = "defmt")]
+        use esp_sync::RestoreState;
+    }
+}
 
 #[cfg(feature = "defmt")]
 mod defmt;
@@ -126,8 +144,12 @@ struct State {
 
 struct GlobalState(UnsafeCell<State>);
 
-// Safety: `State` is only accessed inside a critical section.
+// Safety: `State` is only accessed with `LOCK` held.
 unsafe impl Sync for GlobalState {}
+
+/// Protects the logger state and the writer. A panic that interrupts a write takes it again on the
+/// same core, so it must be reentrant.
+static LOCK: RawMutex = RawMutex::new();
 
 static STATE: GlobalState = GlobalState(UnsafeCell::new(State {
     writer: None,
@@ -140,8 +162,8 @@ where
     W: embedded_io::Write + Send,
 {
     let writer: &'static mut dyn ErasedWrite = writer;
-    critical_section::with(|_| {
-        // Safety: we are in a critical section.
+    LOCK.lock(|| {
+        // Safety: we hold `LOCK`.
         unsafe { (*STATE.0.get()).writer = Some(writer) };
     });
 }
@@ -155,17 +177,17 @@ struct Access {
     takeover: bool,
 }
 
-/// Marks the writer as taken. Must be called in a critical section, paired with [`release`].
+/// Marks the writer as taken. Must be called with [`LOCK`] held, paired with [`release`].
 ///
-/// Interrupts are disabled in the critical section, so finding the writer already taken means a
+/// Interrupts are disabled while the lock is held, so finding the writer already taken means a
 /// panic or exception interrupted a write on this core. That write never resumes, so the writer is
 /// handed over and stays taken from then on.
 ///
 /// # Safety
 ///
-/// Must be called in a critical section that lasts until the matching [`release`].
+/// The caller must hold [`LOCK`] until the matching [`release`].
 unsafe fn acquire() -> Option<Access> {
-    // Safety: the caller holds a critical section.
+    // Safety: the caller holds `LOCK`.
     let state = unsafe { &mut *STATE.0.get() };
     let writer = state.writer?;
 
@@ -183,27 +205,27 @@ unsafe fn acquire() -> Option<Access> {
 
 /// # Safety
 ///
-/// Must be called in the critical section of the matching [`acquire`].
+/// The caller must have held [`LOCK`] since the matching [`acquire`].
 unsafe fn release(access: &Access) {
     if !access.reentered {
-        // Safety: the caller holds a critical section.
+        // Safety: the caller holds `LOCK`.
         unsafe { (*STATE.0.get()).taken = false };
     }
 }
 
-/// Runs `f` with the writer in a critical section. Does nothing before the writer is installed.
+/// Runs `f` with the writer, with [`LOCK`] held. Does nothing before the writer is installed.
 ///
 /// `f` receives `true` as its second argument when it takes over an interrupted write.
 #[cfg(any(feature = "log-04", test))]
 fn with_writer(f: impl FnOnce(&mut dyn ErasedWrite, bool)) {
-    critical_section::with(|_| {
-        // Safety: we are in a critical section.
+    LOCK.lock(|| {
+        // Safety: we hold `LOCK`.
         let Some(access) = (unsafe { acquire() }) else {
             return;
         };
-        // Safety: the writer is `'static`, and only used in the critical section.
+        // Safety: the writer is `'static`, and only used with `LOCK` held.
         f(unsafe { &mut *access.writer }, access.takeover);
-        // Safety: we are in the same critical section.
+        // Safety: we have held `LOCK` since `acquire`.
         unsafe { release(&access) };
     });
 }
@@ -227,7 +249,7 @@ pub mod __private {
         used: UnsafeCell<bool>,
     }
 
-    // Safety: `used` is only accessed in a critical section, and `value` is written once.
+    // Safety: `used` is only accessed with `LOCK` held, and `value` is written once.
     unsafe impl<T> Sync for Slot<T> {}
 
     impl<T> Slot<T> {
@@ -244,8 +266,8 @@ pub mod __private {
         where
             T: embedded_io::Write + Send,
         {
-            let used = critical_section::with(|_| {
-                // Safety: we are in a critical section.
+            let used = crate::LOCK.lock(|| {
+                // Safety: we hold `LOCK`.
                 unsafe { self.used.get().replace(true) }
             });
             assert!(!used, "the logger is already installed by this call");
