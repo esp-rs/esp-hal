@@ -123,7 +123,7 @@ embedded-io-06           = { package = "embedded-io", version = "0.6", optional 
 embedded-io-async-06     = { package = "embedded-io-async", version = "0.6", optional = true }
 embedded-io-07           = { package = "embedded-io", version = "0.7", optional = true }
 embedded-io-async-07     = { package = "embedded-io-async", version = "0.7", optional = true }
-rand_core-06             = { package = "rand_core", version = "0.6", optional = true }
+rand_core-06             = { package = "rand_core", version = "0.6.2", optional = true }
 rand_core-09             = { package = "rand_core", version = "0.9", optional = true }
 rand_core-010            = { package = "rand_core", version = "0.10", optional = true }
 ufmt-write               = { version = "0.1", optional = true }
