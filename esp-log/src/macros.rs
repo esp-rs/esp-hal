@@ -154,6 +154,8 @@ macro_rules! init_usb_split {
 /// The timestamps are in milliseconds since boot. Invoke this macro once in the application,
 /// outside of any function. Libraries must not invoke it.
 ///
+/// Without the `timestamp` feature, this macro does nothing.
+///
 /// ```rust,ignore
 /// esp_log::enable_esp_hal_timestamp!();
 /// ```
@@ -172,6 +174,14 @@ macro_rules! enable_esp_hal_timestamp {
                 .as_millis()
         }
     };
+}
+
+/// Does nothing, because the `timestamp` feature is disabled.
+#[cfg(not(feature = "timestamp"))]
+#[macro_export]
+macro_rules! enable_esp_hal_timestamp {
+    () => {};
+    ($hal:path) => {};
 }
 
 #[doc(hidden)]
