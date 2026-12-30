@@ -14,18 +14,16 @@ links         = "esp-riscv-rt"
 [package.metadata.espressif]
 # FIXME: enable doc tests by removing this once the docs are fixed up.
 skip-doctests = true
-doc-config = { features = ["rtc-ram"] }
+doc-config = { features = [] }
 requires_target = ["riscv32imc-unknown-none-elf", "riscv32imac-unknown-none-elf"]
 check-configs = [
     { features = [] },
-    { features = ["rtc-ram"] },
     { features = ["no-mie-mip"] },
-    { features = ["rtc-ram", "no-mie-mip"] },
-    { features = ["rtc-ram", "uncached-ram"] },
+    { features = ["clic-48"] },
 ]
 clippy-configs = [
-    { features = ["rtc-ram"] },
-    { features = ["rtc-ram", "uncached-ram"] },
+    { features = [] },
+    { features = ["clic-48"] },
 ]
 
 [lib]
@@ -42,10 +40,6 @@ riscv-rt          = {version = "0.16.0", features = ["pre-init", "no-exceptions"
 [features]
 ## Indicate that the device does NOT support `mie` and `mip` CSRs.
 no-mie-mip = ["riscv-rt/no-xie-xip"]
-## Indicate that the device has RTC RAM.
-rtc-ram = []
-## Indicate that the device can access internal SRAM through an L1-bypass address range.
-uncached-ram = []
 ## CLIC with 48 total interrupt lines
 clic-48 = []
 ## Save and restore floating-point registers in interrupt routines

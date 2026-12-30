@@ -349,39 +349,16 @@ fn stack_chk_panic() -> ! {
 unsafe extern "C" fn init_ram() {
     use crate::rtc_cntl::SocResetReason;
 
-    cfg_select! {
-        riscv => {
-            // Linker ranges can span multiple Rust allocations, so clear them in assembly.
-            #[unsafe(naked)]
-            #[unsafe(link_section = ".init")]
-            unsafe extern "C" fn zero(start: usize, end: usize) {
-                core::arch::naked_asm!(
-                    "
-                    bgeu a0, a1, 3f
-                2:
-                    sw   zero, 0(a0)
-                    addi a0, a0, 4
-                    bltu a0, a1, 2b
-                3:
-                    ret
-                    "
-                );
-            }
-        }
-        xtensa => {
-            unsafe extern "C" {
-                #[link_name = "_xtensa_lx_rt_zero_fill"]
-                fn zero(start: usize, end: usize);
-            }
-        }
-    }
-
     #[inline(always)]
     unsafe fn zero_bss(start: *const [u8; 0], end: *const [u8; 0]) {
         unsafe { zero(start.addr(), end.addr()) };
     }
 
     unsafe extern "C" {
+        #[cfg_attr(riscv, link_name = "_esp_riscv_rt_zero_fill")]
+        #[cfg_attr(xtensa, link_name = "_xtensa_lx_rt_zero_fill")]
+        fn zero(start: usize, end: usize);
+
         static _dram2_uninit_bss_start: [u8; 0];
         static _dram2_uninit_bss_end: [u8; 0];
         static _rtc_fast_bss_start: [u8; 0];
