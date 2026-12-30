@@ -380,6 +380,7 @@ impl<'d, Dm: DriverMode> Camera<'d, Dm> {
             w.cam_vsync_inv().bit(config.invert_vsync)
         });
 
+        // See <https://github.com/espressif/esp-idf/blob/a49e5531691ca5205c2bba87236967e0823f00cd/components/esp_hal_cam/cam_hal.c#L150-L172>.
         self.regs().cam_rgb_yuv().write(|w| unsafe {
             let Some(conversion) = config.conversion else {
                 return w.cam_conv_enable().clear_bit();
