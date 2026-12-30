@@ -801,19 +801,15 @@ mod camera_tests {
     }
 
     // 4:2:2 needs whole pixel pairs: 24 pixels of 2 bytes per line.
-    #[cfg(esp32s3)]
     const LINE_BYTES: usize = 48;
-    #[cfg(esp32s3)]
     const CONV_BYTES: usize = LINE_BYTES * 50;
 
-    #[cfg(esp32s3)]
     fn camera_config() -> cam::Config {
         cam::Config::default()
             .with_frequency(Rate::from_mhz(2))
             .with_vh_de_mode(VhdeMode::VsyncHsync)
     }
 
-    #[cfg(esp32s3)]
     fn convert(ctx: Context, conversion: cam::Conversion, pattern: [u8; 4]) -> (usize, DmaRxBuf) {
         let (mut camera, mut dpi, mut tx, rx, _) = loopback(ctx);
 
@@ -847,11 +843,9 @@ mod camera_tests {
         (received.number_of_received_bytes(), received)
     }
 
-    #[cfg(esp32s3)]
     const RED: (u16, [u8; 3]) = (0xF800, [76, 85, 255]);
 
     #[test]
-    #[cfg(esp32s3)]
     fn test_camera_converts_rgb565_to_yuv422(ctx: Context) {
         let (rgb, [y, u, v]) = RED;
         let [hi, lo] = rgb.to_be_bytes();
@@ -869,7 +863,6 @@ mod camera_tests {
     }
 
     #[test]
-    #[cfg(esp32s3)]
     fn test_camera_converts_yuv422_to_rgb565(ctx: Context) {
         let (_, [y, u, v]) = RED;
         let (len, rx) = convert(ctx, cam::Conversion::default(), [y, u, y, v]);
@@ -885,7 +878,6 @@ mod camera_tests {
     }
 
     #[test]
-    #[cfg(esp32s3)]
     fn test_camera_converts_yuv422_to_yuv420(ctx: Context) {
         let conversion = cam::Conversion::default().with_destination(cam::PixelFormat::Yuv420);
         let (len, _) = convert(ctx, conversion, [76, 85, 76, 255]);
@@ -893,7 +885,6 @@ mod camera_tests {
     }
 
     #[test]
-    #[cfg(esp32s3)]
     fn test_camera_rejects_invalid_conversion(ctx: Context) {
         let (mut camera, ..) = loopback(ctx);
         let valid = cam::Conversion::default();
