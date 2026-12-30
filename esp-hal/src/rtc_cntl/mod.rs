@@ -731,8 +731,7 @@ pub(crate) fn set_boot_time_us(boot_time_us: u64) {
 /// read is therefore a free function. A read first writes a register to make a snapshot, and then
 /// reads the snapshot from other registers. Two callers that do this at the same time can read the
 /// snapshot of the other caller, and the lock prevents that. The lock keeps interrupts disabled for
-/// the time of the snapshot, which is up to approximately 20 µs on esp32. That chip needs the
-/// update request set for one slow-clock period.
+/// the time of the snapshot, which on esp32 is up to one slow-clock period.
 #[cfg(lp_timer_driver_supported)]
 pub(crate) fn time_since_boot_raw() -> u64 {
     static SNAPSHOT: esp_sync::NonReentrantMutex<()> = esp_sync::NonReentrantMutex::new(());
@@ -743,13 +742,7 @@ pub(crate) fn time_since_boot_raw() -> u64 {
         // Load counter value
         cfg_select! {
             any(esp32, esp32s2, esp32s3, esp32c2, esp32c3) => {
-                // Keep update high for at least one RTC slowclk period, assumes 150k RTC_SLOWCLK
-                // Without this, this function may return a stale value
-                const UPDATE_COUNT: usize = if cfg!(esp32) { 20 } else { 10 };
-                for _ in 0..UPDATE_COUNT {
-                    rtc.time_update().write(|w| w.time_update().set_bit());
-                    crate::rom::ets_delay_us(1);
-                }
+                rtc.time_update().write(|w| w.time_update().set_bit());
             }
             _ => {
                 rtc.update().write(|w| w.main_timer_update().set_bit());
@@ -759,6 +752,7 @@ pub(crate) fn time_since_boot_raw() -> u64 {
         // Read counter value
         cfg_select! {
             esp32 => {
+                // The snapshot registers hold the previous value until `time_valid` sets.
                 while rtc.time_update().read().time_valid().bit_is_clear() {
                     // Might take 1 RTC slowclk period, don't flood RTC bus
                     crate::rom::ets_delay_us(1);
