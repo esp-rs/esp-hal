@@ -315,6 +315,26 @@ fn all_entries() -> Range<u32> {
     }
 }
 
+const fn field_width<REG, const WI: u8, FI, Safety>(
+    _: fn(&mut REG::W) -> crate::pac::generic::FieldWriter<'_, REG, WI, FI, Safety>,
+) -> u32
+where
+    REG: crate::pac::generic::RegisterSpec,
+    FI: crate::pac::generic::FieldSpec,
+{
+    WI as u32
+}
+
+/// Maximum flash byte range addressable through the flash MMU at the current
+/// page size.
+pub(super) fn max_flash_size() -> usize {
+    let paddr_bits = cfg_select! {
+        not(soc_has_mmu_table) => field_width(crate::pac::spi0::mmu_item_content::W::paddr),
+        _ => field_width(crate::pac::mmu_table::entry::W::paddr),
+    };
+    (1usize << paddr_bits).saturating_mul(mmu_page_size() as usize)
+}
+
 #[inline(always)]
 pub(crate) fn mmu_page_size() -> u32 {
     cfg_select! {
