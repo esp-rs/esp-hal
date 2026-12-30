@@ -221,24 +221,17 @@ pub(crate) fn addr_in_range(addr: usize, range: Range<usize>) -> bool {
 #[cfg(feature = "rt")]
 #[unsafe(export_name = "hal_main")]
 #[cfg_attr(riscv, unsafe(link_section = ".init.rust"))]
-fn hal_main(#[cfg(riscv)] a0: usize, #[cfg(riscv)] a1: usize, #[cfg(riscv)] a2: usize) -> ! {
+fn hal_main(#[cfg(riscv)] _a0: usize, #[cfg(riscv)] _a1: usize, #[cfg(riscv)] _a2: usize) -> ! {
     #[cfg(code_in_psram)]
     crate::psram::code_in_psram::start();
-    start_main(
-        #[cfg(riscv)]
-        a0,
-        #[cfg(riscv)]
-        a1,
-        #[cfg(riscv)]
-        a2,
-    )
+    start_main()
 }
 
 /// The rest of `hal_main`. With code in PSRAM, it is the first function that runs from PSRAM.
 #[cfg(feature = "rt")]
 #[cfg_attr(code_in_psram, inline(never))]
 #[cfg_attr(not(code_in_psram), inline(always))]
-fn start_main(#[cfg(riscv)] a0: usize, #[cfg(riscv)] a1: usize, #[cfg(riscv)] a2: usize) -> ! {
+fn start_main() -> ! {
     #[cfg(code_in_psram)]
     {
         crate::psram::code_in_psram::unmap_flash();
@@ -251,18 +244,16 @@ fn start_main(#[cfg(riscv)] a0: usize, #[cfg(riscv)] a1: usize, #[cfg(riscv)] a2
     cfg_select! {
         riscv => {
             unsafe extern "Rust" {
-                // This symbol will be provided by the user via `#[entry]`
-                fn main(a0: usize, a1: usize, a2: usize) -> !;
+                fn main() -> !;
             }
-            unsafe { main(a0, a1, a2) }
         }
         xtensa => {
             unsafe extern "C" {
                 fn main() -> !;
             }
-            unsafe { main() }
         }
     }
+    unsafe { main() }
 }
 
 #[cfg(feature = "rt")]

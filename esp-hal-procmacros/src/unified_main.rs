@@ -49,10 +49,12 @@ pub fn main(args: TokenStream, item: TokenStream) -> TokenStream {
         },
     }
 
-    // ---- async-specific check ----
+    // ---- argument count check ----
 
     if f.sig.asyncness.is_some() && f.sig.inputs.len() != 1 {
         ctxt.error_spanned_by(&f.sig, "main function must have 1 argument: the spawner.");
+    } else if f.sig.asyncness.is_none() && !f.sig.inputs.is_empty() {
+        ctxt.error_spanned_by(&f.sig, "main function must not have arguments");
     }
 
     if let Err(errors) = ctxt.check() {
@@ -299,13 +301,29 @@ mod tests {
     fn test_blocking_fn_routes_to_entry() {
         let result = main(
             quote::quote! {}.into(),
-            quote::quote! { fn foo(spawner: Spawner) {} }.into(),
+            quote::quote! { fn foo() -> ! {} }.into(),
         );
 
         // non-async → blocking generator → wraps with __entry
         assert!(
             result.to_string().contains("__entry"),
             "expected __entry in:\n{result}"
+        );
+    }
+
+    #[test]
+    fn test_blocking_rejects_fn_args() {
+        let result = main(
+            quote::quote! {}.into(),
+            quote::quote! { fn main(a0: usize) -> ! { loop {} } }.into(),
+        );
+
+        assert_eq!(
+            result.to_string(),
+            quote::quote! {
+                ::core::compile_error! { "main function must not have arguments" }
+            }
+            .to_string()
         );
     }
 
