@@ -1,5 +1,5 @@
 PROVIDE(__pre_init = no_init_hook);
-/* Both ESP bootloaders load .data before Reset. */
+/* Both bootloader support crates have .data in RAM before Reset. */
 PROVIDE(__sdata = 0);
 PROVIDE(__edata = 0);
 PROVIDE(__sidata = 0);

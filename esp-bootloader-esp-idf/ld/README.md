@@ -63,8 +63,8 @@ A bootloader support crate provides `linkall.x`, which must:
   own entry stub instead: it runs without a stack, copies the RAM sections from flash and then
   jumps to `_start` / `Reset`. On Xtensa `Reset` lives in `.rwtext`, so the copy must happen first.
 - If the runtime must copy `.data`, set `__sidata` to the source address and `__sdata` and
-  `__edata` to the destination bounds. If the bootloader loads `.data`, set all three to zero.
-  On Xtensa, `hal-defaults.x` supplies these zeros by default.
+  `__edata` to the destination bounds. If `.data` is already in RAM when the runtime starts, set
+  all three to zero. On Xtensa, `hal-defaults.x` supplies these zeros by default.
 - Define the symbols esp-hal and the runtime crates read: `_stack_start`, `_stack_start_cpu0`,
   `_stack_end`, `_stack_end_cpu0`, `_trap_section_origin`, `_rwtext_start`, `_rwtext_end`,
   `_rwtext_len`, `_data_start`, `_data_end`, `_bss_start`, `_bss_end`, `_noinit_end`,
