@@ -813,7 +813,6 @@ mod camera_tests {
             .with_vh_de_mode(VhdeMode::VsyncHsync)
     }
 
-    /// Sends a frame filled with `pattern` and returns what the converter wrote.
     #[cfg(esp32s3)]
     fn convert(ctx: Context, conversion: cam::Conversion, pattern: [u8; 4]) -> (usize, DmaRxBuf) {
         let (mut camera, mut dpi, mut tx, rx, _) = loopback(ctx);
@@ -848,7 +847,6 @@ mod camera_tests {
         (received.number_of_received_bytes(), received)
     }
 
-    // Red in full range BT.601: RGB565 and the matching Y, U, V.
     #[cfg(esp32s3)]
     const RED: (u16, [u8; 3]) = (0xF800, [76, 85, 255]);
 
