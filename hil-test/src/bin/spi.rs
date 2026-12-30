@@ -1491,7 +1491,7 @@ mod tests {
         check_typical_values(&mut ctx, xtal_clock_source());
         #[cfg(esp32c2)]
         check_typical_values(&mut ctx, ClockSource::Pll40m);
-        #[cfg(any(esp32h2, esp32h4))]
+        #[cfg(any(esp32h2, esp32h21, esp32h4))]
         check_typical_values(&mut ctx, ClockSource::PllF48m);
         #[cfg(esp32c3)]
         check_typical_values(&mut ctx, ClockSource::Pll80m);
@@ -3797,7 +3797,7 @@ mod stable {
     fn max_output_frequency_is_attainable_by_default(mut ctx: Context) {
         let max_mhz = cfg_select! {
             any(esp32, esp32c2) => 40,
-            any(esp32h2, esp32h4) => 48, // and H21
+            any(esp32h2, esp32h21, esp32h4) => 48,
             any(
                 esp32c3, esp32c5, esp32c6, esp32c61, esp32p4, esp32s2, esp32s3, esp32s31
             ) => 80,

@@ -94,7 +94,7 @@ peripherals = [
     { name = "ETM", pac = "SOC_ETM" },
     { name = "SPI0" },
     { name = "SPI1" },
-    { name = "SPI2", interrupts = { peri = "GPSPI2" } },
+    { name = "SPI2", interrupts = { peri = "GPSPI2" }, stable = true, clock_group = "SPI" },
     { name = "SYSTEM", pac = "PCR" },
     { name = "SYSTIMER" },
     { name = "TEE" },
@@ -179,7 +179,7 @@ has_sp_monitor = true
 has_region_monitor = true
 
 [device.dma]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6754 }
 gdma_version = 1
 separate_in_out_interrupts = true
 engines = [
@@ -187,7 +187,8 @@ engines = [
         name = "AHB_GDMA",
         internal_ram_burst_sizes = [0, 4],
         max_priority = 5,
-        drivers = ["aes", "sha", "spi_master", "spi_slave", "uhci", "i2s", "parl_io"],
+        # Mux IDs below include later peripherals; only list HAL drivers that are enabled.
+        drivers = ["spi_master", "spi_slave"],
         peripheral_instances = [
             { name = "SPI2",       dma_id = 0 },
             { name = "UHCI0",      dma_id = 2 },
@@ -299,7 +300,7 @@ support_status = "not_supported"
 [device.spi_master]
 version = 3
 fifo_size = 64
-support_status = "not_supported"
+support_status = { status = "supported", issue = 6776 }
 has_app_interrupts = true
 has_dma_segmented_transfer = true
 instances = [
@@ -313,7 +314,7 @@ instances = [
 ]
 
 [device.spi_slave]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 1437 }
 instances = [
     {
         name = "spi2",

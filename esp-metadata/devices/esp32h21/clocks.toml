@@ -93,6 +93,13 @@ system_clocks = { clock_tree = [
             { name = "RC_FAST", outputs = "RC_FAST_CLK" },
         ], div_num = "0 .. 0x100" } },
     ] },
+    { group = "SPI", clocks = [
+        { name = "FUNCTION_CLOCK", type = "mux", wake_locking = true, variants = [
+            { name = "XTAL",     outputs = "XTAL_CLK" },
+            { name = "PLL_F48M", outputs = "PLL_F48M_CLK", default = true },
+            { name = "RC_FAST",  outputs = "RC_FAST_CLK" },
+        ] },
+    ] },
 ], update_groups = [
     { name = "BUS_CLOCK_UPDATE", nodes = ["HP_ROOT_CLK", "CPU_CLK", "AHB_CLK", "APB_CLK"] },
 ] }
@@ -118,5 +125,8 @@ peripheral_clocks = { templates = [
     { name = "Timg1", template_params = { conf_register = "timergroup(1).conf", clk_en_field = "clk_en", rst_field = "rst_en" } },
     { name = "Systimer", keep_enabled = true },
     { name = "UsbDevice", keep_enabled = "keep_usb_serial_jtag_enabled" },
+    { name = "AhbGdma", template_params = { peripheral = "gdma" } },
+    # Closing the SPI2 bus clock also stops USB Serial/JTAG on ESP32-H21.
+    { name = "Spi2", keep_enabled = "keep_usb_serial_jtag_enabled" },
     { name = "Trace0", template_params = { peripheral = "trace" } },
 ] }
