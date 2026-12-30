@@ -219,26 +219,26 @@ pub(crate) fn addr_in_range(addr: usize, range: Range<usize>) -> bool {
 // With code in PSRAM, `.init.rust` stays in flash, outside the link check on `.init`: `hal_main`
 // calls `.text` after the copy.
 #[cfg(feature = "rt")]
-#[cfg(riscv)]
 #[unsafe(export_name = "hal_main")]
-#[unsafe(link_section = ".init.rust")]
-fn hal_main(a0: usize, a1: usize, a2: usize) -> ! {
+#[cfg_attr(riscv, unsafe(link_section = ".init.rust"))]
+fn hal_main(#[cfg(riscv)] a0: usize, #[cfg(riscv)] a1: usize, #[cfg(riscv)] a2: usize) -> ! {
     #[cfg(code_in_psram)]
     crate::psram::code_in_psram::start();
-    start_main(a0, a1, a2)
+    start_main(
+        #[cfg(riscv)]
+        a0,
+        #[cfg(riscv)]
+        a1,
+        #[cfg(riscv)]
+        a2,
+    )
 }
 
 /// The rest of `hal_main`. With code in PSRAM, it is the first function that runs from PSRAM.
 #[cfg(feature = "rt")]
-#[cfg(riscv)]
 #[cfg_attr(code_in_psram, inline(never))]
 #[cfg_attr(not(code_in_psram), inline(always))]
-fn start_main(a0: usize, a1: usize, a2: usize) -> ! {
-    unsafe extern "Rust" {
-        // This symbol will be provided by the user via `#[entry]`
-        fn main(a0: usize, a1: usize, a2: usize) -> !;
-    }
-
+fn start_main(#[cfg(riscv)] a0: usize, #[cfg(riscv)] a1: usize, #[cfg(riscv)] a2: usize) -> ! {
     #[cfg(code_in_psram)]
     {
         crate::psram::code_in_psram::unmap_flash();
@@ -246,9 +246,22 @@ fn start_main(a0: usize, a1: usize, a2: usize) -> ! {
         crate::interrupt::setup_interrupts();
     }
 
-    unsafe {
-        __esp_bootloader_init();
-        main(a0, a1, a2);
+    unsafe { __esp_bootloader_init() };
+
+    cfg_select! {
+        riscv => {
+            unsafe extern "Rust" {
+                // This symbol will be provided by the user via `#[entry]`
+                fn main(a0: usize, a1: usize, a2: usize) -> !;
+            }
+            unsafe { main(a0, a1, a2) }
+        }
+        xtensa => {
+            unsafe extern "C" {
+                fn main() -> !;
+            }
+            unsafe { main() }
+        }
     }
 }
 
@@ -265,19 +278,6 @@ unsafe extern "C" {
 #[cfg(feature = "rt")]
 #[unsafe(export_name = "__esp_bootloader_default_init")]
 extern "C" fn esp_bootloader_default_init() {}
-
-#[cfg(all(xtensa, feature = "rt"))]
-#[unsafe(export_name = "hal_main")]
-unsafe extern "C" fn xtensa_hal_main() -> ! {
-    unsafe extern "C" {
-        fn main() -> !;
-    }
-
-    unsafe {
-        __esp_bootloader_init();
-        main();
-    }
-}
 
 #[cfg(feature = "rt")]
 const STACK_GUARD_VALUE: u32 = esp_config::esp_config_int!(u32, "ESP_HAL_CONFIG_STACK_GUARD_VALUE");

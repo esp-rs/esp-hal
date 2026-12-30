@@ -427,12 +427,6 @@ pub(crate) mod rt {
     use super::*;
     use crate::{interrupt::InterruptStatus, system::Cpu};
 
-    #[doc(hidden)]
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn _setup_interrupts() {
-        crate::interrupt::setup_interrupts();
-    }
-
     #[cfg_attr(place_switch_tables_in_ram, ram)]
     pub(crate) static CPU_INTERRUPT_INTERNAL: u32 = 0b_0010_0000_0000_0001_1000_1000_1100_0000;
     #[cfg_attr(place_switch_tables_in_ram, ram)]

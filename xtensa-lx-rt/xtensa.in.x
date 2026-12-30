@@ -13,8 +13,8 @@ PROVIDE(__sidata = _sidata);
 PROVIDE(__sbss = _bss_start);
 PROVIDE(__ebss = _bss_end);
 PROVIDE(__post_init = no_init_hook);
-PROVIDE(_setup_interrupts = no_init_hook);
-PROVIDE(hal_main = main);
+PROVIDE(_setup_interrupts = _default_setup_interrupts);
+PROVIDE(hal_main = _default_hal_main);
 
 INCLUDE exception.x
 

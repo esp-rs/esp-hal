@@ -19,11 +19,40 @@ pub mod interrupt;
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn no_init_hook() {}
 
+#[doc(hidden)]
+#[unsafe(export_name = "_start_rust")]
+pub unsafe extern "C" fn start_rust() -> ! {
+    unsafe extern "C" {
+        fn __post_init();
+    }
+    unsafe extern "Rust" {
+        fn _setup_interrupts();
+        fn hal_main() -> !;
+    }
+
+    unsafe {
+        __post_init();
+        _setup_interrupts();
+        hal_main();
+    }
+}
+
+#[doc(hidden)]
+#[unsafe(export_name = "_default_setup_interrupts")]
+pub unsafe fn default_setup_interrupts() {}
+
+#[doc(hidden)]
+#[unsafe(export_name = "_default_hal_main")]
+pub unsafe fn default_hal_main() -> ! {
+    unsafe extern "C" {
+        fn main() -> !;
+    }
+
+    unsafe { main() }
+}
+
 unsafe extern "C" {
     fn __pre_init();
-    fn __post_init();
-    fn _setup_interrupts();
-    fn hal_main() -> !;
 
     static __sbss: u32;
     static __ebss: u32;
@@ -49,9 +78,7 @@ global_asm!(
 
     .section .rwtext,\"ax\",@progbits
     .literal sym__pre_init, {__pre_init}
-    .literal sym__post_init, {__post_init}
-    .literal sym_setup_interrupts, {_setup_interrupts}
-    .literal sym_hal_main, {hal_main}
+    .literal sym_start_rust, {_start_rust}
 
     .literal sym_stack_start_cpu0, {_stack_start_cpu0}
 
@@ -63,7 +90,7 @@ global_asm!(
     .literal sym_sidata, {__sidata}
 ",
     __pre_init = sym __pre_init,
-    __post_init = sym __post_init,
+    _start_rust = sym start_rust,
 
     _stack_start_cpu0 = sym _stack_start_cpu0,
 
@@ -74,8 +101,6 @@ global_asm!(
     __sidata = sym __sidata,
 
     _init_start = sym _init_start,
-    _setup_interrupts = sym _setup_interrupts,
-    hal_main = sym hal_main,
 );
 
 // `Reset` must be a single item: rustc does not emit separate `global_asm!` items in source
@@ -175,13 +200,7 @@ Reset:
     l32r   a2, sym_init_start // vector table address
     wsr.vecbase a2
 
-    l32r   a2, sym__post_init
-    callx4 a2
-
-    l32r   a2, sym_setup_interrupts
-    callx4 a2
-
-    l32r   a2, sym_hal_main
+    l32r   a2, sym_start_rust
     callx4 a2
     ",
 );

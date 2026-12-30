@@ -639,21 +639,6 @@ pub(crate) mod rt {
         }
     }
 
-    #[doc(hidden)]
-    #[unsafe(no_mangle)]
-    #[unsafe(link_section = ".init")]
-    unsafe fn _setup_interrupts() {
-        crate::soc::riscv_preinit();
-        // With code in PSRAM, `hal_main` sets up the interrupts, after the copy.
-        #[cfg(not(code_in_psram))]
-        crate::interrupt::setup_interrupts();
-
-        #[cfg(interrupt_controller = "plic")]
-        unsafe {
-            core::arch::asm!("csrw mie, {0}", in(reg) u32::MAX);
-        }
-    }
-
     #[unsafe(no_mangle)]
     #[crate::ram]
     unsafe fn handle_interrupts(cpu_intr: CpuInterrupt) {

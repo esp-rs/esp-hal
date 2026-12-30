@@ -17,8 +17,9 @@ Minimal runtime/startup for Xtensa LX processors. This crate currently supports 
 ## Startup
 
 `Reset` calls `__pre_init`, copies `.data`, clears `.bss`, sets up timers and
-vectors, then calls `__post_init`, `_setup_interrupts` and `hal_main`.
-`link.x` defaults `_setup_interrupts` to `no_init_hook` and `hal_main` to `main`.
+vectors, and jumps to `_start_rust`, which calls `__post_init`,
+`_setup_interrupts` and `hal_main`. `link.x` defaults `_setup_interrupts` to a
+no-op and `hal_main` to `main`.
 
 ## I get linker errors when I build for debug
 
