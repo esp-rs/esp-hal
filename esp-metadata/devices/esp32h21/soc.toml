@@ -230,7 +230,7 @@ has_memory_clock_gate = true
 supports_enhanced_security = true
 
 [device.gpio]
-support_status = { status = "partial", issue = 6758 }
+support_status = { status = "supported", issue = 6758 }
 # {include gpio.toml}
 
 [device.dedicated_gpio]
@@ -433,7 +433,7 @@ support_status = "not_supported"
 channel_count = 50
 
 [device.io_mux]
-support_status = "not_supported"
+support_status = { status = "partial", issue = 6758 }
 
 [device.temp_sensor]
 support_status = "not_supported"
