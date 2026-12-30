@@ -316,7 +316,6 @@ fn run_loop(executor: &'static raw::Executor, flags: &ThreadFlag, mut hooks: imp
 }
 
 /// The payload of a thread that [`ThreadSpawner::spawn_executor`] starts.
-//
 // `Executor::run` creates its `raw::Executor` on the running thread, so a caller that needs the
 // spawner would have to wait until the scheduler runs that thread. Instead, the caller creates the
 // flag and the executor in the payload before the thread starts, and gets the spawner at once.
