@@ -27,6 +27,9 @@ mod tests {
         ShortAddress,
     };
 
+    /// A channel on which the peer does not transmit.
+    const OTHER_CHANNEL: u8 = 20;
+
     #[init]
     fn init() -> Peripherals {
         crate::init_heap();
@@ -275,6 +278,81 @@ mod tests {
             echoed,
             "did not receive an echoed frame after start_receive"
         );
+    }
+
+    /// Transmits a frame that requests no ACK, and returns as soon as it is sent.
+    fn transmit_and_wait(ieee802154: &mut Ieee802154<'_>, seq: u8) {
+        ieee802154.set_tx_done_callback_fn(on_tx_done);
+        TX_DONE.store(false, Ordering::Relaxed);
+        ieee802154.transmit(&data_frame(seq, false), false).ok();
+
+        let deadline = Instant::now() + Duration::from_millis(50);
+        while !TX_DONE.load(Ordering::Relaxed) && Instant::now() < deadline {}
+        assert!(
+            TX_DONE.load(Ordering::Relaxed),
+            "the transmission did not complete"
+        );
+    }
+
+    /// `start_receive` applies a new channel to a radio that already receives. The DUT leaves the
+    /// peer's channel before the echo of its frame arrives, so it must not receive the echo.
+    #[test]
+    async fn start_receive_applies_channel_change(p: Peripherals) {
+        hil_test::init_logger!(p);
+        let mut ieee802154 = start_radio(p.TIMG0, p.IEEE802154);
+
+        for seq in 0..5u8 {
+            // `rx_when_idle` turns the receiver back on after the transmission.
+            transmit_and_wait(&mut ieee802154, seq);
+            ieee802154.set_config(Config {
+                channel: OTHER_CHANNEL,
+                ..dut_config()
+            });
+            ieee802154.start_receive();
+
+            Timer::after(Duration::from_millis(200)).await;
+            assert!(
+                !received_echo(&mut ieee802154),
+                "received a frame on the previous channel"
+            );
+
+            ieee802154.set_config(dut_config());
+            ieee802154.start_receive();
+        }
+
+        // Leave the peer's channel and come back before the echo arrives. Only `start_receive` can
+        // turn the receiver on again here, as nothing is transmitted after it.
+        let mut echoed = false;
+        for seq in 0..30u8 {
+            transmit_and_wait(&mut ieee802154, seq);
+            ieee802154.set_config(Config {
+                channel: OTHER_CHANNEL,
+                ..dut_config()
+            });
+            ieee802154.start_receive();
+            ieee802154.set_config(dut_config());
+            ieee802154.start_receive();
+
+            Timer::after(Duration::from_millis(200)).await;
+            if received_echo(&mut ieee802154) {
+                echoed = true;
+                break;
+            }
+        }
+        assert!(
+            echoed,
+            "did not receive an echoed frame after changing the channel back"
+        );
+    }
+
+    /// Empties the receive queue, and returns whether it contained an echo of `PAYLOAD`. Other
+    /// networks can send broadcast frames on the channels of the test, so those do not count.
+    fn received_echo(ieee802154: &mut Ieee802154<'_>) -> bool {
+        core::iter::from_fn(|| ieee802154.received())
+            .flatten()
+            .fold(false, |echoed, received| {
+                echoed | (received.frame.payload.as_slice() == PAYLOAD)
+            })
     }
 
     /// `sleep` stops a transmission that is in progress, as the ESP-IDF driver does: it fails.
