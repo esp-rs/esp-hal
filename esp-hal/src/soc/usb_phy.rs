@@ -66,10 +66,28 @@ fn phy_swapped() -> bool {
     }
 }
 
+// Derive USB PHY pad groups from GPIO analog functions rather than `[device.usb_serial_jtag]`
+// cfgs so `release_pad` still disconnects USB Serial/JTAG when GPIO is supported before USJ.
+fn has_pads(target: PhyPads) -> bool {
+    for_each_analog_function! {
+        (USJ_DP, $_gpio:ident) => {
+            if target == PhyPads::Usj {
+                return true;
+            }
+        };
+        (USB_FS_DP, $_gpio:ident) => {
+            if target == PhyPads::UsbFs {
+                return true;
+            }
+        };
+    }
+    false
+}
+
 /// Returns the pads that the USB Serial/JTAG controller drives, or `None` if it uses a PHY with
 /// unknown pads, for example an external PHY.
 pub(crate) fn usj_pads() -> Option<PhyPads> {
-    let default = if cfg!(usb_serial_jtag_phy_pads_usj) {
+    let default = if has_pads(PhyPads::Usj) {
         PhyPads::Usj
     } else {
         PhyPads::UsbFs
@@ -77,11 +95,8 @@ pub(crate) fn usj_pads() -> Option<PhyPads> {
     if !phy_swapped() {
         return Some(default);
     }
-    // The other PHY has known pads only if the metadata lists two pad groups.
-    if cfg!(all(
-        usb_serial_jtag_phy_pads_usj,
-        usb_serial_jtag_phy_pads_usb_fs
-    )) {
+    // The other PHY has known pads only if the chip has both pad groups.
+    if has_pads(PhyPads::Usj) && has_pads(PhyPads::UsbFs) {
         Some(PhyPads::UsbFs)
     } else {
         None
