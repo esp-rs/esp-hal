@@ -26,6 +26,68 @@ pub mod cam;
 pub mod lcd;
 pub(crate) mod ll;
 
+/// Pixel format of the converter's input or output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum PixelFormat {
+    /// RGB565, high byte first on an 8-bit bus.
+    Rgb565,
+    /// YUV 4:2:2
+    Yuv422,
+    /// YUV 4:2:0, only supported as a destination.
+    Yuv420,
+}
+
+/// YUV conversion standard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ColorStandard {
+    /// ITU-R BT.601
+    #[default]
+    Bt601,
+    /// ITU-R BT.709
+    Bt709,
+}
+
+/// Color range.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ColorRange {
+    /// Limited range.
+    Limited,
+    /// Full range.
+    #[default]
+    Full,
+}
+
+/// Hardware pixel format conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, procmacros::BuilderLite)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Conversion {
+    /// The input format.
+    source: PixelFormat,
+    /// The output format.
+    destination: PixelFormat,
+    /// The YUV conversion standard.
+    standard: ColorStandard,
+    /// The color range of the input data.
+    source_range: ColorRange,
+    /// The color range of the output data.
+    destination_range: ColorRange,
+}
+
+impl Default for Conversion {
+    fn default() -> Self {
+        Self {
+            source: PixelFormat::Yuv422,
+            destination: PixelFormat::Rgb565,
+            standard: Default::default(),
+            source_range: Default::default(),
+            destination_range: Default::default(),
+        }
+    }
+}
+
 /// DMA TX channel trait for LCD (I8080, DPI) peripherals.
 ///
 /// Implemented for every TX-capable channel type that can serve the LCD module.

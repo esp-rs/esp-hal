@@ -20,7 +20,9 @@ use esp_hal::{
     dma_loop_buffer, dma_rx_buffer, dma_tx_buffer,
     gpio::Level,
     lcd_cam::{
+        Conversion,
         LcdCam,
+        PixelFormat,
         cam::{self, Camera, VhdeMode},
         lcd::{
             ClockMode, Phase, Polarity,
@@ -810,7 +812,7 @@ mod camera_tests {
             .with_vh_de_mode(VhdeMode::VsyncHsync)
     }
 
-    fn convert(ctx: Context, conversion: cam::Conversion, pattern: [u8; 4]) -> (usize, DmaRxBuf) {
+    fn convert(ctx: Context, conversion: Conversion, pattern: [u8; 4]) -> (usize, DmaRxBuf) {
         let (mut camera, mut dpi, mut tx, rx, _) = loopback(ctx);
 
         camera
@@ -849,9 +851,9 @@ mod camera_tests {
     fn test_camera_converts_rgb565_to_yuv422(ctx: Context) {
         let (rgb, [y, u, v]) = RED;
         let [hi, lo] = rgb.to_be_bytes();
-        let conversion = cam::Conversion::default()
-            .with_source(cam::PixelFormat::Rgb565)
-            .with_destination(cam::PixelFormat::Yuv422);
+        let conversion = Conversion::default()
+            .with_source(PixelFormat::Rgb565)
+            .with_destination(PixelFormat::Yuv422);
 
         let (len, rx) = convert(ctx, conversion, [hi, lo, hi, lo]);
         hil_test::assert_eq!(len, CONV_BYTES);
@@ -865,7 +867,7 @@ mod camera_tests {
     #[test]
     fn test_camera_converts_yuv422_to_rgb565(ctx: Context) {
         let (_, [y, u, v]) = RED;
-        let (len, rx) = convert(ctx, cam::Conversion::default(), [y, u, y, v]);
+        let (len, rx) = convert(ctx, Conversion::default(), [y, u, y, v]);
         hil_test::assert_eq!(len, CONV_BYTES);
 
         let got = &rx.as_slice()[LINE_BYTES * 10..][..2];
@@ -879,7 +881,7 @@ mod camera_tests {
 
     #[test]
     fn test_camera_converts_yuv422_to_yuv420(ctx: Context) {
-        let conversion = cam::Conversion::default().with_destination(cam::PixelFormat::Yuv420);
+        let conversion = Conversion::default().with_destination(PixelFormat::Yuv420);
         let (len, _) = convert(ctx, conversion, [76, 85, 76, 255]);
         hil_test::assert_eq!(len, CONV_BYTES * 3 / 4);
     }
@@ -887,9 +889,9 @@ mod camera_tests {
     #[test]
     fn test_camera_rejects_invalid_conversion(ctx: Context) {
         let (mut camera, ..) = loopback(ctx);
-        let valid = cam::Conversion::default();
-        let same = valid.with_destination(cam::PixelFormat::Yuv422);
-        let from_420 = valid.with_source(cam::PixelFormat::Yuv420);
+        let valid = Conversion::default();
+        let same = valid.with_destination(PixelFormat::Yuv422);
+        let from_420 = valid.with_source(PixelFormat::Yuv420);
 
         for config in [
             camera_config().with_conversion(same),
