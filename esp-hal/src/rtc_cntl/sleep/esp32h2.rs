@@ -1,6 +1,7 @@
 use core::ops::Not;
 
 use crate::{
+    efuse,
     peripherals::{LP_AON, PMU},
     rtc_cntl::{
         Rtc,
@@ -18,13 +19,16 @@ use crate::{
 
 /// Configuration for controlling the behavior during sleep modes.
 #[derive(Clone, Copy)]
-// Note: from all the fields defined in ESP-IDF's `pmu_sleep_analog_config_t`
-// the only one documented in Hardware Technical Reference Manual is `hp_sys.analog.xpd`
-// (corresponds to `PMU_HP_ACTIVE_HP_REGULATOR_XPD` in the Manual). Therefore only this
-// field is stored as bool without any nested structures.
+// pmu_sleep_analog_config_t
 pub struct AnalogSleepConfig {
-    /// High-power system configuration.
+    /// Whether the high-power regulator stays on.
     pub regulator_xpd: bool,
+    /// Whether the supply of the radio transceiver stays on.
+    pub trx_xpd: bool,
+    /// Whether the sleep supplies of the high-power memory and logic stay on.
+    pub slp_xpd: bool,
+    /// Voltage level of the low-power regulator.
+    pub lp_dbias: u8,
 }
 
 impl AnalogSleepConfig {
@@ -32,22 +36,35 @@ impl AnalogSleepConfig {
         Self {
             // PMU_SLEEP_ANALOG_DSLP_CONFIG_DEFAULT
             regulator_xpd: false,
+            trx_xpd: false,
+            slp_xpd: false,
+            lp_dbias: efuse::deep_sleep_lp_dbias(),
         }
     }
 
     fn defaults_light_sleep() -> Self {
+        // The PMU keeps the deep sleep values after the wakeup. These are the reset values.
         Self {
-            // PMU_SLEEP_ANALOG_LSLP_CONFIG_DEFAULT
             regulator_xpd: true,
+            trx_xpd: true,
+            slp_xpd: true,
+            lp_dbias: 17,
         }
     }
 
     fn apply(&self) {
-        // based on pmu_sleep_analog_init, with undocumented registers omitted
+        // pmu_sleep_analog_init
+        PMU::regs()
+            .hp_sleep_bias()
+            .modify(|_, w| w.hp_sleep_xpd_trx().bit(self.trx_xpd));
         PMU::regs().hp_sleep_hp_regulator0().modify(|_, w| {
-            w.hp_sleep_hp_regulator_xpd() // pmu_ll_hp_set_regulator_xpd
-                .bit(self.regulator_xpd)
+            w.hp_sleep_hp_regulator_xpd().bit(self.regulator_xpd);
+            w.hp_sleep_hp_regulator_slp_mem_xpd().bit(self.slp_xpd);
+            w.hp_sleep_hp_regulator_slp_logic_xpd().bit(self.slp_xpd)
         });
+        PMU::regs()
+            .lp_sleep_lp_regulator0()
+            .modify(|_, w| unsafe { w.lp_sleep_lp_regulator_dbias().bits(self.lp_dbias) });
     }
 }
 
