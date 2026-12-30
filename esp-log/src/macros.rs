@@ -1,4 +1,4 @@
-//! Macros that install the logger on UART0 or USB-Serial-JTAG with the default pins of the chip.
+//! Macros that connect the logger to the esp-hal of the application.
 
 /// Installs the logger on UART0, on the default TX pin of the chip.
 ///
@@ -27,7 +27,7 @@
 /// ```
 ///
 /// The macro creates the driver through the `esp_hal` crate of the application. If the application
-/// renames its esp-hal dependency, pass the name as the second argument, for example
+/// renames its esp-hal dependency, pass the name as the last argument, for example
 /// `esp_log::init_uart!(peripherals, hal)`. All macros of this crate take this argument.
 #[macro_export]
 macro_rules! init_uart {
@@ -147,6 +147,31 @@ macro_rules! init_usb_split {
         $crate::__log_on_usb_serial_jtag!(tx, $hal);
         rx
     }};
+}
+
+/// Defines the timestamp function that the `timestamp` feature needs, with the clock of esp-hal.
+///
+/// The timestamps are in milliseconds since boot. Invoke this macro once in the application,
+/// outside of any function. Libraries must not invoke it.
+///
+/// ```rust,ignore
+/// esp_log::enable_esp_hal_timestamp!();
+/// ```
+#[cfg(feature = "timestamp")]
+#[macro_export]
+macro_rules! enable_esp_hal_timestamp {
+    () => {
+        $crate::enable_esp_hal_timestamp!(::esp_hal);
+    };
+    ($hal:path) => {
+        #[unsafe(no_mangle)]
+        extern "Rust" fn _esp_log_timestamp() -> u64 {
+            use $hal as _hal;
+            _hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_millis()
+        }
+    };
 }
 
 #[doc(hidden)]
