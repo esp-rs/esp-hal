@@ -232,6 +232,10 @@ fn hal_main(#[cfg(riscv)] _a0: usize, #[cfg(riscv)] _a1: usize, #[cfg(riscv)] _a
 #[cfg_attr(code_in_psram, inline(never))]
 #[cfg_attr(not(code_in_psram), inline(always))]
 fn start_main() -> ! {
+    unsafe extern "Rust" {
+        fn main() -> !;
+    }
+
     #[cfg(code_in_psram)]
     {
         crate::psram::code_in_psram::unmap_flash();
@@ -239,21 +243,10 @@ fn start_main() -> ! {
         crate::interrupt::setup_interrupts();
     }
 
-    unsafe { __esp_bootloader_init() };
-
-    cfg_select! {
-        riscv => {
-            unsafe extern "Rust" {
-                fn main() -> !;
-            }
-        }
-        xtensa => {
-            unsafe extern "C" {
-                fn main() -> !;
-            }
-        }
+    unsafe {
+        __esp_bootloader_init();
+        main()
     }
-    unsafe { main() }
 }
 
 #[cfg(feature = "rt")]

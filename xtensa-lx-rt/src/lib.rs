@@ -41,16 +41,6 @@ pub unsafe extern "C" fn start_rust() -> ! {
 #[unsafe(export_name = "_default_setup_interrupts")]
 pub unsafe fn default_setup_interrupts() {}
 
-#[doc(hidden)]
-#[unsafe(export_name = "_default_hal_main")]
-pub unsafe fn default_hal_main() -> ! {
-    unsafe extern "C" {
-        fn main() -> !;
-    }
-
-    unsafe { main() }
-}
-
 unsafe extern "C" {
     fn __pre_init();
 

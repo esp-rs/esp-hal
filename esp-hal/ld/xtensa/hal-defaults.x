@@ -8,7 +8,7 @@ __ebss = _bss_end;
 
 PROVIDE(__post_init = no_init_hook);
 PROVIDE(_setup_interrupts = _default_setup_interrupts);
-PROVIDE(hal_main = _default_hal_main);
+PROVIDE(hal_main = main);
 
 /* Called by `hal_main`, right before `main`. A bootloader support crate may define it. */
 PROVIDE(__esp_bootloader_init = __esp_bootloader_default_init);
