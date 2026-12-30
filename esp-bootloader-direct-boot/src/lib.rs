@@ -69,13 +69,6 @@ mod xtensa;
 #[unsafe(export_name = "bootloader.NAME")]
 static BOOTLOADER_NAME: [u8; 11] = *b"DIRECT-BOOT";
 
-/// The entry stub copies `.data`, so xtensa-lx-rt must not copy it in `Reset`.
-#[cfg(xtensa)]
-#[unsafe(export_name = "__init_data")]
-extern "C" fn __init_data() -> bool {
-    false
-}
-
 /// Copies the RTC memory images, unless the chip woke up from deep sleep: RTC memory keeps its
 /// contents then, and initialized RTC statics keep their values, as with the ESP-IDF bootloader.
 ///

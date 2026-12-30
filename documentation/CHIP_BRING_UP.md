@@ -282,4 +282,4 @@ Implementing further peripheral support boils down to a relatively simple loop o
   Sometimes this process does indeed cause dozens or even hundreds of errors, but it is worth checking again to see if most of them can be corrected with a couple of `cfg`-gates.
 
 - **Code has been successfully flashed, but the chip keeps rebooting**
-  Make sure you have disabled `WDT`s or are not using `RTC RAM` on a chip that **does not** support this feature — this applies both not enabling the “esp-riscv-rt/rtc-ram” feature for the given chip and to the absence of `RTC-RAM`-related sections in the linker script.
+  Disable the `WDT`s, and do not place `RTC-RAM` sections in the linker script of a chip that **does not** have `RTC RAM`.

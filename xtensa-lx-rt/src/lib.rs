@@ -22,18 +22,15 @@ pub unsafe extern "C" fn no_init_hook() {}
 unsafe extern "C" {
     fn __pre_init();
     fn __post_init();
+    fn _setup_interrupts();
+    fn hal_main() -> !;
 
-    fn __zero_bss() -> bool;
-    fn __init_data() -> bool;
+    static __sbss: u32;
+    static __ebss: u32;
 
-    fn main() -> !;
-
-    static _bss_start: u32;
-    static _bss_end: u32;
-
-    static _data_start: u32;
-    static _data_end: u32;
-    static _sidata: u32;
+    static __sdata: u32;
+    static __edata: u32;
+    static __sidata: u32;
 
     static _init_start: u32;
 
@@ -53,34 +50,32 @@ global_asm!(
     .section .rwtext,\"ax\",@progbits
     .literal sym__pre_init, {__pre_init}
     .literal sym__post_init, {__post_init}
-    .literal sym__zero_bss, {__zero_bss}
-    .literal sym_main, {main}
+    .literal sym_setup_interrupts, {_setup_interrupts}
+    .literal sym_hal_main, {hal_main}
 
     .literal sym_stack_start_cpu0, {_stack_start_cpu0}
 
     .literal sym_init_start, {_init_start}
-    .literal sym_bss_end, {_bss_end}
-    .literal sym_bss_start, {_bss_start}
-    .literal sym__init_data, {__init_data}
-    .literal sym_data_start, {_data_start}
-    .literal sym_data_end, {_data_end}
-    .literal sym_sidata, {_sidata}
+    .literal sym_bss_end, {__ebss}
+    .literal sym_bss_start, {__sbss}
+    .literal sym_data_start, {__sdata}
+    .literal sym_data_end, {__edata}
+    .literal sym_sidata, {__sidata}
 ",
     __pre_init = sym __pre_init,
     __post_init = sym __post_init,
-    __zero_bss = sym __zero_bss,
 
     _stack_start_cpu0 = sym _stack_start_cpu0,
 
-    _bss_end =  sym _bss_end,
-    _bss_start =  sym _bss_start,
-    __init_data = sym __init_data,
-    _data_start = sym _data_start,
-    _data_end = sym _data_end,
-    _sidata = sym _sidata,
+    __ebss = sym __ebss,
+    __sbss = sym __sbss,
+    __sdata = sym __sdata,
+    __edata = sym __edata,
+    __sidata = sym __sidata,
 
     _init_start = sym _init_start,
-    main = sym main,
+    _setup_interrupts = sym _setup_interrupts,
+    hal_main = sym hal_main,
 );
 
 // `Reset` must be a single item: rustc does not emit separate `global_asm!` items in source
@@ -98,7 +93,7 @@ cfg_global_asm!(
     .p2align 2
     .type _xtensa_lx_rt_zero_fill,@function
 _xtensa_lx_rt_zero_fill:
-    entry  a1, 0                  // Leaf function, no need to reserve stack
+    entry  a1, 0x10               // 16-byte base save area for the caller's window spill
     bgeu   a2, a3, .Lfill_done    // If start >= end, skip zeroing
     movi.n a5, 0
 
@@ -121,7 +116,7 @@ _xtensa_lx_rt_zero_fill:
     .p2align 2
     .type _xtensa_lx_rt_copy,@function
 _xtensa_lx_rt_copy:
-    entry  a1, 0                 // Leaf function, no need to reserve stack
+    entry  a1, 0x10              // 16-byte base save area for the caller's window spill
     bgeu   a3, a4, .Lcopy_done   // If start >= end, skip copying
 .Lcopy_loop:
     l32i.n a5, a2, 0             // Load word from source pointer
@@ -148,26 +143,15 @@ Reset:
     l32r   a2, sym__pre_init
     callx4 a2                       // Call the pre-initialization function.
 
-.Linit_bss:
-    l32r   a2, sym__zero_bss        // Do we need to zero-initialize memory?
-    callx4 a2
-    beqz   a6, .Linit_data          // No -> skip to copying initialized data
-
-    l32r   a6, sym_bss_start        // Set input range to .bss
-    l32r   a7, sym_bss_end          //
-    call4  _xtensa_lx_rt_zero_fill  // Zero-fill
-
-.Linit_data:
-    l32r   a2, sym__init_data       // Do we need to initialize data sections?
-    callx4 a2
-    beqz   a6, .Linit_data_done     // If not, skip initialization
-
     l32r   a6, sym_sidata           // Arguments - source data pointer
     l32r   a7, sym_data_start       //           - destination pointer
     l32r   a8, sym_data_end         //           - destination end pointer
     call4  _xtensa_lx_rt_copy       // Copy .data section
 
-.Linit_data_done:
+    l32r   a6, sym_bss_start
+    l32r   a7, sym_bss_end
+    call4  _xtensa_lx_rt_zero_fill
+
     memw    // Make sure all writes are completed before proceeding. At this point, all static variables have been initialized.
 ",
     // According to 4.4.7.2 of the xtensa isa, ccount and compare are undefined on
@@ -194,7 +178,10 @@ Reset:
     l32r   a2, sym__post_init
     callx4 a2
 
-    l32r   a2, sym_main       // program entry point
+    l32r   a2, sym_setup_interrupts
+    callx4 a2
+
+    l32r   a2, sym_hal_main
     callx4 a2
     ",
 );
@@ -222,12 +209,6 @@ unsafe extern "C" {
 
     #[cfg(XCHAL_HAVE_NMI)]
     pub fn NMI(save_frame: &mut crate::exception::Context);
-}
-
-#[doc(hidden)]
-#[unsafe(no_mangle)]
-pub extern "C" fn default_mem_hook() -> bool {
-    true // default to zeroing bss & initializing data
 }
 
 #[doc(hidden)]

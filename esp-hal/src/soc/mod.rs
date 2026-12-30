@@ -223,7 +223,6 @@ pub(crate) fn addr_in_range(addr: usize, range: Range<usize>) -> bool {
 #[unsafe(export_name = "hal_main")]
 #[unsafe(link_section = ".init.rust")]
 fn hal_main(a0: usize, a1: usize, a2: usize) -> ! {
-    unsafe { setup_stack_guard() };
     #[cfg(code_in_psram)]
     crate::psram::code_in_psram::start();
     start_main(a0, a1, a2)
@@ -255,6 +254,8 @@ fn start_main(a0: usize, a1: usize, a2: usize) -> ! {
 
 #[cfg(feature = "rt")]
 unsafe extern "C" {
+    static mut __stack_chk_guard: u32;
+
     /// Hardware setup a bootloader support crate needs once `.data` and `.bss` are initialized,
     /// just before `main`. `hal-defaults.x` maps it to `__esp_bootloader_default_init` unless the
     /// bootloader support crate defines it.
@@ -266,172 +267,74 @@ unsafe extern "C" {
 extern "C" fn esp_bootloader_default_init() {}
 
 #[cfg(all(xtensa, feature = "rt"))]
-mod xtensa {
-    use core::arch::{global_asm, naked_asm};
-
-    extern "C" fn __init_persistent() -> bool {
-        matches!(
-            crate::system::reset_reason(),
-            None | Some(crate::rtc_cntl::SocResetReason::ChipPowerOn)
-        )
-    }
-
+#[unsafe(export_name = "hal_main")]
+unsafe extern "C" fn xtensa_hal_main() -> ! {
     unsafe extern "C" {
-        static _dram2_uninit_bss_start: u32;
-        static _dram2_uninit_bss_end: u32;
-        static _rtc_fast_bss_start: u32;
-        static _rtc_fast_bss_end: u32;
-        static _rtc_fast_persistent_end: u32;
-        static _rtc_fast_persistent_start: u32;
-
-        static _rtc_slow_bss_start: u32;
-        static _rtc_slow_bss_end: u32;
-        static _rtc_slow_persistent_end: u32;
-        static _rtc_slow_persistent_start: u32;
-
-        fn _xtensa_lx_rt_zero_fill(s: *mut u32, e: *mut u32);
-
-        static mut __stack_chk_guard: u32;
+        fn main() -> !;
     }
 
-    // `.literal` goes to the literal pool of the *current* section. With full LTO the
-    // module assembly of all crates is one stream, so which section is current here
-    // depends on the crate order. Select `.text` explicitly so the table always lands in
-    // the bare `.literal` pool in flash, where the linker script puts it next to
-    // `__post_init`.
-    global_asm!(
-        "
-        .pushsection .text,\"ax\",@progbits
-        .literal sym_init_persistent, {__init_persistent}
-        .literal sym_xtensa_lx_rt_zero_fill, {_xtensa_lx_rt_zero_fill}
+    unsafe {
+        __esp_bootloader_init();
+        main();
+    }
+}
 
-        .literal sym_dram2_uninit_bss_start, {_dram2_uninit_bss_start}
-        .literal sym_dram2_uninit_bss_end, {_dram2_uninit_bss_end}
+#[cfg(feature = "rt")]
+const STACK_GUARD_VALUE: u32 = esp_config::esp_config_int!(u32, "ESP_HAL_CONFIG_STACK_GUARD_VALUE");
 
-        .literal sym_rtc_fast_bss_start, {_rtc_fast_bss_start}
-        .literal sym_rtc_fast_bss_end, {_rtc_fast_bss_end}
-        .literal sym_rtc_fast_persistent_end, {_rtc_fast_persistent_end}
-        .literal sym_rtc_fast_persistent_start, {_rtc_fast_persistent_start}
+// The section switch must stay in the same block as the literals: rustc does not emit
+// separate `global_asm!` items in source order.
+#[cfg(all(xtensa, feature = "rt"))]
+core::arch::global_asm!(
+    cfg_select! {
+        esp32s3 => ".pushsection .rwtext,\"ax\",@progbits",
+        _ => ".pushsection .text,\"ax\",@progbits",
+    },
+    "
+    .literal sym_stack_chk_guard, {guard}
+    .literal stack_guard_value, {value}
+    .literal sym_init_ram, {init}
+    .popsection
+    ",
+    guard = sym __stack_chk_guard,
+    value = const STACK_GUARD_VALUE,
+    init = sym init_ram,
+);
 
-        .literal sym_rtc_slow_bss_start, {_rtc_slow_bss_start}
-        .literal sym_rtc_slow_bss_end, {_rtc_slow_bss_end}
-        .literal sym_rtc_slow_persistent_end, {_rtc_slow_persistent_end}
-        .literal sym_rtc_slow_persistent_start, {_rtc_slow_persistent_start}
-
-        .literal sym_esp_bootloader_init, {__esp_bootloader_init}
-        .popsection
-        ",
-        __init_persistent = sym __init_persistent,
-        _xtensa_lx_rt_zero_fill = sym _xtensa_lx_rt_zero_fill,
-
-        _dram2_uninit_bss_end = sym _dram2_uninit_bss_end,
-        _dram2_uninit_bss_start = sym _dram2_uninit_bss_start,
-
-        _rtc_fast_bss_end = sym _rtc_fast_bss_end,
-        _rtc_fast_bss_start = sym _rtc_fast_bss_start,
-        _rtc_fast_persistent_end = sym _rtc_fast_persistent_end,
-        _rtc_fast_persistent_start = sym _rtc_fast_persistent_start,
-
-        _rtc_slow_bss_end = sym _rtc_slow_bss_end,
-        _rtc_slow_bss_start = sym _rtc_slow_bss_start,
-        _rtc_slow_persistent_end = sym _rtc_slow_persistent_end,
-        _rtc_slow_persistent_start = sym _rtc_slow_persistent_start,
-
-        __esp_bootloader_init = sym super::__esp_bootloader_init,
-    );
-
-    #[unsafe(export_name = "__post_init")]
-    #[unsafe(naked)]
-    #[allow(named_asm_labels)]
-    extern "C" fn post_init() {
-        naked_asm!(
+// A stack-protected prologue would save the old canary and fail on return.
+#[cfg(feature = "rt")]
+#[unsafe(naked)]
+#[cfg_attr(
+    riscv,
+    unsafe(link_section = ".init"),
+    unsafe(export_name = "__esp_hal_pre_init")
+)]
+#[cfg_attr(xtensa, unsafe(export_name = "__pre_init"))]
+#[cfg_attr(esp32s3, unsafe(link_section = ".rwtext"))]
+unsafe extern "C" fn runtime_pre_init() {
+    cfg_select! {
+        riscv => core::arch::naked_asm!(
             "
-            entry  a1, 0x10                            // 4 words for callx4 spill area
-
-            l32r   a2, sym_xtensa_lx_rt_zero_fill      // Pre-load address of zero-fill function
-
-            l32r   a6, sym_dram2_uninit_bss_start      // Set input range to .dram2_uninit.bss
-            l32r   a7, sym_dram2_uninit_bss_end        //
-            callx4 a2                                  // Zero-fill
-
-            l32r   a6, sym_rtc_fast_bss_start          // Set input range to .rtc_fast.bss
-            l32r   a7, sym_rtc_fast_bss_end            //
-            callx4 a2                                  // Zero-fill
-
-            l32r   a6, sym_rtc_slow_bss_start          // Set input range to .rtc_slow.bss
-            l32r   a7, sym_rtc_slow_bss_end            //
-            callx4 a2                                  // Zero-fill
-
-            l32r   a3, sym_init_persistent             // Do we need to initialize persistent data?
-            callx4 a3
-            beqz   a6, .Lpost_init_return              // If not, skip initialization
-
-            l32r   a6, sym_rtc_fast_persistent_start   // Set input range to .rtc_fast.persistent
-            l32r   a7, sym_rtc_fast_persistent_end     //
-            callx4 a2                                  // Zero-fill
-
-            l32r   a6, sym_rtc_slow_persistent_start   // Set input range to .rtc_slow.persistent
-            l32r   a7, sym_rtc_slow_persistent_end     //
-            callx4 a2                                  // Zero-fill
-
-        .Lpost_init_return:
-            l32r   a2, sym_esp_bootloader_init         // Let the bootloader support crate finish
-            callx4 a2                                  // its setup
-            retw.n
-        ",
-        )
-    }
-
-    // The section switch must stay in the same block as the literals: rustc does not emit
-    // separate `global_asm!` items in source order.
-    global_asm!(
-        cfg_select! {
-            esp32s3 => ".pushsection .rwtext,\"ax\",@progbits",
-            _ => ".pushsection .text,\"ax\",@progbits",
-        },
-        "
-        .literal sym_stack_chk_guard, {__stack_chk_guard}
-        .literal stack_guard_value, {stack_guard_value}
-        .literal sym_esp32_init, {__esp32_init}
-        .popsection
-        ",
-        __stack_chk_guard = sym __stack_chk_guard,
-        stack_guard_value = const esp_config::esp_config_int!(
-            u32,
-            "ESP_HAL_CONFIG_STACK_GUARD_VALUE"
+            la   t0, {guard}
+            li   t1, {value}
+            sw   t1, 0(t0)
+            tail {init}
+            ",
+            guard = sym __stack_chk_guard,
+            value = const STACK_GUARD_VALUE,
+            init = sym init_ram,
         ),
-        __esp32_init = sym esp32_init,
-    );
-
-    #[cfg_attr(esp32s3, unsafe(link_section = ".rwtext"))]
-    #[unsafe(export_name = "__pre_init")]
-    #[unsafe(naked)]
-    unsafe extern "C" fn esp32_reset() {
-        // Set up stack protector value before jumping to a rust function
-        naked_asm! {
+        xtensa => core::arch::naked_asm!(
             "
-            entry a1, 0x10 // 4 words for callx4 spill area
-
-            // Set up the stack protector value
+            entry  a1, 0x10
             l32r   a2, sym_stack_chk_guard
             l32r   a3, stack_guard_value
             s32i.n a3, a2, 0
-
-            l32r   a2, sym_esp32_init
+            l32r   a2, sym_init_ram
             callx4 a2
-
             retw.n
             "
-        }
-    }
-
-    #[cfg_attr(esp32s3, unsafe(link_section = ".rwtext"))]
-    fn esp32_init() {
-        unsafe {
-            super::configure_cpu_caches();
-        }
-
-        crate::interrupt::setup_interrupts();
+        ),
     }
 }
 
@@ -455,30 +358,125 @@ fn stack_chk_panic() -> ! {
     panic!("Stack corruption detected");
 }
 
-#[cfg(all(feature = "rt", riscv))]
-unsafe extern "C" {
-    static mut __stack_chk_guard: u32;
-}
+// Before ordinary .bss and .data, this code can only use the stack, linker symbols and ROM.
+#[cfg(feature = "rt")]
+#[cfg_attr(riscv, unsafe(link_section = ".init"))]
+#[cfg_attr(esp32s3, unsafe(link_section = ".rwtext"))]
+unsafe extern "C" fn init_ram() {
+    use crate::rtc_cntl::SocResetReason;
 
-#[cfg(all(feature = "rt", riscv))]
-#[unsafe(naked)]
-#[cfg_attr(code_in_psram, unsafe(link_section = ".init"))]
-unsafe extern "C" fn setup_stack_guard() {
-    // `-Z stack-protector=all` instruments every normal function. This store is what plants the
-    // canary, so a prologue would snapshot the old word and the epilogue would report corruption.
-    // Until rustc 1.102 the helper was inlined into `hal_main` (`-> !`), and LLVM deleted that
-    // unreachable check. 1.102 leaves the helper as its own function, so the check runs. Naked
-    // code has no prologue. Xtensa does the same store in `__pre_init`.
-    core::arch::naked_asm!(
-        "
-        la   t0, {guard}
-        li   t1, {value}
-        sw   t1, 0(t0)
-        ret
-        ",
-        guard = sym __stack_chk_guard,
-        value = const esp_config::esp_config_int!(u32, "ESP_HAL_CONFIG_STACK_GUARD_VALUE"),
-    );
+    cfg_select! {
+        riscv => {
+            // Linker ranges can span multiple Rust allocations, so clear them in assembly.
+            #[unsafe(naked)]
+            #[unsafe(link_section = ".init")]
+            unsafe extern "C" fn zero(start: usize, end: usize) {
+                core::arch::naked_asm!(
+                    "
+                    bgeu a0, a1, 3f
+                2:
+                    sw   zero, 0(a0)
+                    addi a0, a0, 4
+                    bltu a0, a1, 2b
+                3:
+                    ret
+                    "
+                );
+            }
+        }
+        xtensa => {
+            unsafe extern "C" {
+                #[link_name = "_xtensa_lx_rt_zero_fill"]
+                fn zero(start: usize, end: usize);
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn zero_bss(start: *const [u8; 0], end: *const [u8; 0]) {
+        unsafe { zero(start.addr(), end.addr()) };
+    }
+
+    unsafe extern "C" {
+        static _dram2_uninit_bss_start: [u8; 0];
+        static _dram2_uninit_bss_end: [u8; 0];
+        static _rtc_fast_bss_start: [u8; 0];
+        static _rtc_fast_bss_end: [u8; 0];
+        static _rtc_fast_persistent_start: [u8; 0];
+        static _rtc_fast_persistent_end: [u8; 0];
+    }
+
+    #[cfg(xtensa)]
+    unsafe extern "C" {
+        static _rtc_slow_bss_start: [u8; 0];
+        static _rtc_slow_bss_end: [u8; 0];
+        static _rtc_slow_persistent_start: [u8; 0];
+        static _rtc_slow_persistent_end: [u8; 0];
+    }
+
+    unsafe {
+        #[cfg(xtensa)]
+        configure_cpu_caches();
+
+        zero_bss(
+            &raw const _dram2_uninit_bss_start,
+            &raw const _dram2_uninit_bss_end,
+        );
+        zero_bss(&raw const _rtc_fast_bss_start, &raw const _rtc_fast_bss_end);
+        #[cfg(xtensa)]
+        zero_bss(&raw const _rtc_slow_bss_start, &raw const _rtc_slow_bss_end);
+
+        #[cfg(xtensa)]
+        const CLEAR_PERSISTENT_MASK: u32 = {
+            // Fold `from_repr` at compile time so `-Os` / `-Oz` cannot emit a switch table in
+            // `.data` before `Reset` copies `.data`.
+            let mut mask = 0u32;
+            let mut code = 0usize;
+            while code < 32 {
+                if matches!(
+                    SocResetReason::from_repr(code),
+                    None | Some(SocResetReason::ChipPowerOn)
+                ) {
+                    mask |= 1 << code;
+                }
+                code += 1;
+            }
+            mask
+        };
+
+        let fast_start = (&raw const _rtc_fast_persistent_start).addr();
+        let fast_end = (&raw const _rtc_fast_persistent_end).addr();
+        let clear_persistent = cfg_select! {
+            riscv => {
+                fast_start < fast_end
+                    && crate::rom::rtc_get_reset_reason(0) == SocResetReason::ChipPowerOn as u32
+            }
+            xtensa => {
+                CLEAR_PERSISTENT_MASK
+                    .checked_shr(crate::rom::rtc_get_reset_reason(0))
+                    .unwrap_or(1)
+                    & 1
+                    != 0
+            }
+        };
+        if clear_persistent {
+            zero(fast_start, fast_end);
+            #[cfg(xtensa)]
+            zero_bss(
+                &raw const _rtc_slow_persistent_start,
+                &raw const _rtc_slow_persistent_end,
+            );
+        }
+
+        #[cfg(esp32p4)]
+        {
+            unsafe extern "C" {
+                static _uncached_bss_start: [u8; 0];
+                static _uncached_bss_end: [u8; 0];
+            }
+            zero_bss(&raw const _uncached_bss_start, &raw const _uncached_bss_end);
+        }
+    }
 }
 
 #[cfg(all(init_stack_ptr_range_check, feature = "rt"))]
@@ -510,12 +508,7 @@ pub(crate) fn ensure_stack_pointer_in_range() {
 #[cfg(all(feature = "rt", stack_guard_monitoring))]
 pub(crate) fn enable_main_stack_guard_monitoring() {
     unsafe {
-        unsafe extern "C" {
-            static mut __stack_chk_guard: u32;
-        }
-
-        let guard_addr = core::ptr::addr_of_mut!(__stack_chk_guard) as *mut _ as u32;
-        crate::debugger::set_stack_watchpoint(guard_addr as usize);
+        crate::debugger::set_stack_watchpoint((&raw mut __stack_chk_guard).addr());
     }
 }
 
