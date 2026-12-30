@@ -376,8 +376,9 @@ impl ThreadSpawner {
     /// 
     /// # Panics
     ///
-    /// This function panics if the scheduler is not running, if it is called from an interrupt
-    /// handler, or if the thread is pinned to a CPU that does not run the scheduler.
+    /// This function panics if the scheduler is not running, if it is called
+    /// from an interrupt handler,if the thread is pinned to a CPU that does not
+    /// run the scheduler, or if the executor does not fit the thread's stack.
     pub fn spawn_executor(self) -> SendSpawner {
         crate::assert_thread_mode("ThreadSpawner::spawn_executor");
 
