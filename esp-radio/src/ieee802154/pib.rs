@@ -97,6 +97,7 @@ static PIB: NonReentrantMutex<Pib> = NonReentrantMutex::new(Pib {
     ext_addr: [[0; IEEE802154_FRAME_EXT_ADDR_SIZE]; IEEE802154_MULTIPAN_MAX],
     cca_threshold: 0,
     cca_mode: CcaMode::Carrier,
+    // Initialized to `true` in `ieee802154_pib_init()`. `false` here keeps the static in `.bss`.
     pending: false,
 });
 
