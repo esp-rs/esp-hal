@@ -4,7 +4,10 @@ use alloc::vec;
 
 use allocator_api2::vec::Vec;
 use esp_alloc::DmaCompatibleExternalMemory;
-use esp_hal::jpeg::{EncodeConfig, Encoder, Error, PixelFormat, Subsampling};
+use esp_hal::{
+    dma::aligned::DmaAlignedMut,
+    jpeg::{EncodeConfig, Encoder, Error, PixelFormat, Subsampling},
+};
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 use zune_jpeg::{JpegDecoder, errors::DecodeErrors};
 
@@ -46,10 +49,12 @@ pub fn encode(
         let mut jpeg = Vec::new_in(DmaCompatibleExternalMemory);
         jpeg.try_reserve_exact(capacity)
             .map_err(|_| EncodeError::OutOfMemory)?;
-        jpeg.resize(capacity, 0);
-        match encoder.encode(pixels, &mut jpeg, config) {
-            Ok(size) => {
-                jpeg.truncate(size);
+        let output = DmaAlignedMut::new(&mut jpeg.spare_capacity_mut()[..capacity]).unwrap();
+        match encoder.encode(pixels, output, config) {
+            Ok(encoded) => {
+                let size = encoded.len();
+                // SAFETY: The encoder initialized the first `size` bytes.
+                unsafe { jpeg.set_len(size) };
                 return Ok(jpeg);
             }
             Err(Error::OutputTooSmall) => capacity *= 2,

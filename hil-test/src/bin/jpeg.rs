@@ -6,9 +6,14 @@
 #![no_std]
 #![no_main]
 
+use core::mem::MaybeUninit;
+
 use allocator_api2::boxed::Box;
 use esp_alloc::ExternalMemory;
-use esp_hal::jpeg::{EncodeConfig, Encoder, Error, PixelFormat, Subsampling};
+use esp_hal::{
+    dma::aligned::DmaAlignedMut,
+    jpeg::{EncodeConfig, Encoder, Error, PixelFormat, Subsampling},
+};
 use hil_test as _;
 
 const WIDTH: u16 = 33;
@@ -27,7 +32,7 @@ const PSRAM_ALIGNMENT: usize = if cfg!(soc_internal_memory_cached) {
 };
 
 #[repr(align(128))]
-struct Buffer<const N: usize>([u8; N]);
+struct Buffer<const N: usize, T = u8>([T; N]);
 
 #[embedded_test::tests(default_timeout = 3)]
 mod tests {
@@ -112,24 +117,42 @@ mod tests {
             subsampling: Subsampling::Yuv420,
         };
         // Exercise SRAM output with the smallest alignment.
-        let mut reference = Buffer([0xa5; 4096]);
-        let (guard, sram) = reference.0.split_at_mut(SRAM_ALIGNMENT);
-        let size = jpeg.encode(&input.0, sram, config).unwrap();
-        assert!(guard.iter().all(|&byte| byte == 0xa5));
-        let jpeg_bytes = &sram[..size];
+        #[repr(C, align(128))]
+        struct Guarded {
+            guard: [u8; SRAM_ALIGNMENT],
+            output: [MaybeUninit<u8>; 4096 - SRAM_ALIGNMENT],
+        }
+        let mut reference = Guarded {
+            guard: [0xa5; SRAM_ALIGNMENT],
+            output: [MaybeUninit::uninit(); 4096 - SRAM_ALIGNMENT],
+        };
+        let jpeg_bytes = jpeg
+            .encode(
+                &input.0,
+                DmaAlignedMut::new(reference.output.as_mut_slice()).unwrap(),
+                config,
+            )
+            .unwrap();
+        assert!(reference.guard.iter().all(|&byte| byte == 0xa5));
 
         let mut source = Box::new_in(Buffer([0; BYTES + 2]), ExternalMemory);
-        let mut output = Box::new_in(Buffer([0; 4096]), ExternalMemory);
+        let mut output = Box::new_in(Buffer([MaybeUninit::uninit(); 4096]), ExternalMemory);
         let psram_input = &mut source.0[2..];
         psram_input.copy_from_slice(&input.0);
-        let capacity = size.next_multiple_of(PSRAM_ALIGNMENT);
-        let mut encode = |output: &mut [u8]| jpeg.encode(psram_input, output, config);
+        let capacity = jpeg_bytes.len().next_multiple_of(PSRAM_ALIGNMENT);
+        let too_small = &mut output.0[..capacity - PSRAM_ALIGNMENT];
         assert_eq!(
-            encode(&mut output.0[..capacity - PSRAM_ALIGNMENT]),
+            jpeg.encode(psram_input, DmaAlignedMut::new(too_small).unwrap(), config),
             Err(Error::OutputTooSmall)
         );
-        assert_eq!(encode(&mut output.0[..capacity]), Ok(size));
-        assert!(jpeg_bytes == &output.0[..size]);
+        let encoded = jpeg
+            .encode(
+                psram_input,
+                DmaAlignedMut::new(&mut output.0[..capacity]).unwrap(),
+                config,
+            )
+            .unwrap();
+        assert!(jpeg_bytes == encoded);
         assert!(
             jpeg_bytes
                 .windows(12)
@@ -145,7 +168,7 @@ mod tests {
         hil_test::init_logger!(p);
         let mut jpeg = Encoder::new(p.JPEG, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
         let input = Buffer([0x81; BYTES]);
-        let mut output = Buffer([0; 4096]);
+        let mut output = Buffer([MaybeUninit::uninit(); 4096]);
         let config = EncodeConfig {
             width: WIDTH,
             height: HEIGHT,
@@ -154,7 +177,11 @@ mod tests {
             subsampling: Subsampling::Yuv444,
         };
         assert_eq!(
-            jpeg.encode(&input.0, &mut output.0, config),
+            jpeg.encode(
+                &input.0,
+                DmaAlignedMut::new(output.0.as_mut_slice()).unwrap(),
+                config
+            ),
             Err(Error::UnsupportedFormat)
         );
         for (format, subsampling, components, factor) in [
@@ -167,8 +194,13 @@ mod tests {
                 subsampling,
                 ..config
             };
-            let size = jpeg.encode(&input.0, &mut output.0, config).unwrap();
-            let encoded = &output.0[..size];
+            let encoded = jpeg
+                .encode(
+                    &input.0,
+                    DmaAlignedMut::new(output.0.as_mut_slice()).unwrap(),
+                    config,
+                )
+                .unwrap();
             let sof = [
                 0xff,
                 0xc0,
@@ -211,8 +243,8 @@ mod tests {
             *big = pixel.to_be_bytes();
         }
 
-        let mut reference = Buffer([0; 4096]);
-        let mut output = Buffer([0; 4096]);
+        let mut reference = Buffer([MaybeUninit::uninit(); 4096]);
+        let mut output = Buffer([MaybeUninit::uninit(); 4096]);
         for (little, big) in [
             (PixelFormat::Rgb565Le, PixelFormat::Rgb565Be),
             (PixelFormat::Bgr565Le, PixelFormat::Bgr565Be),
@@ -224,20 +256,26 @@ mod tests {
                 input_format: little,
                 subsampling: Subsampling::Yuv444,
             };
-            let size = jpeg
-                .encode(&little_endian.0, &mut reference.0, config)
+            let expected = jpeg
+                .encode(
+                    &little_endian.0,
+                    DmaAlignedMut::new(reference.0.as_mut_slice()).unwrap(),
+                    config,
+                )
                 .unwrap();
             for (format, input) in [(big, &big_endian.0), (little, &little_endian.0)] {
                 let config = EncodeConfig {
                     input_format: format,
                     ..config
                 };
-                assert_eq!(
-                    jpeg.encode(input, &mut output.0, config),
-                    Ok(size),
-                    "{format:?}"
-                );
-                assert!(output.0[..size] == reference.0[..size], "{format:?}");
+                let encoded = jpeg
+                    .encode(
+                        input,
+                        DmaAlignedMut::new(output.0.as_mut_slice()).unwrap(),
+                        config,
+                    )
+                    .unwrap();
+                assert!(encoded == expected, "{format:?}");
             }
         }
     }
@@ -274,19 +312,24 @@ mod tests {
             *yuv420 = [if row.is_multiple_of(2) { 90 } else { 175 }, y0, y1];
         }
 
-        let mut reference = Buffer([0; 1024]);
-        let size = jpeg.encode(&yuv420.0, &mut reference.0, config).unwrap();
+        let mut reference = Buffer([MaybeUninit::uninit(); 1024]);
+        let expected = jpeg
+            .encode(
+                &yuv420.0,
+                DmaAlignedMut::new(reference.0.as_mut_slice()).unwrap(),
+                config,
+            )
+            .unwrap();
 
-        let mut output = Buffer([0; 1024]);
+        let mut output = Buffer([MaybeUninit::uninit(); 1024]);
         let result = jpeg.encode(
             &uyvy.0,
-            &mut output.0,
+            DmaAlignedMut::new(output.0.as_mut_slice()).unwrap(),
             EncodeConfig {
                 input_format: PixelFormat::Uyvy422,
                 ..config
             },
         );
-        assert_eq!(result, Ok(size));
-        assert!(output.0[..size] == reference.0[..size]);
+        assert!(result.unwrap() == expected);
     }
 }
