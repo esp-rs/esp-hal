@@ -7,6 +7,10 @@
 //!
 //! Issue: <https://github.com/esp-rs/esp-hal/issues/5703>
 
+//% FEATURES(core0):
+//% CHIP_FILTER(core1): multi_core && riscv
+//% ENV(core1): RESET_FROM_CORE1 = true
+
 #![no_std]
 #![no_main]
 
@@ -27,7 +31,13 @@ fn main() -> ! {
     esp_log::init_uart!(peripherals);
     let delay = Delay::new();
 
-    let reason = reset_reason(Cpu::ProCpu).unwrap_or(SocResetReason::ChipPowerOn);
+    // The other CPU can report its individual reset instead of the system reset.
+    let caller = match option_env!("RESET_FROM_CORE1") {
+        #[cfg(all(multi_core, riscv))]
+        Some("true") => Cpu::AppCpu,
+        _ => Cpu::ProCpu,
+    };
+    let reason = reset_reason(caller).unwrap_or(SocResetReason::ChipPowerOn);
     log::info!("reset reason: {:?}", reason);
 
     match reason {
@@ -47,8 +57,19 @@ fn main() -> ! {
         }
     }
 
-    loop {
-        delay.delay(Duration::from_secs(1));
-        software_reset();
+    delay.delay(Duration::from_secs(1));
+    #[cfg(all(multi_core, riscv))]
+    if caller == Cpu::AppCpu {
+        use esp_hal::system::{CpuControl, Stack};
+
+        static mut STACK: Stack<8192> = Stack::new();
+        let mut control = CpuControl::new(peripherals.CPU_CTRL);
+        let _guard = control
+            .start_app_core(unsafe { &mut *(&raw mut STACK) }, || software_reset())
+            .unwrap();
+        loop {
+            core::hint::spin_loop();
+        }
     }
+    software_reset()
 }

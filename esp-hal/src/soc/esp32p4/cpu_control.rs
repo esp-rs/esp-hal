@@ -35,32 +35,13 @@ pub(crate) fn is_running(core: Cpu) -> bool {
     code != 0x86
 }
 
-/// Prepares Core 1 for an imminent system reset.
-///
-/// Mirrors IDF's `esp_restart_noos()` pre-reset sequence for ESP32-P4:
-/// 1. Briefly reset Core 1's CPU (LP AON domain, so it takes effect even with global reset still
-///    cleared from a previous `start_core1` call).
-/// 2. Stall Core 1 via PMU (LP AON domain — this value **persists** through the system software
-///    reset, keeping Core 1 stalled during the ROM bootloader phase and preventing it from
-///    interfering with USB Serial/JTAG).
-/// 3. Clear the AppCpu boot address so that, even if Core 1 is somehow allowed to run during the
-///    next ROM bootloader phase, it will spin in the ROM polling loop instead of jumping to a stale
-///    `start_core1_init` from this image.
-///
-/// Must be called before any `software_reset()` when Core 1 is running.
-pub(crate) fn pre_system_reset() {
-    // Assert a brief CPU reset pulse for Core 1 (LP AON → persists, self-clears).
+pub(crate) fn reset_core(core: Cpu) {
     LP_AON_CLKRST::regs()
         .lp_aonclkrst_hpcpu_reset_ctrl0()
-        .modify(|_, w| w.lp_aonclkrst_hpcore1_sw_reset().set_bit());
-
-    // Stall Core 1 via PMU (LP AON domain). The stall code 0x86 persists through
-    // the subsequent software reset and keeps Core 1 stalled during ROM boot.
-    unsafe { internal_park_core(Cpu::AppCpu, true) };
-
-    // Clear the AppCpu boot address so the ROM won't jump back into a stale `start_core1_init`
-    // after the reset. Mirrors IDF's `esp_restart_noos_inner`.
-    crate::rom::ets_set_appcpu_boot_addr(0);
+        .modify(|_, w| match core {
+            Cpu::ProCpu => w.lp_aonclkrst_hpcore0_sw_reset().set_bit(),
+            Cpu::AppCpu => w.lp_aonclkrst_hpcore1_sw_reset().set_bit(),
+        });
 }
 
 /// Disables Core 1's CPU clock and hold it in global reset.
@@ -115,9 +96,7 @@ pub(crate) fn start_core1(entry_point: *const u32) {
         .rst_en_core1_global()
         .bit_is_clear()
     {
-        LP_AON_CLKRST::regs()
-            .lp_aonclkrst_hpcpu_reset_ctrl0()
-            .modify(|_, w| w.lp_aonclkrst_hpcore1_sw_reset().set_bit());
+        reset_core(Cpu::AppCpu);
     }
 
     // Hand the entry point to the ROM, which Core 1 polls after its reset.
