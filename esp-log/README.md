@@ -17,8 +17,8 @@ log::info!("Hello");
 `init_uart_split!` and `init_usb_split!` also return the receiver of the port. `esp_log::init` takes
 any other [`embedded_io::Write`], for example a UART on other pins.
 
-Enable the chip feature of this crate, and esp-hal's `unstable` feature: the macros use the unstable
-UART and USB-Serial-JTAG drivers.
+Enable the chip feature of this crate. The macros also need esp-hal's `unstable` feature, because
+they use the unstable UART and USB-Serial-JTAG drivers.
 
 Enable exactly one of the `log-04` and `defmt` features. With `log-04`, `init` filters records using
 the `ESP_LOG` environment variable at build time, for example `ESP_LOG=info,my_crate::net=debug`. Without `ESP_LOG`, the level is `info`.

@@ -1,5 +1,28 @@
 use std::sync::Mutex;
 
+pub(crate) use critical_section::RestoreState;
+
+/// Stands in for `esp_sync::RawMutex`, which does not compile on the host.
+pub(crate) struct RawMutex;
+
+impl RawMutex {
+    pub(crate) const fn new() -> Self {
+        Self
+    }
+
+    pub(crate) unsafe fn acquire(&self) -> RestoreState {
+        unsafe { critical_section::acquire() }
+    }
+
+    pub(crate) unsafe fn release(&self, token: RestoreState) {
+        unsafe { critical_section::release(token) }
+    }
+
+    pub(crate) fn lock<R>(&self, f: impl FnOnce() -> R) -> R {
+        critical_section::with(|_| f())
+    }
+}
+
 /// What the test writer received. Tests run with `--test-threads=1`, because the logger state is
 /// global.
 static OUTPUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -35,7 +58,7 @@ impl embedded_io::Write for TestWriter {
 fn install(interrupt: Option<fn()>) {
     OUTPUT.lock().unwrap().clear();
     // Reset the takeover state of a previous test.
-    critical_section::with(|_| unsafe {
+    crate::LOCK.lock(|| unsafe {
         let state = &mut *crate::STATE.0.get();
         state.taken = false;
         state.taken_over = false;
@@ -56,7 +79,7 @@ extern "Rust" fn _esp_log_timestamp() -> u64 {
 #[test]
 fn nothing_is_written_without_a_writer() {
     OUTPUT.lock().unwrap().clear();
-    critical_section::with(|_| unsafe { (*crate::STATE.0.get()).writer = None });
+    crate::LOCK.lock(|| unsafe { (*crate::STATE.0.get()).writer = None });
     crate::with_writer(|writer, _| writer.write_bytes(b"lost"));
     assert!(output().is_empty());
 }

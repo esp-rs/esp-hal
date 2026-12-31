@@ -24,14 +24,14 @@ impl FrameEncoder for defmt::Encoder {
 
 struct GlobalFramer(UnsafeCell<Framer<defmt::Encoder>>);
 
-// Safety: only accessed between `acquire` and `release`, inside a critical section.
+// Safety: only accessed between `acquire` and `release`, with `LOCK` held.
 unsafe impl Sync for GlobalFramer {}
 
 static FRAMER: GlobalFramer = GlobalFramer(UnsafeCell::new(Framer::new(defmt::Encoder::new())));
 
 fn framer() -> &'static mut Framer<defmt::Encoder> {
-    // Safety: `defmt` only calls the logger between `acquire` and `release`, and `acquire` enters a
-    // critical section.
+    // Safety: `defmt` only calls the logger between `acquire` and `release`, and `acquire` takes
+    // `LOCK`.
     unsafe { &mut *FRAMER.0.get() }
 }
 
