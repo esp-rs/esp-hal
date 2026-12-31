@@ -25,7 +25,7 @@ impl UartInstance {
         }
     }
 
-    #[cfg(sleep_driver_supported)]
+    #[cfg(all(sleep_driver_supported, keep_uart0_enabled))]
     pub(crate) fn uart0_function_clock_enabled() -> bool {
         cfg_select! {
             uart_has_sclk_divider => crate::peripherals::UART0::regs()

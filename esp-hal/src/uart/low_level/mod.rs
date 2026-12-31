@@ -861,11 +861,15 @@ impl Info {
     #[cfg(sleep_driver_supported)]
     fn in_use(&self, clocks: &mut ClockTree) -> bool {
         let clock = self.clock_instance;
-        // A console can use UART0 without a driver. The UART0 bus clock stays on, and UART0
-        // stays out of reset.
-        (clock == clocks::UartInstance::Uart0
-            && clocks::UartInstance::uart0_function_clock_enabled())
-            || clocks.uart_function_clock_refcount[clock as usize] > 0
+        #[cfg(keep_uart0_enabled)]
+        // With `keep-uart0-enabled`, output without a driver can use UART0 while its bus clock
+        // stays on and UART0 stays out of reset.
+        if clock == clocks::UartInstance::Uart0
+            && clocks::UartInstance::uart0_function_clock_enabled()
+        {
+            return true;
+        }
+        clocks.uart_function_clock_refcount[clock as usize] > 0
     }
 
     /// Stops the transmitter for a sleep and waits until the transmitter is idle.

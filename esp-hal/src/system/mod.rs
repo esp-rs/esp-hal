@@ -356,7 +356,7 @@ pub fn software_reset_cpu(cpu: Cpu) {
 ///
 /// Drops its request when dropped. If no request was needed, this is a no-op.
 #[must_use = "dropping the guard releases the UART0 source clock"]
-pub(crate) struct Uart0SclkGuard {
+struct Uart0SclkGuard {
     release: bool,
 }
 
@@ -368,14 +368,13 @@ impl Drop for Uart0SclkGuard {
     }
 }
 
-/// Ensures UART0's source clock stays enabled for boot ROM compatibility.
+/// Ensures UART0's source clock stays enabled for boot ROM compatibility across reset.
 ///
-/// On some chips, resetting or waking up while UART0's source clock is disabled
-/// can prevent the boot ROM from starting correctly. This only requests the
-/// clock when UART0 already has a function-clock configuration; otherwise the
-/// returned guard is a no-op.
+/// On some chips, resetting while UART0's source clock is disabled prevents the boot ROM
+/// from starting correctly. This only requests the clock when UART0 already has a
+/// function-clock configuration; otherwise the returned guard is a no-op.
 #[inline(always)]
-pub(crate) fn ensure_uart0_sclk_enabled() -> Uart0SclkGuard {
+fn ensure_uart0_sclk_enabled() -> Uart0SclkGuard {
     Uart0SclkGuard {
         release: request_uart0_sclk(),
     }
