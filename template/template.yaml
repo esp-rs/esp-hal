@@ -133,6 +133,119 @@ options:
           - "!probe-rs"
 
   - !Category
+    name: flash
+    display_name: Flash mode and frequency
+    help: Without a flash mode selection, the selected module's default is used, or DIO if no
+      module is selected. Without a frequency selection, espflash or probe-rs use their default
+      for the chip.
+    options:
+      - !Option
+        name: flash-mode-dio
+        display_name: Use DIO flash mode.
+        help: Works with every flash chip and module.
+        selection_group: flash-mode
+      - !Option
+        name: flash-mode-qio
+        display_name: Use QIO flash mode.
+        help: Faster flash access over four data lines. The flash chip and module must support
+          quad I/O, otherwise the device will not boot. Requires espflash 4.7 or newer, or a
+          probe-rs built against espflash 4.7 or newer (newer than probe-rs 0.32).
+        selection_group: flash-mode
+      - !Option
+        name: flash-freq-12m
+        display_name: Use a 12 MHz flash frequency.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 12mhz
+        compatible:
+          chip: [esp32h2]
+      - !Option
+        name: flash-freq-15m
+        display_name: Use a 15 MHz flash frequency.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 15mhz
+        compatible:
+          chip: [esp32c2]
+      - !Option
+        name: flash-freq-16m
+        display_name: Use a 16 MHz flash frequency.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 16mhz
+        compatible:
+          chip: [esp32h2]
+      - !Option
+        name: flash-freq-20m
+        display_name: Use a 20 MHz flash frequency.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 20mhz
+        compatible:
+          chip: [esp32, esp32c2, esp32c3, esp32c5, esp32c6, esp32c61, esp32p4, esp32s2, esp32s3, esp32s31]
+      - !Option
+        name: flash-freq-24m
+        display_name: Use a 24 MHz flash frequency.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 24mhz
+        compatible:
+          chip: [esp32h2]
+      - !Option
+        name: flash-freq-26m
+        display_name: Use a 26 MHz flash frequency.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 26mhz
+        compatible:
+          chip: [esp32, esp32c3, esp32c5, esp32c6, esp32c61, esp32p4, esp32s2, esp32s3, esp32s31]
+      - !Option
+        name: flash-freq-30m
+        display_name: Use a 30 MHz flash frequency.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 30mhz
+        compatible:
+          chip: [esp32c2]
+      - !Option
+        name: flash-freq-40m
+        display_name: Use a 40 MHz flash frequency.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 40mhz
+        compatible:
+          chip: [esp32, esp32c3, esp32c5, esp32c6, esp32c61, esp32p4, esp32s2, esp32s3, esp32s31]
+      - !Option
+        name: flash-freq-48m
+        display_name: Use a 48 MHz flash frequency.
+        help: Faster than the default frequency, which may be unstable with some flash chips
+          and boards.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 48mhz
+        compatible:
+          chip: [esp32h2]
+      - !Option
+        name: flash-freq-60m
+        display_name: Use a 60 MHz flash frequency.
+        help: Faster than the default frequency, which may be unstable with some flash chips
+          and boards.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 60mhz
+        compatible:
+          chip: [esp32c2]
+      - !Option
+        name: flash-freq-80m
+        display_name: Use an 80 MHz flash frequency.
+        help: Above 40 MHz, which may be unstable with some flash chips and boards.
+        selection_group: flash-freq
+        sets:
+          flash_freq: 80mhz
+        compatible:
+          chip: [esp32, esp32c3, esp32c5, esp32c6, esp32c61, esp32p4, esp32s2, esp32s3, esp32s31]
+
+  - !Category
     name: toolchain
     display_name: Rust toolchain
     options:
