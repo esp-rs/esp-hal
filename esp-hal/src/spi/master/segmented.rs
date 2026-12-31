@@ -52,9 +52,9 @@ impl<'d, Dm: DriverMode> SpiDma<'d, Dm> {
     /// segments are write-only. The transmit buffer must contain all headers and
     /// payloads.
     ///
-    /// On ESP32-S3 and ESP32-C6, append a half-duplex header without a data phase
-    /// after the final full-duplex data segment. This lets the hardware report
-    /// completion.
+    /// A final full-duplex data segment may not signal segmented completion.
+    /// Append a half-duplex header without a data phase to make the hardware
+    /// report completion.
     ///
     /// The buffers can be any types implementing [`DmaRxBuffer`] and
     /// [`DmaTxBuffer`].

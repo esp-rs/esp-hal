@@ -821,7 +821,7 @@ mod tests {
         let mut spi = ctx.spi.with_dma(ctx.dma_channel);
         let first = full_duplex_test_segment(4, false);
         let second = full_duplex_test_segment(8, true);
-        // A full-duplex final segment does not report segmented completion on S3 or C6.
+        // A final full-duplex data segment may not signal segmented completion.
         // End with a configuration-only half-duplex segment instead.
         let last = half_duplex_test_segment(true, None, None, 0, 0);
         let mut output = tx.as_mut_slice();
