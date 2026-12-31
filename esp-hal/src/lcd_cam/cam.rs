@@ -91,15 +91,10 @@ use core::{
 };
 
 use crate::{
-    Async,
-    Blocking,
-    DriverMode,
+    Async, Blocking, DriverMode,
     dma::{ChannelRx, DmaConfigError, DmaError, DmaPeripheral, DmaRxBuffer, asynch::DmaRxFuture},
     gpio::{
-        InputConfig,
-        InputSignal,
-        OutputConfig,
-        OutputSignal,
+        InputConfig, InputSignal, OutputConfig, OutputSignal,
         interconnect::{PeripheralInput, PeripheralOutput},
     },
     lcd_cam::{
@@ -107,8 +102,12 @@ use crate::{
         ByteOrder,
         CamDmaRxChannel,
         ClockError,
+        ColorRange,
+        ColorStandard,
+        Conversion,
         DmaConfig,
         ErasedRxChannel,
+        PixelFormat,
         calculate_clkm,
     },
     pac,
@@ -177,6 +176,10 @@ pub enum ConfigError {
 
     /// The line interrupt value is too large. Max value is 127.
     LineInterrupt,
+
+    /// The source and destination formats are not a supported pair, or
+    /// conversion is used in DE mode.
+    Conversion,
 }
 
 /// Represents the camera interface.
@@ -273,6 +276,14 @@ impl<'d, Dm: DriverMode> Camera<'d, Dm> {
             return Err(ConfigError::LineInterrupt);
         }
 
+        if let Some(conversion) = config.conversion
+            && (conversion.source == conversion.destination
+                || conversion.source == PixelFormat::Yuv420
+                || config.vh_de_mode == VhdeMode::De)
+        {
+            return Err(ConfigError::Conversion);
+        }
+
         ClockTree::with(|clocks| {
             LcdCamInstance::LcdCam.configure_cam_clock(clocks, clock_config);
             if !self.cam.clock_requested {
@@ -314,9 +325,32 @@ impl<'d, Dm: DriverMode> Camera<'d, Dm> {
             w.cam_vsync_inv().bit(config.invert_vsync)
         });
 
-        self.regs()
-            .cam_rgb_yuv()
-            .write(|w| w.cam_conv_enable().clear_bit());
+        // See <https://github.com/espressif/esp-idf/blob/a49e5531691ca5205c2bba87236967e0823f00cd/components/esp_hal_cam/cam_hal.c#L150-L172>.
+        self.regs().cam_rgb_yuv().write(|w| unsafe {
+            let Some(conversion) = config.conversion else {
+                return w.cam_conv_enable().clear_bit();
+            };
+
+            let to_yuv = conversion.destination != PixelFormat::Rgb565;
+            let yuv_to_yuv = to_yuv && conversion.source != PixelFormat::Rgb565;
+            let is_420 = conversion.destination == PixelFormat::Yuv420;
+
+            // In RGB to YUV mode this selects the output, otherwise the input,
+            // which is always 4:2:2.
+            w.cam_conv_yuv_mode().bits(u8::from(!yuv_to_yuv && is_420));
+            // 3 disables YUV to YUV conversion.
+            w.cam_conv_yuv2yuv_mode()
+                .bits(if yuv_to_yuv { u8::from(is_420) } else { 3 });
+            w.cam_conv_trans_mode().bit(to_yuv);
+            w.cam_conv_protocol_mode()
+                .bit(conversion.standard == ColorStandard::Bt709);
+            w.cam_conv_data_in_mode()
+                .bit(conversion.source_range == ColorRange::Full);
+            w.cam_conv_data_out_mode()
+                .bit(conversion.destination_range == ColorRange::Full);
+            w.cam_conv_mode_8bits_on().bit(!config.enable_2byte_mode);
+            w.cam_conv_enable().set_bit()
+        });
 
         self.regs()
             .cam_ctrl()
@@ -714,6 +748,11 @@ pub struct Config {
 
     /// Inverts PCLK signal.
     invert_pixel_clock: bool,
+
+    /// Pixel format conversion, disabled if `None`.
+    ///
+    /// Requires [`VhdeMode::VsyncHsync`].
+    conversion: Option<Conversion>,
 }
 
 impl Default for Config {
@@ -731,6 +770,7 @@ impl Default for Config {
             invert_hsync: false,
             invert_h_enable: false,
             invert_pixel_clock: false,
+            conversion: None,
         }
     }
 }
