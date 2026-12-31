@@ -1,35 +1,38 @@
-use super::super::{
-    LSGlobalClkSource,
-    channel::Number as ChannelNumber,
-    timer::{LSClockSource, Number as TimerNumber},
-};
-use crate::{gpio::OutputSignal, pac::ledc::RegisterBlock, soc::clocks, time::Rate};
+//! ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3: LS only, `_high_speed` is ignored.
 
-pub(super) fn set_global_slow_clock(ledc: &RegisterBlock, clock_source: LSGlobalClkSource) {
-    match clock_source {
-        LSGlobalClkSource::APBClk => {
-            ledc.conf().write(|w| unsafe { w.apb_clk_sel().bits(1) });
-        }
-    }
-    ledc.timer(0).conf().modify(|_, w| w.para_up().set_bit());
+use crate::{pac::ledc::RegisterBlock, peripherals::LEDC, soc::clocks};
+
+/// Selects the clock of all timers. Runs once, after the peripheral reset.
+pub(crate) fn select_global_clock() {
+    // 1 = APB_CLK, or PLL_60M on the ESP32-C2.
+    LEDC::regs()
+        .conf()
+        .write(|w| unsafe { w.apb_clk_sel().bits(1) });
 }
 
-pub(super) fn ls_freq_hw(_clock_source: LSClockSource) -> Rate {
-    Rate::from_hz(cfg_select! {
+/// Frequency in Hz of the clock from [`select_global_clock`].
+pub(crate) fn source_frequency() -> u32 {
+    cfg_select! {
         // The PLL_60M clock node is not requested, so this relies on the CPU running from the PLL.
         esp32c2 => clocks::pll_60m_frequency(),
         _ => clocks::apb_clk_frequency(),
-    })
+    }
 }
 
-pub(super) fn ls_configure_hw(
+/// Sets the divider and the duty resolution of a timer, and starts it.
+/// `use_ref_tick` selects the 1 MHz REF_TICK (ESP32-S2 only), for low
+/// frequencies.
+pub(crate) fn configure_timer(
     ledc: &RegisterBlock,
-    number: TimerNumber,
+    number: u8,
+    _high_speed: bool,
     divisor: u32,
-    duty: u8,
+    duty_res: u8,
     use_ref_tick: bool,
 ) {
-    ledc.timer(number as usize).conf().modify(|_, w| unsafe {
+    let timer = ledc.timer(number as usize);
+    timer.conf().modify(|_, w| unsafe {
+        // TICK_SEL: 1 = REF_TICK, the opposite of the ESP32.
         #[cfg(soc_has_clock_node_ref_tick)]
         w.tick_sel().bit(use_ref_tick);
         #[cfg(not(soc_has_clock_node_ref_tick))]
@@ -37,121 +40,103 @@ pub(super) fn ls_configure_hw(
         w.rst().clear_bit();
         w.pause().clear_bit();
         w.clk_div().bits(divisor);
-        w.duty_res().bits(duty)
+        w.duty_res().bits(duty_res)
     });
+    timer.conf().modify(|_, w| w.para_up().set_bit());
 }
 
-pub(super) fn ls_update_hw(ledc: &RegisterBlock, number: TimerNumber) {
-    ledc.timer(number as usize)
-        .conf()
-        .modify(|_, w| w.para_up().set_bit());
+/// Reads back the divisor, the duty resolution and whether REF_TICK is used.
+pub(crate) fn timer_config(ledc: &RegisterBlock, number: u8, _high_speed: bool) -> (u32, u8, bool) {
+    let conf = ledc.timer(number as usize).conf().read();
+    let use_ref_tick = cfg_select! {
+        soc_has_clock_node_ref_tick => conf.tick_sel().bit(),
+        _ => false,
+    };
+    (conf.clk_div().bits(), conf.duty_res().bits(), use_ref_tick)
 }
 
-pub(super) fn output_signal(ch_num: ChannelNumber, _is_hs: bool) -> OutputSignal {
-    match ch_num {
-        ChannelNumber::Channel0 => OutputSignal::LEDC_LS_SIG0,
-        ChannelNumber::Channel1 => OutputSignal::LEDC_LS_SIG1,
-        ChannelNumber::Channel2 => OutputSignal::LEDC_LS_SIG2,
-        ChannelNumber::Channel3 => OutputSignal::LEDC_LS_SIG3,
-        ChannelNumber::Channel4 => OutputSignal::LEDC_LS_SIG4,
-        ChannelNumber::Channel5 => OutputSignal::LEDC_LS_SIG5,
-        #[cfg(ledc_channel_count = "8")]
-        ChannelNumber::Channel6 => OutputSignal::LEDC_LS_SIG6,
-        #[cfg(ledc_channel_count = "8")]
-        ChannelNumber::Channel7 => OutputSignal::LEDC_LS_SIG7,
-    }
-}
-
-pub(super) fn set_channel(
-    ledc: &RegisterBlock,
-    ch_num: ChannelNumber,
-    timer_number: u8,
-    _is_hs: bool,
-) {
-    let ch = ledc.ch(ch_num as usize);
+/// Connects a channel to a timer and enables its output.
+pub(crate) fn set_channel(ledc: &RegisterBlock, channel: u8, timer: u8, _high_speed: bool) {
+    let ch = ledc.ch(channel as usize);
+    // Output goes high at counter 0 and low at counter = duty.
     ch.hpoint().write(|w| unsafe { w.hpoint().bits(0x0) });
     ch.conf0().modify(|_, w| {
         w.sig_out_en().set_bit();
-        unsafe { w.timer_sel().bits(timer_number) }
+        unsafe { w.timer_sel().bits(timer) }
     });
 }
 
-pub(super) fn start_duty_without_fading(ledc: &RegisterBlock, ch_num: ChannelNumber, _is_hs: bool) {
-    ledc.ch(ch_num as usize).conf1().write(|w| {
-        w.duty_start().set_bit();
-        w.duty_inc().set_bit();
-        unsafe {
-            w.duty_num().bits(0x1);
-            w.duty_cycle().bits(0x1);
-            w.duty_scale().bits(0x0)
-        }
-    });
+/// Applies the duty from [`set_duty_hw`] with a fade of 1 step that adds 0.
+pub(crate) fn start_duty_without_fading(ledc: &RegisterBlock, channel: u8, _high_speed: bool) {
+    start_duty_fade_inner(ledc, channel, true, 1, 1, 0);
 }
 
-pub(super) fn start_duty_fade_inner(
+/// Writes the fade settings and starts the fade.
+fn start_duty_fade_inner(
     ledc: &RegisterBlock,
-    ch_num: ChannelNumber,
-    _is_hs: bool,
+    channel: u8,
     duty_inc: bool,
     duty_steps: u16,
     cycles_per_step: u16,
-    duty_per_cycle: u16,
+    duty_per_step: u16,
 ) {
-    ledc.ch(ch_num as usize).conf1().write(|w| unsafe {
+    // Clear the "fade ended" flag of the previous fade.
+    ledc.int_clr()
+        .write(|w| w.duty_chng_end_ch(channel).clear_bit_by_one());
+    ledc.ch(channel as usize).conf1().write(|w| unsafe {
         w.duty_start().set_bit();
         w.duty_inc().variant(duty_inc);
-        w.duty_num().bits(duty_steps); // count of incs before stopping
-        w.duty_cycle().bits(cycles_per_step); // overflows between incs
-        w.duty_scale().bits(duty_per_cycle)
+        w.duty_num().bits(duty_steps);
+        w.duty_cycle().bits(cycles_per_step);
+        w.duty_scale().bits(duty_per_step)
     });
 }
 
-pub(super) fn update_channel(ledc: &RegisterBlock, ch_num: ChannelNumber, _is_hs: bool) {
-    ledc.ch(ch_num as usize)
+/// Sets PARA_UP of the channel.
+pub(crate) fn update_channel(ledc: &RegisterBlock, channel: u8, _high_speed: bool) {
+    ledc.ch(channel as usize)
         .conf0()
         .modify(|_, w| w.para_up().set_bit());
 }
 
-pub(super) fn set_duty_hw(ledc: &RegisterBlock, ch_num: ChannelNumber, _is_hs: bool, duty: u32) {
-    ledc.ch(ch_num as usize)
+/// Writes the duty register. The channel reads it when the next fade starts.
+pub(crate) fn set_duty_hw(ledc: &RegisterBlock, channel: u8, _high_speed: bool, duty: u32) {
+    ledc.ch(channel as usize)
         .duty()
         .write(|w| unsafe { w.duty().bits(duty << 4) });
 }
 
+/// Starts a fade from `start_duty`. It also needs [`update_channel`].
 #[allow(clippy::too_many_arguments)]
-pub(super) fn start_duty_fade_hw(
+pub(crate) fn start_duty_fade_hw(
     ledc: &RegisterBlock,
-    ch_num: ChannelNumber,
-    is_hs: bool,
+    channel: u8,
+    _high_speed: bool,
     start_duty: u32,
     duty_inc: bool,
     duty_steps: u16,
     cycles_per_step: u16,
-    duty_per_cycle: u16,
+    duty_per_step: u16,
 ) {
-    ledc.ch(ch_num as usize)
-        .duty()
-        .write(|w| unsafe { w.duty().bits(start_duty << 4) });
-    ledc.int_clr()
-        .write(|w| w.duty_chng_end_ch(ch_num as u8).clear_bit_by_one());
+    set_duty_hw(ledc, channel, false, start_duty);
     start_duty_fade_inner(
         ledc,
-        ch_num,
-        is_hs,
+        channel,
         duty_inc,
         duty_steps,
         cycles_per_step,
-        duty_per_cycle,
+        duty_per_step,
     );
 }
 
-pub(super) fn is_duty_fade_running_hw(
+/// Returns whether the last fade or duty change has not ended yet.
+pub(crate) fn is_duty_fade_running_hw(
     ledc: &RegisterBlock,
-    ch_num: ChannelNumber,
-    _is_hs: bool,
+    channel: u8,
+    _high_speed: bool,
 ) -> bool {
     ledc.int_raw()
         .read()
-        .duty_chng_end_ch(ch_num as u8)
+        .duty_chng_end_ch(channel)
         .bit_is_clear()
 }

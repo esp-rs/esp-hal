@@ -443,6 +443,8 @@ has_tx_cs = true
 [device.ledc]
 version = 3
 channel_count = 6
+timer_count = 4
+timer_bit_width = 20
 support_status = { status = "not_supported", issue = 5161 }
 
 [device.mcpwm]
