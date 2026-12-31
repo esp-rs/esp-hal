@@ -15,6 +15,7 @@
 //% FEATURES(has_wifi_ble, has_wifi_bredr): esp-radio/sniffer
 //% FEATURES(has_wifi_bredr): esp-radio-bredr
 //% FEATURES(stable_wifi): esp-radio/wifi esp-radio
+//% ENV(stable_wifi, no_ble, has_wifi_ble, has_wifi_bredr): ESP_RADIO_CONFIG_WIFI_TX_RETRY=true
 
 // Even if the defaults change, keep this at a low-ish value for
 // the esp_rtos/moving_data_to_second_core test

@@ -1,3 +1,5 @@
+#[cfg(wifi_tx_retry)]
+use core::num::NonZeroU32;
 use core::{cell::UnsafeCell, sync::atomic::Ordering};
 
 use embassy_sync::lazy_lock::LazyLock;
@@ -116,7 +118,10 @@ pub(crate) fn set_station_state(state: WifiStationState) {
 /// Wi-Fi state that only code under [`locked`] accesses.
 pub(crate) struct State {
     #[cfg(wifi_tx_retry)]
-    pub(super) pending_tx: super::tx_retry::PendingTxFrame,
+    pub(super) tx: Option<super::tx_retry::Queue>,
+    // A token can outlive the controller that issued it.
+    #[cfg(wifi_tx_retry)]
+    pub(super) tx_generation: NonZeroU32,
 }
 
 struct StateCell(UnsafeCell<State>);
@@ -128,7 +133,9 @@ static LOCK: LazyLock<SemaphoreHandle> =
     LazyLock::new(|| SemaphoreHandle::new(SemaphoreKind::Mutex));
 static STATE: StateCell = StateCell(UnsafeCell::new(State {
     #[cfg(wifi_tx_retry)]
-    pending_tx: super::tx_retry::PendingTxFrame::new(),
+    tx: None,
+    #[cfg(wifi_tx_retry)]
+    tx_generation: NonZeroU32::MIN,
 }));
 
 #[inline(never)]
