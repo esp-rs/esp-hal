@@ -45,7 +45,7 @@ pub(super) static mut G_COEX_ADAPTER_FUNCS: crate::sys::include::coex_adapter_fu
         _is_in_isr: Some(is_in_isr),
         _malloc_internal: Some(malloc),
         _free: Some(free),
-        _esp_timer_get_time: Some(__esp_radio_esp_timer_get_time),
+        _esp_timer_get_time: Some(esp_timer_get_time),
         _env_is_chip: Some(env_is_chip),
         _magic: crate::sys::include::COEX_ADAPTER_MAGIC as i32,
         _timer_disarm: Some(ets_timer_disarm),
@@ -165,7 +165,7 @@ pub(crate) static __ESP_RADIO_G_WIFI_OSI_FUNCS: wifi_osi_funcs_t = wifi_osi_func
     _wifi_clock_disable: Some(wifi_clock_disable),
     _wifi_rtc_enable_iso: Some(wifi_rtc_enable_iso),
     _wifi_rtc_disable_iso: Some(wifi_rtc_disable_iso),
-    _esp_timer_get_time: Some(__esp_radio_esp_timer_get_time),
+    _esp_timer_get_time: Some(esp_timer_get_time),
     _nvs_set_i8: Some(nvs_set_i8),
     _nvs_get_i8: Some(nvs_get_i8),
     _nvs_set_u8: Some(nvs_set_u8),
@@ -271,10 +271,7 @@ const WIFI_FTM_RESPONDER: u64 = if cfg!(all(wifi_ftm_enable, wifi_ftm_responder_
 // const WIFI_ENABLE_GMAC: u64 = 1 << 5;
 // const WIFI_ENABLE_11R: u64 = 1 << 6;
 
-const WIFI_FEATURE_CAPS: u64 =
+pub(super) const WIFI_FEATURE_CAPS: u64 =
     WIFI_ENABLE_WPA3_SAE | WIFI_ENABLE_ENTERPRISE | WIFI_FTM_INITIATOR | WIFI_FTM_RESPONDER;
-
-#[unsafe(no_mangle)]
-pub(super) static mut __ESP_RADIO_G_WIFI_FEATURE_CAPS: u64 = WIFI_FEATURE_CAPS;
 
 pub(super) static mut G_CONFIG: wifi_init_config_t = unsafe { core::mem::zeroed() };

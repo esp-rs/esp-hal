@@ -1,6 +1,8 @@
 use esp_hal::system::Cpu;
 
-use crate::sys::c_types::{c_char, c_int, c_uint, c_void};
+use crate::sys::c_types::{c_char, c_void};
+#[cfg(feature = "wifi")]
+use crate::sys::c_types::{c_int, c_uint};
 
 #[derive(Clone, Copy, Debug)]
 struct Mutex {
@@ -37,6 +39,7 @@ pub(crate) fn thread_sem_get() -> *mut c_void {
 
 /// Implementation of sleep() from newlib in esp-idf.
 /// components/newlib/time.c
+#[cfg(feature = "wifi")]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn __esp_radio_sleep(seconds: c_uint) -> c_uint {
     trace!("sleep");
@@ -47,17 +50,9 @@ pub(crate) unsafe extern "C" fn __esp_radio_sleep(seconds: c_uint) -> c_uint {
 
 /// Implementation of usleep() from newlib in esp-idf.
 /// components/newlib/time.c
+#[cfg(feature = "wifi")]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn __esp_radio_usleep(us: u32) -> c_int {
-    #[cfg(any(feature = "wifi", feature = "ble"))]
     crate::preempt::usleep(us);
-
-    #[cfg(not(any(feature = "wifi", feature = "ble")))]
-    {
-        let start = esp_hal::time::Instant::now();
-        let duration = esp_hal::time::Duration::from_micros(us as u64);
-        while start.elapsed() < duration {}
-    }
-
     0
 }

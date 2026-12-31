@@ -6,6 +6,7 @@ pub mod atomic;
 
 pub mod common;
 pub mod malloc;
+#[cfg(feature = "wifi")]
 pub mod misc;
 pub mod mutex;
 pub mod queue;

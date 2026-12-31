@@ -108,6 +108,12 @@ pub(crate) struct TimeDriver {
 }
 
 impl TimeDriver {
+    // Workaround for an Xtensa LLVM 23.1.2 (`esp` 1.100) codegen bug where inlining
+    // `TimeDriver::new` lets SROA split `AnyTimer`'s `Timer::register_block` pointer
+    // into bytes and miscompile `zext i8 ptrtoint (ptr @global to i8) to i32` into
+    // `l32r + l8ui`, corrupting the stored pointer by truncating its low byte to 0x00.
+    // Remove once the Xtensa LLVM backend fixes `ptrtoint` truncation of globals.
+    #[cfg_attr(esp32s3, inline(never))]
     pub(crate) fn new(mut timer: TimeBase) -> Self {
         // The timer needs to tick at Priority 1 to prevent accidentally interrupting
         // priority limited locks.
