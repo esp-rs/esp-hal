@@ -115,18 +115,17 @@ pub(crate) fn write_record(writer: &mut dyn ErasedWrite, record: &log::Record) {
 
     let mut out = FmtWriter(writer);
 
-    #[cfg(feature = "timestamp")]
-    let result = writeln!(
-        out,
-        "{color}{} ({}) - {}{reset}",
-        record.level(),
-        crate::timestamp(),
-        record.args(),
-    );
-    #[cfg(not(feature = "timestamp"))]
-    let result = writeln!(out, "{color}{} - {}{reset}", record.level(), record.args());
     // `FmtWriter` never fails, but a `Display` impl in the arguments may.
-    _ = result;
+    _ = cfg_select! {
+        feature = "timestamp" => writeln!(
+            out,
+            "{color}{} ({}) - {}{reset}",
+            record.level(),
+            crate::timestamp(),
+            record.args(),
+        ),
+        _ => writeln!(out, "{color}{} - {}{reset}", record.level(), record.args()),
+    };
 }
 
 struct FmtWriter<'a>(&'a mut dyn ErasedWrite);

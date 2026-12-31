@@ -85,15 +85,10 @@ colors = []
 ## ```
 ##
 ## This function should return the current timestamp in milliseconds since power on.
-## With `esp-hal`, you can define this function as follows:
+## With `esp-hal`, the `enable_esp_hal_timestamp!` macro defines it:
 ##
 ## ```rust,ignore
-## #[unsafe(no_mangle)]
-## pub extern "Rust" fn _esp_log_timestamp() -> u64 {
-##     esp_hal::time::Instant::now()
-##         .duration_since_epoch()
-##         .as_millis()
-## }
+## esp_log::enable_esp_hal_timestamp!();
 ## ```
 timestamp = []
 
