@@ -141,7 +141,7 @@ pub struct SpiDma<'d, Dm>
 where
     Dm: DriverMode,
 {
-    spi: SpiWrapper<'d>,
+    pub(super) spi: SpiWrapper<'d>,
     pub(crate) channel: Channel<Dm, SpiMasterErased<'d>>,
 }
 
@@ -1022,14 +1022,14 @@ where
         &self.spi
     }
 
-    fn driver(&self) -> Driver {
+    pub(super) fn driver(&self) -> Driver {
         Driver {
             info: self.spi.info(),
             state: self.spi.state(),
         }
     }
 
-    fn dma_driver(&self) -> DmaDriver {
+    pub(super) fn dma_driver(&self) -> DmaDriver {
         DmaDriver {
             driver: self.driver(),
             state: self.spi().dma_state(),
@@ -1889,7 +1889,7 @@ impl DmaDriver {
         crate::dma::connect_spi_dma(self.dma_peripheral, false);
     }
 
-    fn regs(&self) -> &RegisterBlock {
+    pub(super) fn regs(&self) -> &RegisterBlock {
         self.driver.regs()
     }
 
@@ -1970,7 +1970,7 @@ impl DmaDriver {
         Ok(())
     }
 
-    fn enable_dma(&self) {
+    pub(super) fn enable_dma(&self) {
         cfg_select! {
             any(spi_master_version = "1", spi_master_version = "2") => {
                 #[cfg(spi_master_version = "1")]
@@ -1986,7 +1986,7 @@ impl DmaDriver {
         }
     }
 
-    fn reset_dma(&self) {
+    pub(super) fn reset_dma(&self) {
         self.regs().dma_conf().toggle(|w, bit| {
             cfg_select! {
                 any(spi_master_version = "1", spi_master_version = "2") => {

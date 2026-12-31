@@ -39,7 +39,8 @@ use core::{marker::PhantomData, sync::atomic::Ordering};
 #[cfg(spi_master_supports_dma)]
 mod dma;
 mod low_level;
-
+#[cfg(all(spi_master_has_dma_segmented_transfer, spi_master_version = "3"))]
+mod segmented;
 #[instability::unstable]
 #[cfg(spi_master_supports_dma)]
 pub use dma::*;
@@ -49,6 +50,9 @@ use enumset::EnumSetType;
 use low_level::{Driver, SpiWrapper};
 pub use low_level::{Info, Instance, QspiInstance, State};
 use procmacros::doc_replace;
+#[cfg(all(spi_master_has_dma_segmented_transfer, spi_master_version = "3"))]
+#[instability::unstable]
+pub use segmented::*;
 
 use super::{BitOrder, Error, Mode};
 use crate::{
@@ -84,6 +88,14 @@ pub enum SpiInterrupt {
     /// Triggered at the end of configurable segmented transfer.
     #[cfg(spi_master_has_dma_segmented_transfer)]
     DmaSegmentedTransferDone,
+
+    /// A configurable segmented transfer contains an incorrect magic value.
+    #[cfg(all(spi_master_has_dma_segmented_transfer, spi_master_version = "3"))]
+    SegmentMagicError,
+
+    /// The DMA transmit FIFO has no data when the SPI peripheral requests a word.
+    #[cfg(all(spi_master_has_dma_segmented_transfer, spi_master_version = "3"))]
+    DmaTransmitUnderflow,
 
     /// Used and triggered by software. Only used for user defined function.
     #[cfg(spi_master_has_app_interrupts)]

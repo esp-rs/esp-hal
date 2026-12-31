@@ -92,6 +92,13 @@ pub(super) fn enable_listen(driver: &Driver, interrupts: EnumSet<SpiInterrupt>, 
                 SpiInterrupt::TransferDone => w.trans_done().bit(enable),
                 #[cfg(spi_master_has_dma_segmented_transfer)]
                 SpiInterrupt::DmaSegmentedTransferDone => w.dma_seg_trans_done().bit(enable),
+                #[cfg(spi_master_has_dma_segmented_transfer)]
+                SpiInterrupt::SegmentMagicError => w.seg_magic_err().bit(enable),
+                #[cfg(spi_master_has_dma_segmented_transfer)]
+                SpiInterrupt::DmaTransmitUnderflow => {
+                    w.mst_tx_afifo_rempty_err().bit(enable);
+                    w.dma_outfifo_empty_err().bit(enable)
+                }
                 #[cfg(spi_master_has_app_interrupts)]
                 SpiInterrupt::App2 => w.app2().bit(enable),
                 #[cfg(spi_master_has_app_interrupts)]
@@ -113,6 +120,14 @@ pub(super) fn interrupts(driver: &Driver) -> EnumSet<SpiInterrupt> {
     if ints.dma_seg_trans_done().bit() {
         res.insert(SpiInterrupt::DmaSegmentedTransferDone);
     }
+    #[cfg(spi_master_has_dma_segmented_transfer)]
+    if ints.seg_magic_err().bit() {
+        res.insert(SpiInterrupt::SegmentMagicError);
+    }
+    #[cfg(spi_master_has_dma_segmented_transfer)]
+    if ints.mst_tx_afifo_rempty_err().bit() || ints.dma_outfifo_empty_err().bit() {
+        res.insert(SpiInterrupt::DmaTransmitUnderflow);
+    }
     #[cfg(spi_master_has_app_interrupts)]
     if ints.app2().bit() {
         res.insert(SpiInterrupt::App2);
@@ -132,6 +147,13 @@ pub(super) fn clear_interrupts(driver: &Driver, interrupts: EnumSet<SpiInterrupt
                 SpiInterrupt::TransferDone => w.trans_done().clear_bit_by_one(),
                 #[cfg(spi_master_has_dma_segmented_transfer)]
                 SpiInterrupt::DmaSegmentedTransferDone => w.dma_seg_trans_done().clear_bit_by_one(),
+                #[cfg(spi_master_has_dma_segmented_transfer)]
+                SpiInterrupt::SegmentMagicError => w.seg_magic_err().clear_bit_by_one(),
+                #[cfg(spi_master_has_dma_segmented_transfer)]
+                SpiInterrupt::DmaTransmitUnderflow => {
+                    w.mst_tx_afifo_rempty_err().clear_bit_by_one();
+                    w.dma_outfifo_empty_err().clear_bit_by_one()
+                }
                 #[cfg(spi_master_has_app_interrupts)]
                 SpiInterrupt::App2 => w.app2().clear_bit_by_one(),
                 #[cfg(spi_master_has_app_interrupts)]

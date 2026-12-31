@@ -1071,8 +1071,14 @@ unsafe impl Sync for State {}
 #[ram]
 pub(super) fn handle_async(info: &'static Info, state: &'static State) {
     let driver = Driver { info, state };
-    if driver.interrupts().contains(SpiInterrupt::TransferDone) {
-        driver.enable_listen(SpiInterrupt::TransferDone.into(), false);
+    let events: EnumSet<SpiInterrupt> = SpiInterrupt::TransferDone.into();
+    #[cfg(all(spi_master_has_dma_segmented_transfer, spi_master_version = "3"))]
+    let events = events
+        | SpiInterrupt::DmaSegmentedTransferDone
+        | SpiInterrupt::SegmentMagicError
+        | SpiInterrupt::DmaTransmitUnderflow;
+    if !driver.interrupts().is_disjoint(events) {
+        driver.enable_listen(events, false);
         state.waker.wake();
     }
 }
