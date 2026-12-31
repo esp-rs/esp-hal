@@ -35,8 +35,7 @@ SECTIONS {
     LONG(_direct_boot_data_src) LONG(_direct_boot_data_dst) LONG(_direct_boot_data_end)
     _direct_boot_copy_table_end = ABSOLUTE(.) - IROM_BASE + DROM_BASE;
 
-    /* RTC memory keeps its contents over deep sleep, so `early_init` copies these only when the
-       chip did not wake up from it. */
+    /* Each bank has a text entry followed by a data entry. Deep-sleep wake skips only text. */
     _direct_boot_rtc_copy_table_start = ABSOLUTE(.) - IROM_BASE + DROM_BASE;
     LONG(_direct_boot_rtc_fast_text_src) LONG(_direct_boot_rtc_fast_text_dst) LONG(_direct_boot_rtc_fast_text_end)
     LONG(_direct_boot_rtc_fast_data_src) LONG(_direct_boot_rtc_fast_data_dst) LONG(_direct_boot_rtc_fast_data_end)

@@ -359,8 +359,15 @@ unsafe extern "C" fn init_ram() {
         #[cfg_attr(xtensa, link_name = "_xtensa_lx_rt_zero_fill")]
         fn zero(start: usize, end: usize);
 
+        #[cfg_attr(riscv, link_name = "_esp_riscv_rt_copy")]
+        #[cfg_attr(xtensa, link_name = "_xtensa_lx_rt_copy")]
+        fn copy(src: usize, start: usize, end: usize);
+
         static _dram2_uninit_bss_start: [u8; 0];
         static _dram2_uninit_bss_end: [u8; 0];
+        static _rtc_fast_data_load: [u8; 0];
+        static _rtc_fast_data_start: [u8; 0];
+        static _rtc_fast_data_end: [u8; 0];
         static _rtc_fast_bss_start: [u8; 0];
         static _rtc_fast_bss_end: [u8; 0];
         static _rtc_fast_persistent_start: [u8; 0];
@@ -369,6 +376,9 @@ unsafe extern "C" fn init_ram() {
 
     #[cfg(xtensa)]
     unsafe extern "C" {
+        static _rtc_slow_data_load: [u8; 0];
+        static _rtc_slow_data_start: [u8; 0];
+        static _rtc_slow_data_end: [u8; 0];
         static _rtc_slow_bss_start: [u8; 0];
         static _rtc_slow_bss_end: [u8; 0];
         static _rtc_slow_persistent_start: [u8; 0];
@@ -379,6 +389,20 @@ unsafe extern "C" fn init_ram() {
         #[cfg(xtensa)]
         configure_cpu_caches();
 
+        let fast = (&raw const _rtc_fast_data_start).addr();
+        let fast_src = (&raw const _rtc_fast_data_load).addr();
+        if fast_src != fast {
+            copy(fast_src, fast, (&raw const _rtc_fast_data_end).addr());
+        }
+        #[cfg(xtensa)]
+        {
+            let slow = (&raw const _rtc_slow_data_start).addr();
+            let slow_src = (&raw const _rtc_slow_data_load).addr();
+            if slow_src != slow {
+                copy(slow_src, slow, (&raw const _rtc_slow_data_end).addr());
+            }
+        }
+
         zero_bss(
             &raw const _dram2_uninit_bss_start,
             &raw const _dram2_uninit_bss_end,
@@ -387,41 +411,11 @@ unsafe extern "C" fn init_ram() {
         #[cfg(xtensa)]
         zero_bss(&raw const _rtc_slow_bss_start, &raw const _rtc_slow_bss_end);
 
-        #[cfg(xtensa)]
-        const CLEAR_PERSISTENT_MASK: u32 = {
-            // Fold `from_repr` at compile time so `-Os` / `-Oz` cannot emit a switch table in
-            // `.data` before `Reset` copies `.data`.
-            let mut mask = 0u32;
-            let mut code = 0usize;
-            while code < 32 {
-                if matches!(
-                    SocResetReason::from_repr(code),
-                    None | Some(SocResetReason::ChipPowerOn)
-                ) {
-                    mask |= 1 << code;
-                }
-                code += 1;
-            }
-            mask
-        };
-
-        let fast_start = (&raw const _rtc_fast_persistent_start).addr();
-        let fast_end = (&raw const _rtc_fast_persistent_end).addr();
-        let clear_persistent = cfg_select! {
-            riscv => {
-                fast_start < fast_end
-                    && crate::rom::rtc_get_reset_reason(0) == SocResetReason::ChipPowerOn as u32
-            }
-            xtensa => {
-                CLEAR_PERSISTENT_MASK
-                    .checked_shr(crate::rom::rtc_get_reset_reason(0))
-                    .unwrap_or(1)
-                    & 1
-                    != 0
-            }
-        };
-        if clear_persistent {
-            zero(fast_start, fast_end);
+        if crate::rom::rtc_get_reset_reason(0) == SocResetReason::ChipPowerOn as u32 {
+            zero_bss(
+                &raw const _rtc_fast_persistent_start,
+                &raw const _rtc_fast_persistent_end,
+            );
             #[cfg(xtensa)]
             zero_bss(
                 &raw const _rtc_slow_persistent_start,

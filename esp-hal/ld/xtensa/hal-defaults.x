@@ -6,6 +6,14 @@ PROVIDE(__sidata = 0);
 __sbss = _bss_start;
 __ebss = _bss_end;
 
+/* A bootloader that loads RTC data in place needs no further copy. */
+PROVIDE(_rtc_fast_data_start = _bss_start);
+PROVIDE(_rtc_fast_data_end = _bss_start);
+PROVIDE(_rtc_slow_data_start = _bss_start);
+PROVIDE(_rtc_slow_data_end = _bss_start);
+_rtc_fast_data_load = DEFINED(_rtc_data_load) ? LOADADDR(.rtc_fast.data) : _rtc_fast_data_start;
+_rtc_slow_data_load = DEFINED(_rtc_data_load) ? LOADADDR(.rtc_slow.data) : _rtc_slow_data_start;
+
 PROVIDE(__post_init = no_init_hook);
 PROVIDE(_setup_interrupts = _default_setup_interrupts);
 PROVIDE(hal_main = main);

@@ -3,10 +3,8 @@
 //! Besides printing, this checks what direct boot is responsible for: nothing but the entry stub
 //! of `esp-bootloader-direct-boot` loads RAM.
 //!
-//! After a few seconds the chip enters deep sleep and wakes up again, so every other boot is a
-//! deep-sleep wakeup. Initialized RTC fast memory statics are loaded from flash after any other
-//! reset, and keep their values over deep sleep. Chips without deep sleep support in esp-hal stay
-//! awake.
+//! After deep sleep the RTC data must have its initial value again. Only the persistent
+//! counter keeps its value. Chips without deep sleep support in esp-hal stay awake.
 
 //% CHIP_FILTER: !esp32 && !esp32s2
 
@@ -27,7 +25,7 @@ use esp_hal::{
     main,
     peripherals::FROM_CPU_INTR2,
     ram,
-    rtc_cntl::{SocResetReason, reset_reason},
+    rtc_cntl::reset_reason,
     system::Cpu,
     time::{Duration, Instant},
 };
@@ -40,11 +38,14 @@ const DATA_PATTERN: u32 = 0xC0FF_EE42;
 static mut DATA_CHECK: u32 = DATA_PATTERN;
 static mut BSS_CHECK: u32 = 0;
 
-// The pattern, and a counter of the boots since the last reset that was not a deep-sleep wakeup.
 // The linker scripts of these chips have no RTC fast memory.
 #[cfg(not(any(feature = "esp32c2", feature = "esp32c61", feature = "esp32h4")))]
 #[ram(unstable(rtc_fast))]
 static mut RTC_DATA_CHECK: [u32; 2] = [DATA_PATTERN, 0];
+
+#[cfg(not(any(feature = "esp32c2", feature = "esp32c61", feature = "esp32h4")))]
+#[ram(unstable(rtc_fast, persistent))]
+static mut BOOTS: u32 = 0;
 
 static SWINT_FIRED: AtomicBool = AtomicBool::new(false);
 
@@ -74,7 +75,6 @@ fn main() -> ! {
 
     let reason = reset_reason(Cpu::ProCpu);
     log::info!("reset reason: {:?}", reason);
-    let deep_sleep_wakeup = reason == Some(SocResetReason::CoreDeepSleep);
 
     // SAFETY: single-threaded, no references are created.
     let (data, bss) = unsafe {
@@ -90,22 +90,16 @@ fn main() -> ! {
     #[cfg(not(any(feature = "esp32c2", feature = "esp32c61", feature = "esp32h4")))]
     {
         // SAFETY: single-threaded, no references are created.
-        let [pattern, boots] = unsafe {
+        let (data, boots) = unsafe {
             let rtc_data = addr_of!(RTC_DATA_CHECK).read_volatile();
-            addr_of_mut!(RTC_DATA_CHECK).write_volatile([rtc_data[0], rtc_data[1].wrapping_add(1)]);
-            rtc_data
+            addr_of_mut!(RTC_DATA_CHECK).write_volatile([0, 1]);
+            let boots = addr_of!(BOOTS).read_volatile();
+            addr_of_mut!(BOOTS).write_volatile(boots.saturating_add(1));
+            (rtc_data, boots)
         };
-        if deep_sleep_wakeup {
-            report(
-                "RTC .data kept over deep sleep",
-                pattern == DATA_PATTERN && boots > 0,
-            );
-            log::info!("deep-sleep wakeups since the last reset: {}", boots);
-        } else {
-            report(
-                "RTC .data copied from flash",
-                pattern == DATA_PATTERN && boots == 0,
-            );
+        report("RTC .data copied from flash", data == [DATA_PATTERN, 0]);
+        if reason == Some(esp_hal::rtc_cntl::SocResetReason::CoreDeepSleep) {
+            report("RTC .persistent kept over deep sleep", boots > 0);
         }
     }
 

@@ -62,6 +62,9 @@ __sbss = _bss_start;
 __ebss = _bss_end;
 
 /* Empty ranges on chips without RTC fast RAM. */
+PROVIDE(_rtc_fast_data_start = _bss_start);
+PROVIDE(_rtc_fast_data_end = _bss_start);
+_rtc_fast_data_load = DEFINED(_rtc_data_load) ? _rtc_data_load : _rtc_fast_data_start;
 PROVIDE(_rtc_fast_bss_start = _bss_start);
 PROVIDE(_rtc_fast_bss_end = _bss_start);
 PROVIDE(_rtc_fast_persistent_start = _bss_start);

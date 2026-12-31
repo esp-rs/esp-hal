@@ -21,8 +21,30 @@ use esp_hal::{
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
+#[cfg(not(any(esp32c2, esp32c61, esp32h4)))]
+#[esp_hal::ram(unstable(rtc_fast))]
+static FAST: static_cell::ConstStaticCell<[u8; 2048]> =
+    static_cell::ConstStaticCell::new([0; 2048]);
+
+#[cfg(xtensa)]
+#[esp_hal::ram(unstable(rtc_slow))]
+static SLOW: static_cell::ConstStaticCell<u32> = static_cell::ConstStaticCell::new(0x1234_5678);
+
 #[main]
 fn main() -> ! {
+    #[cfg(not(any(esp32c2, esp32c61, esp32h4)))]
+    {
+        let buffer = FAST.take();
+        assert!(buffer.iter().all(|&byte| byte == 0));
+        buffer.fill(0xff);
+    }
+    #[cfg(xtensa)]
+    {
+        let word = SLOW.take();
+        assert_eq!(*word, 0x1234_5678);
+        *word = 0;
+    }
+
     let peripherals = esp_hal::init(esp_hal::Config::default());
     esp_log::init_uart!(peripherals);
 

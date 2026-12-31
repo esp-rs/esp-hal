@@ -68,6 +68,27 @@ pub unsafe extern "C" fn zero_fill(start: usize, end: usize) {
     );
 }
 
+// Linker ranges can span multiple Rust allocations, so copy them in assembly.
+#[doc(hidden)]
+#[unsafe(naked)]
+#[unsafe(link_section = ".init")]
+#[unsafe(export_name = "_esp_riscv_rt_copy")]
+pub unsafe extern "C" fn copy(src: usize, dst: usize, end: usize) {
+    core::arch::naked_asm!(
+        "
+        bgeu a1, a2, 3f
+    2:
+        lw   t0, 0(a0)
+        sw   t0, 0(a1)
+        addi a0, a0, 4
+        addi a1, a1, 4
+        bltu a1, a2, 2b
+    3:
+        ret
+        "
+    );
+}
+
 cfg_global_asm! {
     r#"
 .section .init, "ax"

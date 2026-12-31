@@ -90,15 +90,18 @@ mod unified_main;
 ///   PSRAM has its own address window, such as the ESP32-S31. If the statics do not fit in PSRAM,
 ///   the start-up stops.
 ///
+/// Startup restores the initial value of each `rtc_fast` or `rtc_slow` static after deep sleep
+/// unless you specify `persistent` or `zeroed`. With the ESP-IDF bootloader, use espflash 4.7
+/// or later to place the initial values at their load addresses.
+///
 /// Using both `rtc_fast` and `rtc_slow`, or `persistent` and `zeroed`, together is an error.
 /// `checked` on a `static`, or with `rtc_fast` or `rtc_slow`, is also an error. `psram` with
 /// another memory option, `persistent`, or `checked`, is also an error.
 ///
 /// ## `persistent`
 ///
-/// Initialize the memory to zero after the initial boot. Thereafter,
-/// initialization is skipped to allow communication across `software_reset()`,
-/// deep sleep, watchdog timeouts, etc.
+/// Startup clears the memory only when the ROM reports a power-on reset.
+/// It leaves the contents intact for all other reset reasons, including unknown ones.
 ///
 /// Types used must implement [`bytemuck::AnyBitPattern`].
 ///
