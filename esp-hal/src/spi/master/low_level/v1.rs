@@ -4,7 +4,10 @@ use super::{
     super::{DataMode, SpiInterrupt},
     Driver,
 };
-use crate::spi::{Error, Mode};
+use crate::{
+    clock::ll::SpiSckConfig,
+    spi::{Error, Mode},
+};
 
 pub(super) fn abort_transfer(driver: &Driver) {
     // CPU-controlled transfer abort on ESP32 works by briefly toggling slave mode.
@@ -107,20 +110,9 @@ pub(super) fn clear_interrupts(driver: &Driver, interrupts: EnumSet<SpiInterrupt
     }
 }
 
-pub(super) fn apply_config(driver: &Driver) {
-    let source_freq_hz = crate::soc::clocks::apb_clk_frequency() as i32;
-
-    let clock_reg = driver.regs().clock().read();
-    let eff_clk = if clock_reg.clk_equ_sysclk().bit_is_set() {
-        source_freq_hz
-    } else {
-        let pre = clock_reg.clkdiv_pre().bits() as i32 + 1;
-        let n = clock_reg.clkcnt_n().bits() as i32 + 1;
-        source_freq_hz / (pre * n)
-    };
-
-    let apbclk_khz = source_freq_hz / 1000;
-    let spiclk_apb_n = source_freq_hz / eff_clk;
+pub(super) fn configure_input_timing(driver: &Driver, apb_hz: u32, sck: SpiSckConfig) {
+    let apbclk_khz = apb_hz / 1000;
+    let spiclk_apb_n = sck.n() * sck.pre();
 
     // Change from esp-idf: `input_delay_ns` also represents the GPIO matrix delay.
     let input_delay_ns = 25; // TODO: allow configuring input delay.

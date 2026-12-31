@@ -96,6 +96,7 @@ system_clocks = { clock_tree = [
             { name = "PLL_F48M", outputs = "PLL_F48M_CLK", default = true },
             { name = "RC_FAST",  outputs = "RC_FAST_CLK" },
         ] },
+        { name = "SCK", type = "generic", output = "FUNCTION_CLOCK / (n * pre)", params = { n = "1 ..= 64", pre = "1 ..= 16" }, reject = "n == 1 && pre != 1" },
     ] },
     # PCR.i2s_{tx,rx}_clkm_conf.i2s_{tx,rx}_clkm_sel, see `i2s_ll_tx_clk_set_src`. Source 3
     # is an external clock on the MCLK pad, which the clock tree cannot describe.

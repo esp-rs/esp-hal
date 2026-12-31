@@ -11,19 +11,9 @@ impl SpiInstance {
         _old_config: Option<SpiFunctionClockConfig>,
         new_config: SpiFunctionClockConfig,
     ) {
-        let regs = match self {
-            #[cfg(soc_has_spi2)]
-            SpiInstance::Spi2 => crate::peripherals::SPI2::regs(),
-            #[cfg(soc_has_spi3)]
-            SpiInstance::Spi3 => crate::peripherals::SPI3::regs(),
-        };
-        regs.clk_gate().modify(|_, w| {
-            let bit = cfg_select! {
-                esp32c2 => matches!(new_config, SpiFunctionClockConfig::Pll40m),
-                esp32c3 => matches!(new_config, SpiFunctionClockConfig::Pll80m),
-                esp32s3 => matches!(new_config, SpiFunctionClockConfig::Apb),
-            };
-            w.mst_clk_sel().bit(bit)
+        self.regs().clk_gate().modify(|_, w| {
+            w.mst_clk_sel()
+                .bit(new_config != SpiFunctionClockConfig::Xtal)
         });
     }
 }

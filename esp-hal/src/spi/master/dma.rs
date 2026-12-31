@@ -1462,6 +1462,12 @@ aligned, otherwise the driver requires copying the entire buffer."
         self.driver().apply_config(config)
     }
 
+    /// Returns the configured SCK frequency, rounded down to whole hertz.
+    #[instability::unstable]
+    pub fn frequency(&self) -> Rate {
+        self.driver().frequency()
+    }
+
     /// Applies a DMA configuration to both halves of the DMA channel.
     ///
     /// # Errors
