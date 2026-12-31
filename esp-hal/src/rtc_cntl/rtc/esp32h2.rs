@@ -61,6 +61,8 @@ pub(crate) fn init(_config: &ClockConfig) {
             w.hp_sleep_sys_clk_slp_sel().set_bit();
             w.hp_sleep_icg_slp_sel().set_bit()
         });
+        pmu.hp_sleep_hp_sys_cntl()
+            .modify(|_, w| w.hp_sleep_uart_wakeup_en().set_bit());
 
         // The retention parameters that the REGDMA uses between the active and the sleep state.
         // See <https://github.com/espressif/esp-idf/blob/4d80c1b29ae/components/esp_hw_support/port/esp32h2/pmu_param.c#L278-L322>.
