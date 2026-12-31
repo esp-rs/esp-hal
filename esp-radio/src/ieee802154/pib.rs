@@ -76,6 +76,8 @@ struct Pib {
     ext_addr: [[u8; IEEE802154_FRAME_EXT_ADDR_SIZE]; IEEE802154_MULTIPAN_MAX],
     cca_threshold: i8,
     cca_mode: CcaMode,
+    /// A setting changed since [`ieee802154_pib_update`] last wrote them to the hardware.
+    pending: bool,
 }
 
 static PIB: NonReentrantMutex<Pib> = NonReentrantMutex::new(Pib {
@@ -95,6 +97,8 @@ static PIB: NonReentrantMutex<Pib> = NonReentrantMutex::new(Pib {
     ext_addr: [[0; IEEE802154_FRAME_EXT_ADDR_SIZE]; IEEE802154_MULTIPAN_MAX],
     cca_threshold: 0,
     cca_mode: CcaMode::Carrier,
+    // Initialized to `true` in `ieee802154_pib_init()`. `false` here keeps the static in `.bss`.
+    pending: false,
 });
 
 pub(crate) fn ieee802154_pib_init() {
@@ -117,32 +121,44 @@ pub(crate) fn ieee802154_pib_init() {
             ext_addr: [[0xffu8; IEEE802154_FRAME_EXT_ADDR_SIZE]; IEEE802154_MULTIPAN_MAX],
             cca_threshold: CONFIG_IEEE802154_CCA_THRESHOLD,
             cca_mode: CcaMode::Ed,
+            pending: true,
         }
     });
 }
 
+/// Stores a setting, and marks the settings as pending if its value changed.
+fn pib_set<T: PartialEq>(field: impl FnOnce(&mut Pib) -> &mut T, value: T) {
+    PIB.with(|pib| {
+        let field = field(pib);
+        if *field != value {
+            *field = value;
+            pib.pending = true;
+        }
+    })
+}
+
 pub(crate) fn ieee802154_pib_set_panid(index: u8, panid: u16) {
-    PIB.with(|pib| pib.panid[index as usize] = panid)
+    pib_set(|pib| &mut pib.panid[index as usize], panid)
 }
 
 pub(crate) fn ieee802154_pib_set_promiscuous(enable: bool) {
-    PIB.with(|pib| pib.promiscuous = enable)
+    pib_set(|pib| &mut pib.promiscuous, enable)
 }
 
 pub(crate) fn ieee802154_pib_set_auto_ack_tx(enable: bool) {
-    PIB.with(|pib| pib.auto_ack_tx = enable)
+    pib_set(|pib| &mut pib.auto_ack_tx, enable)
 }
 
 pub(crate) fn ieee802154_pib_set_auto_ack_rx(enable: bool) {
-    PIB.with(|pib| pib.auto_ack_rx = enable)
+    pib_set(|pib| &mut pib.auto_ack_rx, enable)
 }
 
 pub(crate) fn ieee802154_pib_set_enhance_ack_tx(enable: bool) {
-    PIB.with(|pib| pib.enhance_ack_tx = enable)
+    pib_set(|pib| &mut pib.enhance_ack_tx, enable)
 }
 
 pub(crate) fn ieee802154_pib_set_coordinator(enable: bool) {
-    PIB.with(|pib| pib.coordinator = enable)
+    pib_set(|pib| &mut pib.coordinator, enable)
 }
 
 pub(crate) fn ieee802154_pib_set_rx_when_idle(enable: bool) {
@@ -154,38 +170,45 @@ pub(crate) fn ieee802154_pib_get_rx_when_idle() -> bool {
 }
 
 pub(crate) fn ieee802154_pib_set_tx_power(power: i8) {
-    PIB.with(|pib| pib.txpower = power)
+    pib_set(|pib| &mut pib.txpower, power)
 }
 
 pub(crate) fn ieee802154_pib_set_channel(channel: u8) {
-    PIB.with(|pib| pib.channel = channel)
+    pib_set(|pib| &mut pib.channel, channel)
 }
 
 pub(crate) fn ieee802154_pib_set_pending_mode(mode: PendingMode) {
-    PIB.with(|pib| pib.pending_mode = mode)
+    pib_set(|pib| &mut pib.pending_mode, mode)
 }
 
 pub(crate) fn ieee802154_pib_set_short_address(index: u8, address: u16) {
-    PIB.with(|pib| pib.short_addr[index as usize] = address)
+    pib_set(|pib| &mut pib.short_addr[index as usize], address)
 }
 
 pub(crate) fn ieee802154_pib_set_extended_address(
     index: u8,
     address: [u8; IEEE802154_FRAME_EXT_ADDR_SIZE],
 ) {
-    PIB.with(|pib| pib.ext_addr[index as usize] = address)
+    pib_set(|pib| &mut pib.ext_addr[index as usize], address)
 }
 
 pub(crate) fn ieee802154_pib_set_cca_threshold(cca_threshold: i8) {
-    PIB.with(|pib| pib.cca_threshold = cca_threshold)
+    pib_set(|pib| &mut pib.cca_threshold, cca_threshold)
 }
 
 pub(crate) fn ieee802154_pib_set_cca_mode(mode: CcaMode) {
-    PIB.with(|pib| pib.cca_mode = mode)
+    pib_set(|pib| &mut pib.cca_mode, mode)
+}
+
+/// Whether a changed setting is not in the hardware yet.
+pub(crate) fn ieee802154_pib_is_pending() -> bool {
+    PIB.with(|pib| pib.pending)
 }
 
 pub(crate) fn ieee802154_pib_update() {
     PIB.with(|pib| {
+        pib.pending = false;
+
         set_freq(channel_to_freq(pib.channel));
         set_power(ieee802154_txpower_convert(&pib.tx_pwr_table, pib.txpower));
 

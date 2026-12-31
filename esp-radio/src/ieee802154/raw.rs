@@ -361,7 +361,12 @@ pub fn ieee802154_receive() -> i32 {
     STATE.with(|state| {
         wake(state);
 
-        if state.state == Ieee802154State::Receive || state.state == Ieee802154State::TxAck {
+        // A deferred transmission applies the settings when it starts. It starts when the current
+        // operation ends, so do not abort that operation.
+        let up_to_date = state.pending_tx.is_some() || !ieee802154_pib_is_pending();
+        if up_to_date
+            && (state.state == Ieee802154State::Receive || state.state == Ieee802154State::TxAck)
+        {
             // already in rx or tx_ack state, don't abort current operation
             return;
         }
