@@ -210,17 +210,21 @@ pub(super) fn disable_interrupt() {
 }
 
 pub(super) async fn wait_for_touch(touch_nr: u8, threshold: u16) {
-    let touched = asynch::TouchFuture::new(touch_nr);
+    let mask = 1 << touch_nr;
     let already_touched = LOCK.lock(|| {
+        // A dropped future can leave its pad marked as touched.
+        asynch::clear_touched(mask);
         set_threshold(touch_nr, threshold);
         // `clear_interrupt` resets `touch_meas_en` for all pads at once, so harvest any other
         // listening pads that were already touched before clearing.
-        let already_touched = pins_touched() & (listening_pads() & !(1 << touch_nr));
+        let already_touched = pins_touched() & (listening_pads() & !mask);
         set_listening(already_touched, false);
         clear_interrupt();
-        set_listening(1 << touch_nr, true);
+        asynch::mark_touched(already_touched);
+        set_listening(mask, true);
         already_touched
     });
+    let touched = asynch::TouchFuture::new(touch_nr);
     asynch::wake_touched(already_touched);
     touched.await;
 }
@@ -242,6 +246,17 @@ mod asynch {
     /// The pads that were touched since their [`TouchFuture`] was created.
     static TOUCHED_PINS: AtomicU16 = AtomicU16::new(0);
 
+    pub(super) fn clear_touched(pads: u16) {
+        TOUCHED_PINS.fetch_and(!pads, Ordering::Release);
+    }
+
+    #[inline(always)]
+    pub(super) fn mark_touched(pads: u16) {
+        if pads != 0 {
+            TOUCHED_PINS.fetch_or(pads, Ordering::Release);
+        }
+    }
+
     #[must_use = "futures do nothing unless you `.await` or poll them"]
     pub(super) struct TouchFuture {
         touch_nr: u8,
@@ -249,8 +264,6 @@ mod asynch {
 
     impl TouchFuture {
         pub(super) fn new(touch_nr: u8) -> Self {
-            // A dropped future can leave its pad marked as touched.
-            TOUCHED_PINS.fetch_and(!(1 << touch_nr), Ordering::Release);
             Self { touch_nr }
         }
     }
@@ -271,7 +284,7 @@ mod asynch {
 
             if pins & (1 << self.touch_nr) != 0 {
                 // clear the pin to signal that this pin was handled.
-                TOUCHED_PINS.fetch_and(!(1 << self.touch_nr), Ordering::Release);
+                clear_touched(1 << self.touch_nr);
                 Poll::Ready(())
             } else {
                 Poll::Pending
@@ -285,7 +298,6 @@ mod asynch {
             return;
         }
 
-        TOUCHED_PINS.fetch_or(touched, Ordering::Release);
         for (i, waker) in TOUCH_WAKERS.iter().enumerate() {
             if touched & (1 << i) != 0 {
                 waker.wake();
@@ -302,6 +314,7 @@ mod asynch {
             let touched = pins_touched() & listening_pads();
             set_listening(touched, false);
             clear_interrupt();
+            mark_touched(touched);
             touched
         });
 
