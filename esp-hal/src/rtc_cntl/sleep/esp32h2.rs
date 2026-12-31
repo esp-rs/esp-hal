@@ -25,10 +25,18 @@ pub struct AnalogSleepConfig {
     pub regulator_xpd: bool,
     /// Whether the supply of the radio transceiver stays on.
     pub trx_xpd: bool,
-    /// Whether the sleep supplies of the high-power memory and logic stay on.
-    pub slp_xpd: bool,
+    /// Whether the bias circuits of the high-power system enter their low-current mode.
+    pub hp_bias_sleep: bool,
+    /// Voltage level of the high-power regulator.
+    pub hp_dbias: u8,
+    /// Driver strength of the high-power regulator. A set bit turns a part of the driver off.
+    pub hp_drv_b: u32,
+    /// Whether the bias circuits of the low-power system enter their low-current mode.
+    pub lp_bias_sleep: bool,
     /// Voltage level of the low-power regulator.
     pub lp_dbias: u8,
+    /// Driver strength of the low-power regulator. A set bit turns a part of the driver off.
+    pub lp_drv_b: u8,
 }
 
 impl AnalogSleepConfig {
@@ -37,34 +45,70 @@ impl AnalogSleepConfig {
             // PMU_SLEEP_ANALOG_DSLP_CONFIG_DEFAULT
             regulator_xpd: false,
             trx_xpd: false,
-            slp_xpd: false,
-            lp_dbias: efuse::deep_sleep_lp_dbias(),
+            hp_bias_sleep: false,
+            hp_dbias: 0,
+            hp_drv_b: 0,
+            lp_bias_sleep: true,
+            lp_dbias: efuse::sleep_lp_dbias(),
+            lp_drv_b: 7,
         }
     }
 
-    fn defaults_light_sleep() -> Self {
-        // The PMU keeps the deep sleep values after the wakeup. These are the reset values.
+    fn defaults_light_sleep(pd_flags: PowerDownFlags) -> Self {
+        // A clock that runs during the sleep needs the active voltages.
+        let (hp_dbias, lp_dbias) = if pd_flags.pd_xtal() && pd_flags.pd_rc_fast() {
+            (1, efuse::sleep_lp_dbias()) // 0.6 V, 0.7 V
+        } else {
+            (efuse::active_hp_dbias(), efuse::active_lp_dbias())
+        };
+
         Self {
+            // PMU_SLEEP_ANALOG_LSLP_CONFIG_DEFAULT
             regulator_xpd: true,
-            trx_xpd: true,
-            slp_xpd: true,
-            lp_dbias: 17,
+            trx_xpd: pd_flags.pd_xtal().not(),
+            hp_bias_sleep: pd_flags.pd_xtal(),
+            hp_dbias,
+            hp_drv_b: 0xFF_FFF8,
+            lp_bias_sleep: pd_flags.pd_xtal(),
+            lp_dbias,
+            lp_drv_b: 0,
         }
     }
 
     fn apply(&self) {
         // pmu_sleep_analog_init
-        PMU::regs()
-            .hp_sleep_bias()
-            .modify(|_, w| w.hp_sleep_xpd_trx().bit(self.trx_xpd));
-        PMU::regs().hp_sleep_hp_regulator0().modify(|_, w| {
-            w.hp_sleep_hp_regulator_xpd().bit(self.regulator_xpd);
-            w.hp_sleep_hp_regulator_slp_mem_xpd().bit(self.slp_xpd);
-            w.hp_sleep_hp_regulator_slp_logic_xpd().bit(self.slp_xpd)
-        });
-        PMU::regs()
-            .lp_sleep_lp_regulator0()
-            .modify(|_, w| unsafe { w.lp_sleep_lp_regulator_dbias().bits(self.lp_dbias) });
+        unsafe {
+            // HP SLEEP (hp_sleep_*)
+            PMU::regs().hp_sleep_bias().modify(|_, w| {
+                w.hp_sleep_xpd_trx().bit(self.trx_xpd);
+                w.hp_sleep_pd_cur().bit(self.hp_bias_sleep);
+                w.sleep().bit(self.hp_bias_sleep)
+            });
+            PMU::regs().hp_sleep_hp_regulator0().modify(|_, w| {
+                w.hp_sleep_hp_regulator_xpd().bit(self.regulator_xpd);
+                w.hp_sleep_hp_regulator_slp_mem_xpd().clear_bit();
+                w.hp_sleep_hp_regulator_slp_logic_xpd().clear_bit();
+                w.hp_sleep_hp_regulator_dbias().bits(self.hp_dbias)
+            });
+            PMU::regs()
+                .hp_sleep_hp_regulator1()
+                .modify(|_, w| w.hp_sleep_hp_regulator_drv_b().bits(self.hp_drv_b));
+
+            // LP SLEEP (lp_sleep_*)
+            PMU::regs().lp_sleep_bias().modify(|_, w| {
+                w.lp_sleep_pd_cur().bit(self.lp_bias_sleep);
+                w.sleep().bit(self.lp_bias_sleep)
+            });
+            PMU::regs().lp_sleep_lp_regulator0().modify(|_, w| {
+                w.lp_sleep_lp_regulator_slp_xpd().clear_bit();
+                w.lp_sleep_lp_regulator_slp_dbias().bits(0);
+                w.lp_sleep_lp_regulator_xpd().set_bit();
+                w.lp_sleep_lp_regulator_dbias().bits(self.lp_dbias)
+            });
+            PMU::regs()
+                .lp_sleep_lp_regulator1()
+                .modify(|_, w| w.lp_sleep_lp_regulator_drv_b().bits(self.lp_drv_b));
+        }
     }
 }
 
@@ -557,9 +601,8 @@ impl RtcSleepConfig {
             // Light sleep: the digital and top domains stay powered (so execution
             // resumes in place; the top domain must also stay on for any EXT1/GPIO
             // wakeup). Power down the analog clock sources nothing needs while the
-            // core is clock-gated to cut power. Unlike the C5/C6 family, H2's
-            // light-sleep analog config does not lower the HP voltage, so this saves
-            // the oscillator current but not regulator power.
+            // core is clock-gated to cut power. This also lets
+            // `AnalogSleepConfig::defaults_light_sleep` lower the regulator voltages.
             self.pd_flags.set_pd_xtal(true);
             self.pd_flags.set_pd_rc_fast(true);
             self.pd_flags
@@ -604,7 +647,7 @@ impl RtcSleepConfig {
             AnalogSleepConfig::defaults_deep_sleep().apply();
         } else {
             DigitalSleepConfig::defaults_light_sleep(self.pd_flags).apply();
-            AnalogSleepConfig::defaults_light_sleep().apply();
+            AnalogSleepConfig::defaults_light_sleep(self.pd_flags).apply();
         }
 
         param.apply();

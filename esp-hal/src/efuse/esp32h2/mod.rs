@@ -1,4 +1,4 @@
-use crate::{analog::adc::Attenuation, peripherals::EFUSE};
+use crate::{analog::adc::Attenuation, efuse::EfuseField, peripherals::EFUSE};
 
 #[cfg_attr(not(feature = "unstable"), allow(dead_code))]
 mod fields;
@@ -46,19 +46,34 @@ pub fn temperature_sensor_calibration() -> Option<i16> {
     Some(super::sign_magnitude(u32::from(value), 8) as i16)
 }
 
-/// Returns the voltage level of the low-power regulator during deep sleep.
+/// Returns the voltage level of the low-power regulator during sleep.
 ///
 /// See <https://github.com/espressif/esp-idf/blob/4a3d9c600b7e06f2745ee9f43dd48f5cb7cb117b/components/esp_hw_support/port/esp32h2/pmu_sleep.c#L31-L49>.
-pub(crate) fn deep_sleep_lp_dbias() -> u8 {
-    const UNCALIBRATED: u8 = 6;
+pub(crate) fn sleep_lp_dbias() -> u8 {
+    calibrated_dbias(DSLP_DBIAS).unwrap_or(6)
+}
 
+/// Returns the voltage level of the high-power regulator while a high-power clock runs.
+///
+/// See <https://github.com/espressif/esp-idf/blob/4a3d9c600b7e06f2745ee9f43dd48f5cb7cb117b/components/esp_hw_support/port/esp32h2/pmu_param.c#L416-L439>.
+pub(crate) fn active_hp_dbias() -> u8 {
+    calibrated_dbias(ACTIVE_HP_DBIAS).map_or(17, |dbias| (dbias + 2).min(31))
+}
+
+/// Returns the voltage level of the low-power regulator while a high-power clock runs.
+///
+/// See <https://github.com/espressif/esp-idf/blob/4a3d9c600b7e06f2745ee9f43dd48f5cb7cb117b/components/esp_hw_support/port/esp32h2/pmu_param.c#L441-L464>.
+pub(crate) fn active_lp_dbias() -> u8 {
+    calibrated_dbias(ACTIVE_LP_DBIAS).map_or(18, |dbias| (dbias + 2).min(31))
+}
+
+/// Returns the factory calibration in `field`, or `None` if the chip has none.
+fn calibrated_dbias(field: EfuseField) -> Option<u8> {
     if block_version() < (0, 3) {
-        return UNCALIBRATED;
+        return None;
     }
-    match super::read_field_le::<u8>(DSLP_DBIAS) {
-        0 => UNCALIBRATED,
-        dbias => dbias,
-    }
+    let dbias: u8 = super::read_field_le(field);
+    (dbias != 0).then_some(dbias)
 }
 
 /// Returns the version of RTC calibration block.
