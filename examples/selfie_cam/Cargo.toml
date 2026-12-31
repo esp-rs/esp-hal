@@ -31,8 +31,6 @@ esp-rtos = { path = "../../esp-rtos", features = ["embassy", "log-04"] }
 gt911 = "0.3.0"
 sdio = "0.5"
 static_cell = "2.1.1"
-zune-core = { version = "0.5", default-features = false }
-zune-jpeg = { version = "0.5", default-features = false }
 
 [features]
 esp32s31 = [

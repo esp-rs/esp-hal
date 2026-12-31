@@ -1,20 +1,18 @@
 // Baseline quantization and Huffman tables from ITU-T T.81, Annex K.
 
-pub(super) const ZIGZAG_ARR: [u8; 64] = [
+pub(super) const ZIGZAG: [u8; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
     13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
     52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
-pub(super) const LUMINANCE_DC_COEFFICIENTS: [u8; 16] =
-    [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0];
+const LUMINANCE_DC_COEFFICIENTS: [u8; 16] = [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0];
 
-pub(super) const LUMINANCE_DC_VALUES: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const LUMINANCE_DC_VALUES: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
-pub(super) const LUMINANCE_AC_COEFFICIENTS: [u8; 16] =
-    [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d];
+const LUMINANCE_AC_COEFFICIENTS: [u8; 16] = [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d];
 
-pub(super) const LUMINANCE_AC_VALUES: [u8; 162] = [
+const LUMINANCE_AC_VALUES: [u8; 162] = [
     0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
     0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0,
     0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28,
@@ -28,15 +26,13 @@ pub(super) const LUMINANCE_AC_VALUES: [u8; 162] = [
     0xf9, 0xfa,
 ];
 
-pub(super) const CHROMINANCE_DC_COEFFICIENTS: [u8; 16] =
-    [0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0];
+const CHROMINANCE_DC_COEFFICIENTS: [u8; 16] = [0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0];
 
-pub(super) const CHROMINANCE_DC_VALUES: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const CHROMINANCE_DC_VALUES: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
-pub(super) const CHROMINANCE_AC_COEFFICIENTS: [u8; 16] =
-    [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77];
+const CHROMINANCE_AC_COEFFICIENTS: [u8; 16] = [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77];
 
-pub(super) const CHROMINANCE_AC_VALUES: [u8; 162] = [
+const CHROMINANCE_AC_VALUES: [u8; 162] = [
     0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71,
     0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0,
     0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26,
@@ -50,14 +46,30 @@ pub(super) const CHROMINANCE_AC_VALUES: [u8; 162] = [
     0xf9, 0xfa,
 ];
 
-pub(super) const LUMINANCE_QUANTIZATION_TABLE: [u8; 64] = [
-    16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56,
-    14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113,
-    92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+#[derive(Clone, Copy)]
+pub(super) struct HuffmanTable<'a> {
+    pub(super) counts: &'a [u8; 16],
+    pub(super) symbols: &'a [u8],
+}
+
+pub(super) const STANDARD_DC: [HuffmanTable<'_>; 2] = [
+    HuffmanTable {
+        counts: &LUMINANCE_DC_COEFFICIENTS,
+        symbols: &LUMINANCE_DC_VALUES,
+    },
+    HuffmanTable {
+        counts: &CHROMINANCE_DC_COEFFICIENTS,
+        symbols: &CHROMINANCE_DC_VALUES,
+    },
 ];
 
-pub(super) const CHROMINANCE_QUANTIZATION_TABLE: [u8; 64] = [
-    17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99,
-    47, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+pub(super) const STANDARD_AC: [HuffmanTable<'_>; 2] = [
+    HuffmanTable {
+        counts: &LUMINANCE_AC_COEFFICIENTS,
+        symbols: &LUMINANCE_AC_VALUES,
+    },
+    HuffmanTable {
+        counts: &CHROMINANCE_AC_COEFFICIENTS,
+        symbols: &CHROMINANCE_AC_VALUES,
+    },
 ];

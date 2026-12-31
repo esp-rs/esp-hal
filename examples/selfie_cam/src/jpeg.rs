@@ -1,23 +1,32 @@
-//! Encodes RGB565 camera frames in hardware and decodes JPEG files in software.
-
-use alloc::vec;
+//! Encodes RGB565 camera frames and decodes JPEG files in hardware.
 
 use allocator_api2::vec::Vec;
 use esp_alloc::DmaCompatibleExternalMemory;
-use esp_hal::jpeg::{EncodeConfig, Encoder, Error, PixelFormat, Subsampling};
-use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
-use zune_jpeg::{JpegDecoder, errors::DecodeErrors};
+use esp_hal::{
+    jpeg::{
+        DecodeError as JpegDecodeError,
+        DecodeFormat,
+        Decoder,
+        EncodeConfig,
+        EncodeError as JpegEncodeError,
+        EncodeFormat,
+        Encoder,
+        Subsampling,
+    },
+    time::Duration,
+};
 
 use crate::{
-    canvas::rgb565,
+    JpegResources,
     picture::{Frame, HEIGHT, WIDTH},
 };
 
 const QUALITY: u8 = 90;
+const TIMEOUT: Duration = Duration::from_millis(500);
 
 pub enum EncodeError {
     OutOfMemory,
-    Jpeg(Error),
+    Jpeg(JpegEncodeError),
 }
 
 impl core::fmt::Display for EncodeError {
@@ -30,15 +39,21 @@ impl core::fmt::Display for EncodeError {
 }
 
 pub fn encode(
-    encoder: &mut Encoder<'_>,
+    resources: &mut JpegResources<'_>,
     pixels: &[u8],
 ) -> Result<Vec<u8, DmaCompatibleExternalMemory>, EncodeError> {
+    let mut encoder = Encoder::new(
+        resources.jpeg.reborrow(),
+        resources.tx.reborrow(),
+        resources.rx.reborrow(),
+    );
+    encoder.set_timeout(Some(TIMEOUT));
     let config = EncodeConfig {
         width: WIDTH as u16,
         height: HEIGHT as u16,
         quality: QUALITY,
-        input_format: PixelFormat::Rgb565Be,
-        subsampling: Subsampling::Yuv444,
+        input_format: EncodeFormat::Rgb565Be,
+        subsampling: Subsampling::Yuv420,
     };
 
     let mut capacity = 512 * 1024;
@@ -52,22 +67,22 @@ pub fn encode(
                 jpeg.truncate(size);
                 return Ok(jpeg);
             }
-            Err(Error::OutputTooSmall) => capacity *= 2,
+            Err(JpegEncodeError::OutputTooSmall) => capacity *= 2,
             Err(error) => return Err(EncodeError::Jpeg(error)),
         }
     }
 }
 
 pub enum DecodeError {
-    Jpeg(DecodeErrors),
+    Jpeg(JpegDecodeError),
     /// Only pictures from this camera fit.
-    Size(usize, usize),
+    Size(u16, u16),
 }
 
 impl core::fmt::Display for DecodeError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Jpeg(error) => write!(f, "{error:?}"),
+            Self::Jpeg(error) => write!(f, "{error}"),
             Self::Size(width, height) => {
                 write!(f, "{width}x{height} pixels instead of {WIDTH}x{HEIGHT}")
             }
@@ -76,19 +91,24 @@ impl core::fmt::Display for DecodeError {
 }
 
 /// Decodes a 1280x720 JPEG into the frame.
-pub fn decode(jpeg: &[u8], frame: &mut Frame) -> Result<(), DecodeError> {
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
-    decoder.decode_headers().map_err(DecodeError::Jpeg)?;
-    let (width, height) = decoder.dimensions().unwrap();
-    if (width, height) != (WIDTH, HEIGHT) {
-        return Err(DecodeError::Size(width, height));
+pub fn decode(
+    resources: &mut JpegResources<'_>,
+    jpeg: &[u8],
+    frame: &mut Frame,
+) -> Result<(), DecodeError> {
+    let info = Decoder::output_info(jpeg, DecodeFormat::Rgb565Be).map_err(DecodeError::Jpeg)?;
+    if (usize::from(info.width), usize::from(info.height)) != (WIDTH, HEIGHT) {
+        return Err(DecodeError::Size(info.width, info.height));
     }
 
-    let mut rgb = vec![0u8; WIDTH * HEIGHT * 3];
-    decoder.decode_into(&mut rgb).map_err(DecodeError::Jpeg)?;
-    for (pixel, &[r, g, b]) in frame.pixels_mut().iter_mut().zip(rgb.as_chunks().0) {
-        *pixel = rgb565(r, g, b);
-    }
+    let mut decoder = Decoder::new(
+        resources.jpeg.reborrow(),
+        resources.tx.reborrow(),
+        resources.rx.reborrow(),
+    );
+    decoder.set_timeout(Some(TIMEOUT));
+    decoder
+        .decode(jpeg, frame.bytes_mut(), DecodeFormat::Rgb565Be)
+        .map_err(DecodeError::Jpeg)?;
     Ok(())
 }
