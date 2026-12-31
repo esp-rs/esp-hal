@@ -68,7 +68,7 @@ pub(crate) fn is_digital_pad_held(gpio: u8) -> bool {
 
 // A CPU reset does not reset this clock gate. The previous program can leave the gate closed. An
 // access to the LP IO MUX then causes a bus error.
-fn enable_io_clock() {
+pub(crate) fn enable_io_clock() {
     LP_PERI::regs()
         .clk_en()
         .modify(|_, w| w.lp_io_ck_en().set_bit());
@@ -154,6 +154,7 @@ pub(crate) fn set_open_drain_output(lp: u8, enable: bool) {
 
 #[cfg(lp_i2c_master_driver_supported)]
 pub(crate) fn reset_pin(lp: u8) {
+    enable_io_clock();
     output_enable(lp, false);
     set_open_drain_output(lp, false);
 
