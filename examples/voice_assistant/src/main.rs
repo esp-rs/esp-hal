@@ -46,7 +46,6 @@ use esp_hal::{
             dpi::{Config as DpiConfig, Dpi, Format, FrameTiming},
         },
     },
-    ram,
     system::{self, CpuControl},
     time::Rate,
     timer::timg::TimerGroup,
@@ -96,7 +95,7 @@ async fn main(spawner: Spawner) -> ! {
     esp_log::init_uart!(peripherals);
 
     // Large buffers are allocated explicitly in PSRAM, everything else in internal RAM.
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
+    esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
     esp_alloc::heap_allocator!(size: 96 * 1024);
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
 

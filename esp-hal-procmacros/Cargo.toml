@@ -66,7 +66,7 @@ is-lp-core = []
 ## ULP core.
 is-ulp-core = []
 
-# Enables `ram(reclaimed)`
+# Enables `reclaimed` and `ram(reclaimed)`
 __esp_idf_bootloader = []
 
 [lints.rust]

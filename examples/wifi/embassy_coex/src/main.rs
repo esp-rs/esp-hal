@@ -37,7 +37,6 @@ use esp_alloc as _;
 use esp_backtrace as _;
 use esp_hal::{
     clock::{ClockConfig, CpuClock},
-    ram,
     rng::Rng,
     timer::timg::TimerGroup,
 };
@@ -99,12 +98,12 @@ cfg_select! {
         use esp_hal::rtc_cntl::CpuRetentionStorage;
 
         // The memory that the bootloader used is otherwise unused after boot.
-        #[ram(reclaimed, unstable(zeroed))]
+        #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
         static CPU_RETENTION_MEMORY: CpuRetentionStorage = CpuRetentionStorage::new();
 
         // Keeping the cache tags makes the wake faster, because the cache stays warm.
         #[cfg(feature = "esp32s3")]
-        #[ram(reclaimed, unstable(zeroed))]
+        #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
         static CACHE_TAGMEM: esp_hal::rtc_cntl::CacheTagRetentionStorage =
             esp_hal::rtc_cntl::CacheTagRetentionStorage::new();
 
@@ -181,12 +180,12 @@ async fn main(spawner: Spawner) -> ! {
     // COEX needs more RAM - add some more
     #[cfg(feature = "esp32")]
     {
-        esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
+        esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
         esp_alloc::heap_allocator!(size: 24 * 1024);
     }
     #[cfg(not(feature = "esp32"))]
     {
-        esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE - CPU_POWERDOWN_RAM);
+        esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE - CPU_POWERDOWN_RAM);
         esp_alloc::heap_allocator!(size: 64 * 1024 + CPU_POWERDOWN_RAM);
     }
 

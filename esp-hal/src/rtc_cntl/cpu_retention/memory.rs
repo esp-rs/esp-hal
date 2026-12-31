@@ -27,8 +27,9 @@ static INSTALLED: RetentionSlot<BUFFER_SIZE> = RetentionSlot::new();
 
 /// Storage for [`CpuRetentionMemory`].
 ///
-/// This storage must be placed to `#[ram(reclaimed, unstable(zeroed))]`, then
-/// a static mutable reference to [`CpuRetentionMemory`] can be taken out of it.
+/// On chips that use the retention DMA, this storage must be placed in the range that the DMA
+/// reaches, for example with `#[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]`. A static
+/// mutable reference to [`CpuRetentionMemory`] can then be taken out of it.
 #[instability::unstable]
 pub type CpuRetentionStorage = RetentionStorage<BUFFER_SIZE>;
 
@@ -38,7 +39,7 @@ pub type CpuRetentionStorage = RetentionStorage<BUFFER_SIZE>;
 /// to read or write its contents through safe Rust.
 ///
 /// Install the buffer with [`LowPower::install_cpu_retention_memory`]. The buffer must live in
-/// internal RAM that stays powered across light sleep. The [`#[ram(reclaimed)]`][crate::ram]
+/// internal RAM that stays powered across light sleep. The `#[esp_bootloader_esp_idf::reclaimed]`
 /// attribute places a static inside the reachable range on chips that use the retention DMA.
 #[instability::unstable]
 pub type CpuRetentionMemory = RetentionMemory<BUFFER_SIZE>;
@@ -63,8 +64,8 @@ impl LowPower<'_> {
     ///
     /// Returns [`CpuRetentionMemoryError`] if the driver holds a buffer already, or if the buffer
     /// is not inside the range that retention needs. The
-    /// [`#[ram(reclaimed, unstable(zeroed))]`][crate::ram] attribute places a static inside that
-    /// range on DMA chips.
+    /// `#[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]` attribute places a static inside
+    /// that range on DMA chips.
     ///
     /// # Examples
     ///
@@ -72,7 +73,7 @@ impl LowPower<'_> {
     /// # {before_snippet}
     /// use esp_hal::rtc_cntl::{CpuRetentionStorage, sleep::LowPower};
     ///
-    /// // #[esp_hal::ram(reclaimed, unstable(zeroed))]
+    /// // #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
     /// static RETENTION: CpuRetentionStorage = CpuRetentionStorage::new();
     ///
     /// let mut lpwr = LowPower::new(peripherals.LPWR);

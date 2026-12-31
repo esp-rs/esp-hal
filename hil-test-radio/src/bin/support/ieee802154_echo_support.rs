@@ -35,8 +35,7 @@ extern crate alloc;
 fn init_heap() {
     cfg_select! {
         any(esp32, esp32s2, esp32s3, esp32c3, esp32c2, esp32c6) => {
-            use esp_hal::ram;
-            esp_alloc::heap_allocator!(#[ram(reclaimed)] size: 64 * 1024);
+            esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: 64 * 1024);
             esp_alloc::heap_allocator!(size: 36 * 1024);
         }
         any(esp32c5, esp32h2) => {

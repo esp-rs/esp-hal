@@ -69,10 +69,10 @@
 //! ```rust, no_run
 #![doc = esp_hal::before_snippet!()]
 //! use esp_hal::interrupt::software::SoftwareInterrupt;
-//! use esp_hal::ram;
 //! use esp_hal::timer::timg::TimerGroup;
+//! # mod esp_bootloader_esp_idf { pub use procmacros::reclaimed; }
 //!
-//! esp_alloc::heap_allocator!(#[ram(reclaimed)] size: 64 * 1024);
+//! esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: 64 * 1024);
 //! esp_alloc::heap_allocator!(size: 36 * 1024);
 //!
 //! let timg0 = TimerGroup::new(peripherals.TIMG0);

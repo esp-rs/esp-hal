@@ -39,7 +39,7 @@ use embassy_net::{
 use embassy_time::{Duration, Timer};
 use esp_alloc as _;
 use esp_backtrace as _;
-use esp_hal::{clock::CpuClock, ram, rng::Rng, timer::timg::TimerGroup};
+use esp_hal::{clock::CpuClock, rng::Rng, timer::timg::TimerGroup};
 use esp_radio::wifi::{
     AuthenticationMethodConfig,
     Config,
@@ -127,12 +127,12 @@ cfg_select! {
         use esp_hal::rtc_cntl::CpuRetentionStorage;
 
         // The memory that the bootloader used is otherwise unused after boot.
-        #[ram(reclaimed, unstable(zeroed))]
+        #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
         static CPU_RETENTION_MEMORY: CpuRetentionStorage = CpuRetentionStorage::new();
 
         // Keeping the cache tags makes the wake faster, because the cache stays warm.
         #[cfg(feature = "esp32s3")]
-        #[ram(reclaimed, unstable(zeroed))]
+        #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
         static CACHE_TAGMEM: esp_hal::rtc_cntl::CacheTagRetentionStorage =
             esp_hal::rtc_cntl::CacheTagRetentionStorage::new();
 
@@ -174,7 +174,7 @@ cfg_select! {
     ) => {
         use esp_radio::wifi::{RetentionStorage, install_retention_memory};
 
-        #[ram(reclaimed, unstable(zeroed))]
+        #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
         static WIFI_RETENTION_MEMORY: RetentionStorage = RetentionStorage::new();
 
         /// The reclaimed RAM that MAC and baseband power-down takes from the heap. The 16 bytes
@@ -202,7 +202,7 @@ async fn main(spawner: Spawner) -> ! {
 
     esp_log::init_uart!(peripherals);
 
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE - RETENTION_RAM);
+    esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE - RETENTION_RAM);
     esp_alloc::heap_allocator!(size: 36 * 1024 + RETENTION_RAM);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);

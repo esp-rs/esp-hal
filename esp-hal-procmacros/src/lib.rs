@@ -82,7 +82,7 @@ mod unified_main;
 ///   below](#persistent) for details.
 /// - `zeroed`: Initialize the memory of the `static` to zero. The initializer expression will be
 ///   discarded. Types used must implement [`bytemuck::Zeroable`].
-/// - `reclaimed`: Memory reclaimed from the esp-idf bootloader.
+/// - `reclaimed`: Deprecated, use `#[esp_bootloader_esp_idf::reclaimed]` instead.
 /// - `uncached`: Use internal SRAM through the L1-bypass address range. The CPU does not cache this
 ///   memory. Only available on ESP32-P4.
 /// - `psram`: Use PSRAM. The start-up copies the initializer of the `static` into PSRAM, or zeroes
@@ -144,6 +144,42 @@ mod unified_main;
 #[proc_macro_attribute]
 pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
     ram::ram(args.into(), input.into()).into()
+}
+
+/// Places a `static` in the RAM that the ESP-IDF 2nd-stage bootloader used, which the application
+/// reclaims after the bootloader has started it.
+///
+/// The start-up does not initialize this memory, so the type of the `static` must be some form of
+/// `MaybeUninit<T>`.
+///
+/// # Options
+///
+/// - `unstable(zeroed)`: The start-up sets the memory of the `static` to zero and discards the
+///   initializer expression. The type must implement [`bytemuck::Zeroable`] instead of being
+///   `MaybeUninit<T>`. Needs the `unstable` feature of esp-hal.
+///
+/// # Examples
+///
+/// ```rust, ignore
+/// use core::mem::MaybeUninit;
+///
+/// #[esp_bootloader_esp_idf::reclaimed]
+/// static mut BUFFER: MaybeUninit<[u8; 1024]> = MaybeUninit::uninit();
+///
+/// #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
+/// static mut ZEROED: [u8; 1024] = [0; 1024];
+///
+/// esp_alloc::heap_allocator!(
+///     #[esp_bootloader_esp_idf::reclaimed]
+///     size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE
+/// );
+/// ```
+///
+/// [`bytemuck::Zeroable`]: https://docs.rs/bytemuck/1.9.0/bytemuck/trait.Zeroable.html
+#[cfg(feature = "__esp_idf_bootloader")]
+#[proc_macro_attribute]
+pub fn reclaimed(args: TokenStream, input: TokenStream) -> TokenStream {
+    ram::reclaimed(args.into(), input.into()).into()
 }
 
 /// Replaces placeholders in rustdoc doc comments.

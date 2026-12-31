@@ -26,7 +26,7 @@ async fn main(_spawner: Spawner) {
     esp_log::init_uart!(peripherals);
 
     // Provide a heap for components that allocate (esp-rtos/esp-radio, etc.)
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
+    esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: RECLAIMED_MEMORY_SIZE);
 
     // Preempt scheduler (WiFi)
     let timg0 = TimerGroup::new(peripherals.TIMG0);

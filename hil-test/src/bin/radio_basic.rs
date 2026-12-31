@@ -37,13 +37,11 @@ fn init_heap() {
         }
         // The reclaimed region is smaller on the H4 and the P4, so the main heap is larger.
         any(esp32h4, esp32p4) => {
-            use esp_hal::ram;
-            esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
+            esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
             esp_alloc::heap_allocator!(size: 56 * 1024);
         }
         _ => {
-            use esp_hal::ram;
-            esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
+            esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
             esp_alloc::heap_allocator!(size: 48 * 1024);
         }
     }

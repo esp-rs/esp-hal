@@ -77,7 +77,7 @@ async fn main(_spawner: Spawner) {
     esp_log::init_uart!(peripherals);
 
     esp_alloc::heap_allocator!(size: 32768);
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
+    esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: RECLAIMED_MEMORY_SIZE);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0);

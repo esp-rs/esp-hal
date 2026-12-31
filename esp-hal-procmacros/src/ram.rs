@@ -2,6 +2,15 @@ use proc_macro2::{Ident, Span, TokenStream};
 use syn::{Item, Token, parse::Parser, parse2, punctuated::Punctuated, spanned::Spanned};
 
 pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
+    expand(args, input, true)
+}
+
+#[cfg(any(test, feature = "__esp_idf_bootloader"))]
+pub fn reclaimed(args: TokenStream, input: TokenStream) -> TokenStream {
+    expand(quote::quote!(reclaimed, #args), input, false)
+}
+
+fn expand(args: TokenStream, input: TokenStream, deprecate_reclaimed: bool) -> TokenStream {
     let attr_args = match Punctuated::<syn::Meta, Token![,]>::parse_terminated.parse2(args) {
         Ok(v) => v,
         Err(e) => return e.to_compile_error(),
@@ -269,11 +278,34 @@ pub fn ram(args: TokenStream, input: TokenStream) -> TokenStream {
         }
     });
 
+    let deprecation = (dram2_uninit && deprecate_reclaimed).then(|| {
+        let hal = hal_crate();
+        // `#[allow(deprecated)]` on the static has to reach the `const` that uses the deprecated
+        // item. An expectation stays on the static only, as it would go unfulfilled on one of them.
+        let lint_attrs = match &item {
+            Item::Static(item) => item
+                .attrs
+                .iter()
+                .filter(|a| {
+                    ["allow", "warn", "deny", "forbid"]
+                        .iter()
+                        .any(|lint| a.path().is_ident(lint))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        quote::quote! {
+            #(#lint_attrs)*
+            const _: () = #hal::__macro_implementation::ram_reclaimed_is_deprecated();
+        }
+    });
+
     quote::quote! {
         #section
         #item
         #trait_check
         #psram_check
+        #deprecation
     }
 }
 
@@ -537,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn test_reclaimed() {
+    fn test_ram_reclaimed_deprecated() {
         let result = ram(
             quote::quote! {
                 reclaimed
@@ -555,6 +587,82 @@ mod tests {
                 #[unsafe(link_section = ::core::concat!(".dram2_uninit.", ::core::module_path!(), ".", "FOO"))]
                 static mut FOO: [u8;10] = [0;10];
                 const _ : () = crate::__macro_implementation::assert_is_uninit::<[u8;10]>();
+                const _ : () = crate::__macro_implementation::ram_reclaimed_is_deprecated();
+            }
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn test_ram_reclaimed_deprecated_propagates_lint_attrs() {
+        let result = ram(
+            quote::quote! {
+                reclaimed
+            }
+            .into(),
+            quote::quote! {
+                #[allow(deprecated)]
+                #[expect(static_mut_refs)]
+                static mut FOO: core::mem::MaybeUninit<u8> = core::mem::MaybeUninit::uninit();
+            }
+            .into(),
+        );
+
+        assert_eq!(
+            result.to_string(),
+            quote::quote! {
+                #[unsafe(link_section = ::core::concat!(".dram2_uninit.", ::core::module_path!(), ".", "FOO"))]
+                #[allow(deprecated)]
+                #[expect(static_mut_refs)]
+                static mut FOO: core::mem::MaybeUninit<u8> = core::mem::MaybeUninit::uninit();
+                const _ : () = crate::__macro_implementation::assert_is_uninit::<core::mem::MaybeUninit<u8> >();
+                #[allow(deprecated)]
+                const _ : () = crate::__macro_implementation::ram_reclaimed_is_deprecated();
+            }
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn test_reclaimed() {
+        let result = reclaimed(
+            quote::quote! {}.into(),
+            quote::quote! {
+                static mut FOO: [u8; 10] = [0; 10];
+            }
+            .into(),
+        );
+
+        assert_eq!(
+            result.to_string(),
+            quote::quote! {
+                #[unsafe(link_section = ::core::concat!(".dram2_uninit.", ::core::module_path!(), ".", "FOO"))]
+                static mut FOO: [u8;10] = [0;10];
+                const _ : () = crate::__macro_implementation::assert_is_uninit::<[u8;10]>();
+            }
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn test_reclaimed_zeroed() {
+        let result = reclaimed(
+            quote::quote! {
+                unstable(zeroed)
+            }
+            .into(),
+            quote::quote! {
+                static mut FOO: [u8; 10] = [0; 10];
+            }
+            .into(),
+        );
+
+        assert_eq!(
+            result.to_string(),
+            quote::quote! {
+                #[unsafe(link_section = ::core::concat!(".dram2_uninit.bss.", ::core::module_path!(), ".", "FOO"))]
+                static mut FOO: [u8;10] = [0;10];
+                const _ : () = crate::__macro_implementation::assert_is_zeroable::<[u8;10]>();
             }
             .to_string()
         );

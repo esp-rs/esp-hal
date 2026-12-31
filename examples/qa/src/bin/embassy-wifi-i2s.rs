@@ -16,7 +16,6 @@ use esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE;
 use esp_hal::{
     dma::DmaRxStreamBuf,
     i2s::master::{Channels, DataFormat, I2s, TdmConfig},
-    ram,
     rng::Rng,
     time::Rate,
     timer::timg::TimerGroup,
@@ -140,7 +139,7 @@ async fn main(spawner: Spawner) {
     esp_log::init_uart!(peripherals);
 
     // Provide a heap for components that allocate (esp-rtos/esp-radio, etc.)
-    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: RECLAIMED_MEMORY_SIZE);
+    esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: RECLAIMED_MEMORY_SIZE);
 
     // Preempt scheduler (WiFi)
     let timg0 = TimerGroup::new(peripherals.TIMG0);

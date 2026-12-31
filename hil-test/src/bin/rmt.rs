@@ -36,7 +36,6 @@ use esp_hal::{
         interconnect::{InputSignal, OutputSignal},
     },
     peripherals::RMT,
-    ram,
     rmt::{
         CHANNEL_RAM_SIZE,
         ConfigError,
@@ -756,7 +755,7 @@ mod tests {
         let peripherals = esp_hal::init(esp_hal::Config::default());
         hil_test::init_logger!(peripherals);
 
-        esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
+        esp_alloc::heap_allocator!(#[esp_bootloader_esp_idf::reclaimed] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
 
         let timg0 = TimerGroup::new(peripherals.TIMG0);
 

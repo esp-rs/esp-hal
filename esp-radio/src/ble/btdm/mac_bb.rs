@@ -48,8 +48,9 @@ static STATE: AtomicU32 = AtomicU32::new(0);
 
 /// Storage for [`RetentionMemory`].
 ///
-/// This storage must be placed in `#[ram(reclaimed, unstable(zeroed))]`, then a static mutable
-/// reference to [`RetentionMemory`] can be taken out of it.
+/// This storage must be placed in the range that the backup DMA reaches, for example with
+/// `#[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]`. A static mutable reference to
+/// [`RetentionMemory`] can then be taken out of it.
 #[instability::unstable]
 pub type RetentionStorage = esp_hal::rtc_cntl::RetentionStorage<BUFFER_SIZE>;
 
@@ -87,7 +88,8 @@ static ALLOCATIONS: NonReentrantMutex<Allocations> = NonReentrantMutex::new(Allo
 /// # {before_snippet}
 /// use esp_radio::ble::{RetentionStorage, install_retention_memory};
 ///
-/// #[esp_hal::ram(reclaimed, unstable(zeroed))]
+/// # mod esp_bootloader_esp_idf { pub use procmacros::reclaimed; }
+/// #[esp_bootloader_esp_idf::reclaimed(unstable(zeroed))]
 /// static RETENTION: RetentionStorage = RetentionStorage::new();
 ///
 /// install_retention_memory(RETENTION.take())?;
