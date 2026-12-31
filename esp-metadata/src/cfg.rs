@@ -8,6 +8,7 @@ pub(crate) mod gpio;
 pub(crate) mod i2c_master;
 pub(crate) mod i2s;
 pub(crate) mod interrupt;
+pub(crate) mod ledc;
 pub(crate) mod lp_io;
 pub(crate) mod pcnt;
 pub(crate) mod psram;
@@ -34,6 +35,7 @@ pub(crate) use gpio::*;
 pub(crate) use i2c_master::*;
 pub(crate) use i2s::*;
 pub(crate) use interrupt::*;
+pub(crate) use ledc::*;
 pub(crate) use lp_io::*;
 pub(crate) use pcnt::*;
 pub(crate) use psram::*;
@@ -968,11 +970,18 @@ driver_configs![
         LedcProperties {
             driver: ledc,
             name: "LEDC",
-            stability: DriverStability::Overhaul { issue: Some(2286) },
             properties: {
                 /// Register-layout generation derived from the chip SVD.
                 version: u32,
+                /// Number of channels in each speed mode.
                 channel_count: u32,
+                /// Number of timers in each speed mode.
+                timer_count: u32,
+                /// Width of the timer counter, which is the largest duty resolution in bits.
+                timer_bit_width: u32,
+                /// Whether the chip has high-speed timers and channels besides the low-speed ones.
+                #[serde(default)]
+                has_high_speed_mode: bool,
             }
         },
         Dma2dProperties {

@@ -339,6 +339,8 @@ support_status = "not_supported"
 support_status = "not_supported"
 version = 3
 channel_count = 8
+timer_count = 4
+timer_bit_width = 20
 
 [device.mcpwm]
 support_status = "not_supported"

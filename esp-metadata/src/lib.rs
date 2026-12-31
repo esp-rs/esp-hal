@@ -796,6 +796,11 @@ impl Config {
         if let Some(peri) = self.device.peri_config.canfd.as_ref() {
             tokens.extend(cfg::generate_canfd_peripherals(peri));
         };
+        if let Some(peri) = self.device.peri_config.ledc.as_ref()
+            && peri.support_status.is_supported()
+        {
+            tokens.extend(cfg::generate_ledc_peripherals(peri));
+        };
 
         tokens.extend(self.generate_peripherals_macro());
 
@@ -998,6 +1003,23 @@ This pin may be available with certain limitations. Check your hardware to make 
                 };
                 all_peripherals.push(quote! { @peri_type #tokens (unstable) });
                 singleton_peripherals.push(unstable_singleton(&quote! {}, &ch_name));
+            }
+        }
+
+        if let Some(ledc) = self.device.peri_config.ledc.as_ref()
+            && ledc.support_status.is_supported()
+        {
+            for singleton in cfg::ledc_timers(ledc)
+                .into_iter()
+                .chain(cfg::ledc_channels(ledc))
+            {
+                let name = format_ident!("{}", singleton.name);
+                let singleton_doc = format!("{name} peripheral singleton");
+                let tokens = quote! {
+                    #[doc = #singleton_doc] #name <= virtual ()
+                };
+                all_peripherals.push(quote! { @peri_type #tokens (unstable) });
+                singleton_peripherals.push(unstable_singleton(&quote! {}, &name));
             }
         }
 
