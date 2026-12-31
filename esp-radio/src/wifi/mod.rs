@@ -1435,7 +1435,7 @@ fn release_inflight_slot() {
     decrement_inflight_counter();
     // Without a frame in flight, no TX done callback wakes the network stack.
     if WIFI_TX_INFLIGHT.load(Ordering::SeqCst) == 0 {
-        TRANSMIT_WAKER.wake();
+        wake_transmitters();
     }
 }
 
@@ -1446,12 +1446,14 @@ mod tx_retry {
     use portable_atomic::AtomicBool;
 
     use super::*;
+    use crate::preempt::timer::TimerHandle;
 
     /// A frame that `esp_wifi_internal_tx` refused because the driver had no free memory.
     pub(super) struct PendingTxFrame {
         mode: InterfaceType,
         len: usize,
         data: Option<Box<[u8; MTU]>>,
+        retry_timer: Option<TimerHandle>,
     }
 
     impl PendingTxFrame {
@@ -1460,8 +1462,13 @@ mod tx_retry {
                 mode: InterfaceType::Station,
                 len: 0,
                 data: None,
+                retry_timer: None,
             }
         }
+    }
+
+    unsafe extern "C" fn retry_timer_cb(_data: *mut c_types::c_void) {
+        wake_transmitters();
     }
 
     pub(super) fn init() -> Result<(), WifiError> {
@@ -1474,6 +1481,9 @@ mod tx_retry {
                 buf.resize(MTU, 0);
                 *slot = buf.try_into().ok();
             }
+            // SAFETY: The callback is a function without data.
+            let timer = unsafe { TimerHandle::new(retry_timer_cb, core::ptr::null_mut()) };
+            state.pending_tx.retry_timer = Some(timer);
             Ok(())
         })
     }
@@ -1535,7 +1545,15 @@ mod tx_retry {
                 PENDING.store(false, Ordering::Relaxed);
                 true
             } else {
-                release_inflight_slot();
+                decrement_inflight_counter();
+                // Without a frame in flight, no TX done callback wakes the network stack. A wake
+                // without a delay would keep the thread of the stack busy, and threads with a lower
+                // priority could not run and free memory.
+                if WIFI_TX_INFLIGHT.load(Ordering::SeqCst) == 0
+                    && let Some(timer) = &frame.retry_timer
+                {
+                    timer.arm(1_000, false);
+                }
                 false
             }
         })
@@ -1545,6 +1563,7 @@ mod tx_retry {
     pub(super) fn deinit(pending: &mut PendingTxFrame) {
         PENDING.store(false, Ordering::Relaxed);
         pending.data = None;
+        pending.retry_timer = None;
     }
 }
 
@@ -1559,7 +1578,7 @@ unsafe extern "C" fn esp_wifi_tx_done_cb(
 
     decrement_inflight_counter();
 
-    TRANSMIT_WAKER.wake();
+    wake_transmitters();
 }
 
 pub(crate) fn wifi_start_scan(
@@ -1754,7 +1773,11 @@ impl InterfaceType {
     }
 
     fn register_transmit_waker(&self, waker: &core::task::Waker) {
-        TRANSMIT_WAKER.register(waker)
+        match self {
+            InterfaceType::Station => STA_TRANSMIT_WAKER.register(waker),
+            #[cfg(wifi_softap_support)]
+            InterfaceType::AccessPoint => AP_TRANSMIT_WAKER.register(waker),
+        }
     }
 
     fn register_receive_waker(&self, waker: &core::task::Waker) {
@@ -2373,9 +2396,16 @@ macro_rules! esp_wifi_result {
 }
 pub(crate) use esp_wifi_result;
 
-// We can get away with a single tx waker because the transmit queue is shared
-// between interfaces.
-static TRANSMIT_WAKER: AtomicWaker = AtomicWaker::new();
+#[cfg(wifi_softap_support)]
+static AP_TRANSMIT_WAKER: AtomicWaker = AtomicWaker::new();
+static STA_TRANSMIT_WAKER: AtomicWaker = AtomicWaker::new();
+
+/// Wakes the network stacks of all interfaces, because the interfaces share the transmit queue.
+fn wake_transmitters() {
+    STA_TRANSMIT_WAKER.wake();
+    #[cfg(wifi_softap_support)]
+    AP_TRANSMIT_WAKER.wake();
+}
 
 static AP_LINK_STATE_WAKER: AtomicWaker = AtomicWaker::new();
 static STA_LINK_STATE_WAKER: AtomicWaker = AtomicWaker::new();
