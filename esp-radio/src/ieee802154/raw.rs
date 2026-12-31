@@ -34,6 +34,16 @@ static mut RX_BUFFER: [u8; FRAME_SIZE] = [0u8; FRAME_SIZE];
 struct PendingTx {
     frame: *const u8,
     cca: bool,
+    security: Option<TxSecurity>,
+}
+
+/// The security parameters of one transmission.
+#[derive(Clone, Copy)]
+pub struct TxSecurity {
+    pub key: [u8; 16],
+    /// Least significant byte first. A `u64` here adds padding to `STATE`.
+    pub ext_addr: [u8; IEEE802154_FRAME_EXT_ADDR_SIZE],
+    pub payload_offset: u8,
 }
 
 // Safety: PendingTx holds a raw pointer to a caller-managed buffer that remains
@@ -292,11 +302,23 @@ fn ieee802154_set_txrx_pti(txrx_scene: Ieee802154TxRxScene) {
     }
 }
 
-fn tx_init(state: &mut IeeeState, frame: *const u8) {
+fn tx_init(state: &mut IeeeState, frame: *const u8, security: Option<TxSecurity>) {
     stop_current_operation_inner(state);
 
     ieee802154_pib_update();
-    set_transmit_security(false);
+
+    // The previous operation is stopped, so the key of a frame on the air cannot change.
+    if let Some(TxSecurity {
+        key,
+        ext_addr,
+        payload_offset,
+    }) = security
+    {
+        set_security_ext_addr(&ext_addr);
+        set_security_key(&key);
+        set_security_payload_offset(payload_offset);
+    }
+    set_transmit_security(security.is_some());
 
     state.ack_frame = None;
 
@@ -318,7 +340,7 @@ pub(crate) fn set_queue_size(rx_queue_size: usize) {
 /// Pointer to the current TX frame (stored for ACK handling)
 static mut TX_FRAME: *const u8 = core::ptr::null();
 
-pub fn ieee802154_transmit(frame: *const u8, cca: bool) -> i32 {
+pub fn ieee802154_transmit(frame: *const u8, cca: bool, security: Option<TxSecurity>) -> i32 {
     STATE.with(|state| {
         wake(state);
 
@@ -330,22 +352,31 @@ pub fn ieee802154_transmit(frame: *const u8, cca: bool) -> i32 {
         {
             // Defer: store pending TX and enable all RX abort events so we
             // know when the current operation finishes.
-            state.pending_tx = Some(PendingTx { frame, cca });
+            state.pending_tx = Some(PendingTx {
+                frame,
+                cca,
+                security,
+            });
             enable_rx_abort_events(RxAbortReason::all());
             return;
         }
 
         state.pending_tx = None;
-        transmit_internal(state, frame, cca);
+        transmit_internal(state, frame, cca, security);
     });
 
     0 // ESP_OK
 }
 
-fn transmit_internal(state: &mut IeeeState, frame: *const u8, cca: bool) {
+fn transmit_internal(
+    state: &mut IeeeState,
+    frame: *const u8,
+    cca: bool,
+    security: Option<TxSecurity>,
+) {
     unsafe { TX_FRAME = frame };
 
-    tx_init(state, frame);
+    tx_init(state, frame, security);
 
     ieee802154_set_txrx_pti(Ieee802154TxRxScene::Tx);
 
@@ -679,7 +710,7 @@ fn next_operation_inner(state: &mut IeeeState) {
 
     if let Some(pending) = state.pending_tx.take() {
         restore_rx_abort_events();
-        transmit_internal(state, pending.frame, pending.cca);
+        transmit_internal(state, pending.frame, pending.cca, pending.security);
     } else if ieee802154_pib_get_rx_when_idle() {
         enable_rx();
         state.state = Ieee802154State::Receive;

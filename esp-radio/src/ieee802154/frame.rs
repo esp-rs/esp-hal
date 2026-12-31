@@ -3,6 +3,8 @@ use alloc::vec::Vec;
 use ieee802154::mac::{FrameContent, Header};
 
 pub(crate) const FRAME_SIZE: usize = 129;
+/// The largest PSDU, including the FCS, that the PHY can transmit.
+pub(crate) const MAX_PSDU_SIZE: usize = 127;
 pub(crate) const FRAME_VERSION_1: u8 = 0x10; // IEEE 802.15.4 - 2006 & 2011
 pub(crate) const FRAME_VERSION_2: u8 = 0x20; // IEEE 802.15.4 - 2015
 
@@ -13,6 +15,8 @@ pub(crate) const FRAME_VERSION_2: u8 = 0x20; // IEEE 802.15.4 - 2015
 // frame-version field in FCF octet 1.
 const FRAME_AR_OFFSET: usize = 0;
 const FRAME_AR_BIT: u8 = 0x20;
+const FRAME_SECURITY_OFFSET: usize = 0;
+const FRAME_SECURITY_BIT: u8 = 0x08;
 const FRAME_VERSION_OFFSET: usize = 1;
 const FRAME_VERSION_MASK: u8 = 0x30;
 
@@ -50,6 +54,12 @@ pub(crate) fn frame_is_ack_required(frame: &[u8]) -> bool {
     frame
         .get(FRAME_AR_OFFSET)
         .is_some_and(|fcf| fcf & FRAME_AR_BIT != 0)
+}
+
+pub(crate) fn frame_is_security_enabled(frame: &[u8]) -> bool {
+    frame
+        .get(FRAME_SECURITY_OFFSET)
+        .is_some_and(|fcf| fcf & FRAME_SECURITY_BIT != 0)
 }
 
 pub(crate) fn frame_get_version(frame: &[u8]) -> u8 {

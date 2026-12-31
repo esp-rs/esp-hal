@@ -6,6 +6,9 @@
 //! that requests an ACK when the payload is `PAYLOAD_ACKED`. This lets
 //! the DUT test both the transmit (ACK) and receive paths against real peer
 //! hardware.
+//!
+//! It does not decrypt a secured frame: it echoes the encrypted payload and the MIC in a frame that
+//! is not secured, so that the DUT can check what its hardware sent.
 
 //% CHIP_FILTER(has_ieee802154): esp32c6
 //% SUPPORT-FIRMWARE: true
@@ -16,12 +19,22 @@
 #![no_std]
 #![no_main]
 
+use byte::TryRead;
 use esp_hal::{clock::CpuClock, main};
 use esp_radio::ieee802154::{Config, Frame, Ieee802154};
 use hil_test as _;
-use hil_test::ieee802154::{CHANNEL, DUT_ADDRESS, PAN_ID, PAYLOAD_ACKED, SUPPORT_ADDRESS};
+use hil_test::ieee802154::{
+    CHANNEL,
+    DUT_ADDRESS,
+    PAN_ID,
+    PAYLOAD_ACKED,
+    SECURED_HEADER,
+    SUPPORT_ADDRESS,
+};
 use ieee802154::mac::{
+    self,
     Address,
+    FooterMode,
     FrameContent,
     FrameType,
     FrameVersion,
@@ -69,6 +82,16 @@ fn echo_frame(seq: u8, payload: alloc::vec::Vec<u8>) -> Frame {
     }
 }
 
+/// Returns the payload to echo. `psdu` does not contain the FCS.
+fn echo_payload(psdu: &[u8]) -> Option<&[u8]> {
+    // `mac::Frame` cannot read secured frames.
+    psdu.strip_prefix(SECURED_HEADER).or_else(|| {
+        mac::Frame::try_read(psdu, FooterMode::None)
+            .ok()
+            .map(|(frame, _)| frame.payload)
+    })
+}
+
 #[main]
 fn main() -> ! {
     init_heap();
@@ -95,11 +118,15 @@ fn main() -> ! {
 
     let mut seq = 0u8;
     loop {
-        if let Some(Ok(received)) = ieee802154.received() {
+        if let Some(raw) = ieee802154.raw_received()
+            && let Some(psdu_len) = (raw.data[0] as usize).checked_sub(2)
+            && let Some(psdu) = raw.data[1..].get(..psdu_len)
+            && let Some(payload) = echo_payload(psdu)
+        {
             // Echo the payload straight back to the DUT. `transmit` is deferred
             // internally if an auto-ACK is still in flight, so it is safe to
             // call right after receiving.
-            let response = echo_frame(seq, received.frame.payload);
+            let response = echo_frame(seq, payload.to_vec());
             ieee802154.transmit(&response, false).ok();
             seq = seq.wrapping_add(1);
         }

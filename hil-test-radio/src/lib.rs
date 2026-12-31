@@ -129,6 +129,26 @@ pub mod ieee802154 {
     pub const PAYLOAD: &[u8] = b"esp-radio 802.15.4 HIL";
     /// Payload the support firmware echoes back in a frame that requests an ACK.
     pub const PAYLOAD_ACKED: &[u8] = b"esp-radio 802.15.4 HIL, acked";
+
+    /// MAC header and auxiliary security header of the frame that the DUT lets the hardware secure.
+    ///
+    /// A data frame of version 2006 to `SUPPORT_ADDRESS` that requests an ACK, with security level
+    /// 5 (ENC-MIC-32) and frame counter `0x01020304`.
+    pub const SECURED_HEADER: &[u8] = &[
+        0x29, 0x18, 0x5a, 0x42, 0x42, 0x23, 0x23, 0x05, 0x04, 0x03, 0x02, 0x01,
+    ];
+    /// The AES-128 key of the secured frame.
+    pub const SECURITY_KEY: [u8; 16] = [
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e,
+        0x1f,
+    ];
+    /// The extended address in the nonce of the secured frame.
+    pub const SECURITY_EXT_ADDR: u64 = 0x1122_3344_5566_7788;
+    /// `PAYLOAD` encrypted with the values above, and the MIC. Calculated in software.
+    pub const SECURED_PAYLOAD: &[u8] = &[
+        0x28, 0x3b, 0x23, 0xa9, 0x98, 0xc8, 0xaf, 0x1f, 0x28, 0x26, 0x52, 0x3c, 0xcd, 0xbc, 0x61,
+        0x3b, 0xe8, 0xf2, 0xb2, 0x3b, 0x4b, 0xca, 0x23, 0x99, 0x7d, 0x3e,
+    ];
 }
 
 /// Shared parameters for the Wi-Fi HIL tests.

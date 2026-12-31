@@ -8,13 +8,17 @@ mod tests {
         peripherals::{IEEE802154, Peripherals, TIMG0},
         timer::timg::TimerGroup,
     };
-    use esp_radio::ieee802154::{Config, Frame, Ieee802154};
+    use esp_radio::ieee802154::{Config, Frame, Ieee802154, Ieee802154Error, TransmitSecurity};
     use hil_test::ieee802154::{
         CHANNEL,
         DUT_ADDRESS,
         PAN_ID,
         PAYLOAD,
         PAYLOAD_ACKED,
+        SECURED_HEADER,
+        SECURED_PAYLOAD,
+        SECURITY_EXT_ADDR,
+        SECURITY_KEY,
         SUPPORT_ADDRESS,
     };
     use ieee802154::mac::{
@@ -150,6 +154,77 @@ mod tests {
         assert!(
             receives_echo(&mut ieee802154).await,
             "802.15.4 stopped working once BLE was dropped"
+        );
+    }
+
+    const SECURITY: TransmitSecurity = TransmitSecurity {
+        key: SECURITY_KEY,
+        ext_addr: SECURITY_EXT_ADDR,
+    };
+
+    /// The hardware must encrypt the payload and add the MIC exactly as a software implementation
+    /// does, and must not secure the frames that follow.
+    #[test]
+    async fn hardware_secures_frame(p: Peripherals) {
+        hil_test::init_logger!(p);
+        let mut ieee802154 = start_radio(p.TIMG0, p.IEEE802154);
+
+        // The MIC (4 bytes) and the FCS (2 bytes) stay zero, the hardware fills them in.
+        let mut frame = [0u8; SECURED_HEADER.len() + SECURED_PAYLOAD.len() + 2];
+        frame[..SECURED_HEADER.len()].copy_from_slice(SECURED_HEADER);
+        frame[SECURED_HEADER.len()..][..PAYLOAD.len()].copy_from_slice(PAYLOAD);
+
+        let mut echoed = None;
+        'outer: for _ in 0..30 {
+            ieee802154
+                .transmit_raw_secured(&frame, SECURED_HEADER.len(), &SECURITY, false)
+                .unwrap();
+
+            for _ in 0..20 {
+                Timer::after(Duration::from_millis(20)).await;
+                if let Some(Ok(received)) = ieee802154.received() {
+                    echoed = Some(received.frame.payload);
+                    break 'outer;
+                }
+            }
+        }
+
+        assert_eq!(
+            echoed.as_deref(),
+            Some(SECURED_PAYLOAD),
+            "the peer board did not receive the expected secured frame"
+        );
+
+        assert!(
+            receives_echo(&mut ieee802154).await,
+            "a frame sent after a secured one did not arrive unchanged"
+        );
+    }
+
+    #[test]
+    async fn invalid_secured_frames_are_rejected(p: Peripherals) {
+        hil_test::init_logger!(p);
+        let mut ieee802154 = start_radio(p.TIMG0, p.IEEE802154);
+
+        let mut frame = [0u8; 128];
+        frame[..SECURED_HEADER.len()].copy_from_slice(SECURED_HEADER);
+
+        assert_eq!(
+            ieee802154.transmit_raw_secured(&frame, SECURED_HEADER.len(), &SECURITY, false),
+            Err(Ieee802154Error::Incomplete),
+            "accepted a frame that is too long"
+        );
+        assert_eq!(
+            ieee802154.transmit_raw_secured(&frame[..40], 40, &SECURITY, false),
+            Err(Ieee802154Error::Incomplete),
+            "accepted a payload offset outside the frame"
+        );
+
+        frame[0] &= !0x08;
+        assert_eq!(
+            ieee802154.transmit_raw_secured(&frame[..40], SECURED_HEADER.len(), &SECURITY, false),
+            Err(Ieee802154Error::BadInput),
+            "accepted a frame without the Security Enabled bit"
         );
     }
 

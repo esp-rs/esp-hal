@@ -44,6 +44,7 @@ required-features = ["esp-alloc"]
 path              = "src/bin/support/ieee802154_echo_support.rs"
 
 [dependencies]
+byte               = "0.2.7"
 defmt              = "1.1"
 embassy-executor   = { version = "0.10.0", default-features = false }
 embassy-futures    = "0.1"
