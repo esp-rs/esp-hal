@@ -5,7 +5,6 @@ use esp_phy::{PhyClockGuard, PhyInitGuard};
 use esp_sync::NonReentrantMutex;
 
 use super::{
-    TransmitSecurity,
     frame::{
         FRAME_SIZE,
         FRAME_VERSION_1,
@@ -41,7 +40,9 @@ struct PendingTx {
 /// The security parameters of one transmission.
 #[derive(Clone, Copy)]
 pub struct TxSecurity {
-    pub params: TransmitSecurity,
+    pub key: [u8; 16],
+    /// Least significant byte first. A `u64` here adds padding to `STATE`.
+    pub ext_addr: [u8; IEEE802154_FRAME_EXT_ADDR_SIZE],
     pub payload_offset: u8,
 }
 
@@ -308,12 +309,13 @@ fn tx_init(state: &mut IeeeState, frame: *const u8, security: Option<TxSecurity>
 
     // The previous operation is stopped, so the key of a frame on the air cannot change.
     if let Some(TxSecurity {
-        params,
+        key,
+        ext_addr,
         payload_offset,
     }) = security
     {
-        set_security_ext_addr(params.ext_addr);
-        set_security_key(&params.key);
+        set_security_ext_addr(&ext_addr);
+        set_security_key(&key);
         set_security_payload_offset(payload_offset);
     }
     set_transmit_security(security.is_some());

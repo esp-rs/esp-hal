@@ -441,14 +441,17 @@ pub(crate) fn set_security_key(key: &[u8; 16]) {
 }
 
 /// Sets the extended address that the hardware puts in the CCM* nonce.
+///
+/// `ext_addr` is in little-endian byte order.
 #[inline(always)]
-pub(crate) fn set_security_ext_addr(addr: u64) {
+pub(crate) fn set_security_ext_addr(ext_addr: &[u8; IEEE802154_FRAME_EXT_ADDR_SIZE]) {
+    let (words, _) = ext_addr.as_chunks::<4>();
     IEEE802154::regs()
         .sec_extend_address0()
-        .write(|w| unsafe { w.bits(addr as u32) });
+        .write(|w| unsafe { w.bits(u32::from_le_bytes(words[0])) });
     IEEE802154::regs()
         .sec_extend_address1()
-        .write(|w| unsafe { w.bits((addr >> 32) as u32) });
+        .write(|w| unsafe { w.bits(u32::from_le_bytes(words[1])) });
 }
 
 #[inline(always)]

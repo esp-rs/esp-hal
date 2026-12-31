@@ -127,6 +127,9 @@ pub struct TransmitSecurity {
     pub key: [u8; 16],
     /// The extended address of the device that secures the frame. It is part of the CCM* nonce, so
     /// the receiver needs it to decrypt the frame.
+    ///
+    /// The address is in the nonce in big-endian byte order: `0x1122_3344_5566_7788` is the byte
+    /// sequence `11 22 33 44 55 66 77 88`.
     pub ext_addr: u64,
 }
 
@@ -365,27 +368,27 @@ Panics when the scheduler is not initialized."
         Ok(())
     }
 
-    /// Transmit a raw frame, and let the hardware secure it with AES-CCM*.
+    /// Transmits a raw frame that the hardware secures with AES-CCM*.
     ///
     /// The hardware encrypts the payload and adds the message integrity code (MIC). It reads the
     /// security level and the frame counter from the auxiliary security header of the frame.
     /// The hardware does not decrypt received frames.
     ///
     /// `frame` contains, in this order:
-    /// - The MAC header, with the Security Enabled bit set.
-    /// - The auxiliary security header.
-    /// - The payload, not encrypted.
-    /// - Space for the MIC: 4, 8 or 16 bytes, as the security level requires.
-    /// - Space for the frame check sequence: 2 bytes.
+    /// - The MAC header, with the Security Enabled bit set
+    /// - The auxiliary security header
+    /// - The payload, not encrypted
+    /// - Space for the MIC: 4, 8, or 16 bytes, as the security level requires
+    /// - Space for the frame check sequence: 2 bytes
     ///
     /// `payload_offset` is the index in `frame` of the first byte to encrypt. The hardware
     /// authenticates the bytes before it, but does not encrypt them.
     ///
-    /// Do not use a frame counter value more than once with the same key and extended address, or
-    /// the encryption is not secure.
+    /// Do not use a frame counter value more than once with the same key and extended address.
+    /// Otherwise, the encryption is not secure.
     ///
-    /// If `cca` is true, a Clear Channel Assessment is performed before
-    /// transmitting. The transmission is aborted if the channel is busy.
+    /// If `cca` is true, the radio does a clear channel assessment (CCA) before the transmission.
+    /// If the channel is busy, the radio does not transmit the frame.
     ///
     /// # Errors
     ///
@@ -414,7 +417,8 @@ Panics when the scheduler is not initialized."
             self.transmit_buffer.as_ptr(),
             cca,
             Some(TxSecurity {
-                params: *security,
+                key: security.key,
+                ext_addr: security.ext_addr.to_le_bytes(),
                 payload_offset: payload_offset as u8,
             }),
         );
