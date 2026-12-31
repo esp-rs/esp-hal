@@ -1,4 +1,4 @@
-/* The 2nd-stage bootloader loads all segments and jumps straight to the runtime entry. */
+INCLUDE "memory_setup.x"
 ENTRY(_esp_bootloader_entry)
 EXTERN(_start)
 _esp_bootloader_entry = _start;

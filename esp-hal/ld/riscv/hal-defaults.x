@@ -35,6 +35,8 @@ PROVIDE(_setup_interrupts = _default_setup_interrupts);
    instead of main directly allow HALs to inject code before jumping to user main. */
 PROVIDE(hal_main = main);
 
+PROVIDE(__esp_bootloader_memory_setup = __esp_bootloader_default_memory_setup);
+
 /* Called right before `main`. A bootloader support crate may define it. */
 PROVIDE(__esp_bootloader_init = __esp_bootloader_default_init);
 

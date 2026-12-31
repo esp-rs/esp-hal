@@ -929,7 +929,7 @@ impl ParkGuard {
                 let parked = match _flash.multi_core_strategy {
                     MultiCoreStrategy::Error => {
                         for other in Cpu::other() {
-                            if crate::system::is_running(other) {
+                            if multi_core::is_running(other) {
                                 return Err(Error::OtherCoreRunning);
                             }
                         }

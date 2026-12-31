@@ -6,6 +6,11 @@ ASSERT(_stack_start - _stack_end >= ${ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM},
 /* 1 if `.text` and `.rodata` run from PSRAM, else 0 */
 #IF ESP_HAL_CONFIG_CODE_IN_PSRAM
 ESP_HAL_CODE_IN_PSRAM = 1;
+/* Fallback definitions so an unsupported bootloader crate reaches its own `ASSERT`. */
+PROVIDE(_psram_code_end = 0);
+PROVIDE(_psram_data_start = 0);
+PROVIDE(_psram_bss_start = 0);
+PROVIDE(_psram_bss_end = 0);
 #ELSE
 ESP_HAL_CODE_IN_PSRAM = 0;
 #ENDIF

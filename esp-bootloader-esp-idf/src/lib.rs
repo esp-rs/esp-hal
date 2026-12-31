@@ -103,6 +103,7 @@
 #![doc(html_logo_url = "https://docs.espressif.com/projects/rust/esp-rs-grey-bg.svg")]
 // The feature docs link to the flash APIs, which don't exist without a flash driver.
 #![cfg_attr(not(flash_apis), allow(rustdoc::broken_intra_doc_links))]
+#![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
 #![no_std]
 
 use core::cell::UnsafeCell;
@@ -141,6 +142,13 @@ pub mod ota_updater;
 
 #[cfg(recovery_bootloader)]
 pub mod bootloader_updater;
+
+#[cfg(any(not(feature = "std"), test))]
+mod memory_setup;
+
+const IMAGE_HEADER_MAGIC: u8 = 0xE9;
+const IMAGE_HEADER_LEN: u32 = 24;
+const IMAGE_MAX_SEGMENTS: u8 = 16;
 
 // We run tests on the host which happens to be MacOS machines and mach-o
 // doesn't like `link-sections` this way

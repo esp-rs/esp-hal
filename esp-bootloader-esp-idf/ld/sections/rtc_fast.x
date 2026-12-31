@@ -3,8 +3,10 @@
 SECTIONS {
   .rtc_fast.text : {
    . = ALIGN(4);
+   _rtc_fast_text_start = ABSOLUTE(.);
    /* Keep each object's literal pool adjacent to its code (see comment in `text.x`). */
    *(.rtc_fast.literal .rtc_fast.text .rtc_fast.literal.* .rtc_fast.text.*)
+   _rtc_fast_text_end = ABSOLUTE(.);
    . = ALIGN(4);
   } > RTC_FAST_RWTEXT
 

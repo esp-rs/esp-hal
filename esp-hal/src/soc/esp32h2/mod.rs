@@ -43,7 +43,6 @@ pub(crate) fn pre_init() {
 }
 
 /// Invalidate a specific range of addresses in the cache.
-#[cfg(feature = "unstable")]
 #[crate::ram]
 pub(crate) unsafe fn cache_invalidate_addr(addr: u32, size: u32) {
     unsafe extern "C" {

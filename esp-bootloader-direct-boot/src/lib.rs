@@ -6,8 +6,9 @@
 //! If the ROM finds the magic word `0xaedb041d` twice in a row at a fixed flash offset, it maps
 //! the start of flash into the instruction and data caches and jumps to the instruction right
 //! after the magic. Nothing is loaded into RAM. This crate provides the linker scripts that lay
-//! the application out for that, and an entry stub that copies the RAM sections from flash and
-//! then starts the regular runtime.
+//! the application out for that. The entry stub copies internal RAM and starts the runtime.
+//! The memory setup hook restores RTC code and initialized data on every boot.
+//! Persistent RTC statics retain their contents across deep sleep.
 //!
 //! Direct boot is supported on all chips except the ESP32 and the ESP32-S2. The magic sits at
 //! flash offset `0x0`, except on the ESP32-S3, where it is at `0x400`. On the ESP32-C3 direct boot
@@ -69,35 +70,44 @@ mod xtensa;
 #[unsafe(export_name = "bootloader.NAME")]
 static BOOTLOADER_NAME: [u8; 11] = *b"DIRECT-BOOT";
 
-/// Copies the RTC memory images, unless the chip woke up from deep sleep: RTC memory keeps its
-/// contents then, and initialized RTC statics keep their values, as with the ESP-IDF bootloader.
-///
-/// Runs before `.bss` is zeroed, so this must not touch any statics.
-///
-/// See <https://github.com/espressif/esp-idf/blob/fff9895c82d744c7237be8847347bdd1b07c6643/components/bootloader_support/src/esp_image_format.c#L931-L970>.
-#[inline(always)]
-fn load_rtc_memory() {
-    const RESET_REASON_CORE_DEEP_SLEEP: u32 = 5;
+unsafe extern "C" {
+    static _direct_boot_memory_table_start: u8;
+    static _direct_boot_memory_table_end: u8;
+}
 
-    unsafe extern "C" {
-        static _direct_boot_rtc_copy_table_start: [u32; 3];
-        static _direct_boot_rtc_copy_table_end: [u32; 3];
+/// Restores the ranges in the linker's copy table on every boot.
+///
+/// # Safety
+/// The caller must have exclusive access to the destinations. Both callbacks must accept
+/// `ctx` and the word-aligned flash offsets and ranges in the table.
+#[cfg_attr(riscv, unsafe(link_section = ".init"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __esp_bootloader_memory_setup(
+    ctx: *mut (),
+    read: unsafe extern "C" fn(*mut (), u32) -> u32,
+    load: unsafe extern "C" fn(*mut (), u32, u32, u32),
+    _app: u32,
+) {
+    let mut entry = &raw const _direct_boot_memory_table_start as u32;
+    let end = &raw const _direct_boot_memory_table_end as u32;
+    // The linker checks that the table contains complete triples of 32-bit words.
+    while entry < end {
+        let offset = unsafe { read(ctx, entry) };
+        let dst = unsafe { read(ctx, entry + 4) };
+        let len = unsafe { read(ctx, entry + 8) };
+        if len != 0 {
+            unsafe { load(ctx, offset, dst, len) };
+            #[cfg(esp32p4)]
+            riscv::cache::sync_range(dst, len);
+        }
+        entry += 12;
     }
 
-    if esp_rom_sys::rom::rtc_get_reset_reason(0) == RESET_REASON_CORE_DEEP_SLEEP {
-        return;
-    }
-
-    let mut entry = &raw const _direct_boot_rtc_copy_table_start;
-    while entry < &raw const _direct_boot_rtc_copy_table_end {
-        unsafe {
-            let [mut src, mut dst, end] = entry.read();
-            while dst < end {
-                (dst as *mut u32).write_volatile((src as *const u32).read_volatile());
-                src += 4;
-                dst += 4;
-            }
-            entry = entry.add(1);
+    // The table may include executable code.
+    unsafe {
+        cfg_select! {
+            riscv => core::arch::asm!("fence.i", options(nostack)),
+            xtensa => core::arch::asm!("memw", "isync", options(nostack)),
         }
     }
 }

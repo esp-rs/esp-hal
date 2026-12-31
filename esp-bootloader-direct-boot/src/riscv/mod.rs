@@ -2,7 +2,7 @@
 //!
 //! The ROM jumps to `_esp_bootloader_entry` (flash offset of the magic + 8) with nothing loaded
 //! into RAM. The stub copies every entry of the linker-generated copy table from flash to RAM
-//! without using a stack, sets up the stack, runs [`early_init`] (which loads RTC memory) and
+//! without using a stack, sets up the stack, runs [`early_init`] and
 //! continues with `_start` of riscv-rt.
 
 #[cfg(rom_configures_pma)]
@@ -78,8 +78,6 @@ _esp_bootloader_entry:
 /// Runs from flash with a stack, but before riscv-rt initialized anything else: `.bss` is not
 /// zeroed yet and `gp` is not set up, so this must not touch any statics.
 extern "C" fn early_init() {
-    crate::load_rtc_memory();
-
     #[cfg(esp32p4)]
     cache::sync_copied_sections();
 
@@ -90,7 +88,7 @@ extern "C" fn early_init() {
 /// The internal SRAM of the ESP32-P4 sits behind the L1 caches: the copy loop leaves the code it
 /// copied in the write-back data cache, where instruction fetches don't see it.
 #[cfg(esp32p4)]
-mod cache {
+pub(super) mod cache {
     const CACHE_MAP_L1_ICACHE_0: u32 = 1 << 0;
     const CACHE_MAP_L1_ICACHE_1: u32 = 1 << 1;
     const CACHE_MAP_L1_DCACHE: u32 = 1 << 4;
@@ -100,18 +98,12 @@ mod cache {
         fn Cache_Invalidate_Addr(map: u32, addr: u32, size: u32);
         static _direct_boot_copy_table_start: [u32; 3];
         static _direct_boot_copy_table_end: [u32; 3];
-        static _direct_boot_rtc_copy_table_start: [u32; 3];
-        static _direct_boot_rtc_copy_table_end: [u32; 3];
     }
 
     pub(super) fn sync_copied_sections() {
         sync_table(
             &raw const _direct_boot_copy_table_start,
             &raw const _direct_boot_copy_table_end,
-        );
-        sync_table(
-            &raw const _direct_boot_rtc_copy_table_start,
-            &raw const _direct_boot_rtc_copy_table_end,
         );
     }
 
@@ -120,15 +112,17 @@ mod cache {
             unsafe {
                 let [_, start, end] = entry.read();
                 if end > start {
-                    Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, start, end - start);
-                    Cache_Invalidate_Addr(
-                        CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1,
-                        start,
-                        end - start,
-                    );
+                    sync_range(start, end - start);
                 }
                 entry = entry.add(1);
             }
+        }
+    }
+
+    pub(crate) fn sync_range(start: u32, size: u32) {
+        unsafe {
+            Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, start, size);
+            Cache_Invalidate_Addr(CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1, start, size);
         }
     }
 }

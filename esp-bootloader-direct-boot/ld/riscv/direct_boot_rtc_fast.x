@@ -36,12 +36,12 @@ SECTIONS {
   } > RTC_FAST
 }
 
-_direct_boot_rtc_fast_text_src = DROM_BASE + LOADADDR(.rtc_fast.text);
+_direct_boot_rtc_fast_text_src = LOADADDR(.rtc_fast.text);
 _direct_boot_rtc_fast_text_dst = ADDR(.rtc_fast.text);
-_direct_boot_rtc_fast_text_end = _direct_boot_rtc_fast_text_dst + SIZEOF(.rtc_fast.text);
+_direct_boot_rtc_fast_text_len = SIZEOF(.rtc_fast.text);
 
-_direct_boot_rtc_fast_data_src = DROM_BASE + LOADADDR(.rtc_fast.data);
+_direct_boot_rtc_fast_data_src = LOADADDR(.rtc_fast.data);
 _direct_boot_rtc_fast_data_dst = ADDR(.rtc_fast.data);
-_direct_boot_rtc_fast_data_end = _direct_boot_rtc_fast_data_dst + SIZEOF(.rtc_fast.data);
+_direct_boot_rtc_fast_data_len = SIZEOF(.rtc_fast.data);
 
 _direct_boot_flash_lma = ALIGN(LOADADDR(.rtc_fast.data) + SIZEOF(.rtc_fast.data), 4);

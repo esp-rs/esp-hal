@@ -6,10 +6,9 @@
 //! `hal_main` calls [`start`], which is in `.init` and runs from flash. `start` calls only inlined
 //! code, ROM functions, and `.rwtext.checked`: the link fails if `.init` refers to `.text`,
 //! `.rodata`, or `.rwtext`. The link cannot see a call through a pointer or an address made from
-//! constants. So the start-up must use neither.
+//! constants. The memory setup callbacks must stay in `.init` too.
 //!
-//! The bootloader contract: the last flash MMU entry maps the app's first page. The start-up reads
-//! the segment table of the image there, and copies each segment that is linked in PSRAM.
+//! The last flash MMU entry maps the app's first page.
 
 use portable_atomic::{AtomicU32, AtomicUsize, Ordering};
 
@@ -17,6 +16,7 @@ use super::implem as chip;
 use crate::{
     peripherals::SPI0,
     private::panic_free::{add, load_word, shl, shr, stop, store_word, sub},
+    soc::memory_setup::__esp_bootloader_memory_setup,
 };
 
 /// The PSRAM size the chip reports.
@@ -30,6 +30,10 @@ const FLASH_ENTRIES: u32 = property!("mmu.entry_num");
 const FLASH_WINDOW: u32 = memory_range!("IROM").start;
 
 unsafe extern "C" {
+    static _psram_code_end: u8;
+    #[link_name = "_esp_riscv_rt_zero_fill"]
+    fn zero(start: usize, end: usize);
+
     pub(crate) static _psram_data_start: u8;
     pub(crate) static _psram_bss_start: u8;
     pub(crate) static _psram_bss_end: u8;
@@ -179,6 +183,7 @@ struct FlashReader<'a> {
     mmu: &'a FlashMmu,
     entry: u32,
     page: u32,
+    code_end: u32,
 }
 
 impl FlashReader<'_> {
@@ -228,6 +233,18 @@ pub(crate) fn start() {
     let size = chip::start_psram();
     SIZE.store(size, Ordering::Relaxed);
 
+    let start = super::EXTMEM_ORIGIN as u32;
+    let end = add(start, size as u32);
+    let bss_start = &raw const _psram_bss_start as u32;
+    let bss_end = &raw const _psram_bss_end as u32;
+    if &raw const _psram_code_end as u32 > end || bss_end > end {
+        stop();
+    }
+    if bss_start < bss_end {
+        unsafe { zero(bss_start as usize, bss_end as usize) };
+        chip::cache_writeback(bss_start, sub(bss_end, bss_start));
+    }
+
     let mmu = FlashMmu::new();
     let mut spare = None;
     let mut i = FLASH_ENTRIES;
@@ -245,6 +262,7 @@ pub(crate) fn start() {
         mmu: &mmu,
         entry: spare,
         page: u32::MAX,
+        code_end: start,
     };
     // The app's first page, see the bootloader contract in the module documentation.
     let Some(page) = flash_entry(sub(FLASH_ENTRIES, 1)) else {
@@ -252,7 +270,15 @@ pub(crate) fn start() {
     };
     let app = shl(page, mmu.page_shift);
 
-    copy_segments(&mut flash, app, size as u32);
+    unsafe { __esp_bootloader_memory_setup((&raw mut flash).cast(), read, load, app) };
+    // `start_main` is in PSRAM. A missing hook must not jump into uninitialized memory.
+    if flash.code_end != &raw const _psram_code_end as u32 || flash.code_end == start {
+        stop();
+    }
+    let copied = sub(flash.code_end, start);
+    chip::cache_writeback(start, copied);
+    chip::cache_invalidate_code(start, copied);
+    CODE_SIZE.store(copied as usize, Ordering::Relaxed);
 
     APP_OFFSET.store(app, Ordering::Relaxed);
 }
@@ -271,53 +297,23 @@ pub(crate) fn unmap_flash() {
     }
 }
 
-/// Copies each image segment that is linked in the PSRAM window from flash to its address.
-#[inline(always)]
-fn copy_segments(flash: &mut FlashReader<'_>, app: u32, size: u32) {
+#[unsafe(link_section = ".init")]
+unsafe extern "C" fn read(ctx: *mut (), offset: u32) -> u32 {
+    unsafe { &mut *ctx.cast::<FlashReader<'_>>() }.read(offset)
+}
+
+#[unsafe(link_section = ".init")]
+unsafe extern "C" fn load(ctx: *mut (), offset: u32, dst: u32, len: u32) {
     const WINDOW_SIZE: u32 = property!("mmu.entry_num") * property!("mmu.page_size");
 
-    let header = flash.read(app);
+    let flash = unsafe { &mut *ctx.cast::<FlashReader<'_>>() };
     let start = super::EXTMEM_ORIGIN as u32;
-    let end = add(start, size);
-    // An ESP-IDF image: a 24-byte header, then segments of load address, length, and data.
-    let mut offset = add(app, 24);
-    let mut code_end = start;
-    let mut n = 0;
-    while n < (header >> 8) & 0xff {
-        let load = flash.read(offset);
-        let len = flash.read(add(offset, 4));
-        offset = add(offset, 8);
-        if load >= start && sub(load, start) < WINDOW_SIZE {
-            if !len.is_multiple_of(4) || load < code_end || load >= end || len > sub(end, load) {
-                stop();
-            }
-            flash.copy(offset, load, len);
-            code_end = add(load, len);
-        }
-        offset = add(offset, len);
-        n = add(n, 1);
-    }
-    let copied = sub(code_end, start);
-    // `start_main` is in PSRAM. Without a copied segment, it is not there.
-    if copied == 0 {
-        stop();
-    }
-    chip::cache_writeback(start, copied);
-    chip::cache_invalidate_code(start, copied);
-    CODE_SIZE.store(copied as usize, Ordering::Relaxed);
-
-    // User code must not see a PSRAM static that is not zeroed.
-    let bss_start = &raw const _psram_bss_start as u32;
-    let bss_end = &raw const _psram_bss_end as u32;
-    if bss_start < bss_end {
-        if bss_end > end {
+    if dst >= start && sub(dst, start) < WINDOW_SIZE {
+        let end = &raw const _psram_code_end as u32;
+        if dst < flash.code_end || dst >= end || len > sub(end, dst) {
             stop();
         }
-        let mut addr = bss_start;
-        while addr < bss_end {
-            unsafe { store_word(addr as *mut u32, 0) };
-            addr = add(addr, 4);
-        }
-        chip::cache_writeback(bss_start, sub(bss_end, bss_start));
+        flash.code_end = add(dst, len);
     }
+    flash.copy(offset, dst, len);
 }

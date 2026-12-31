@@ -1,5 +1,5 @@
 use super::{Error, FlashStorage, PartitionEntry, PartitionType};
-use crate::flash::FlashAccess;
+use crate::{IMAGE_HEADER_LEN, IMAGE_HEADER_MAGIC, IMAGE_MAX_SEGMENTS, flash::FlashAccess};
 
 impl PartitionEntry {
     /// Calculates the SHA-256 digest of this partition.
@@ -50,9 +50,6 @@ impl PartitionEntry {
 }
 
 const PARTITION_HASH_LEN: usize = 32;
-const IMAGE_HEADER_MAGIC: u8 = 0xE9;
-const IMAGE_HEADER_LEN: u32 = 24;
-const IMAGE_MAX_SEGMENTS: u8 = 16;
 
 /// Subset of ESP-IDF `esp_image_metadata_t` for partition SHA-256 convenience.
 struct ImageMetadata {
