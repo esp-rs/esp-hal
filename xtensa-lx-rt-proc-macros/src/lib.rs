@@ -119,7 +119,7 @@ pub fn entry(args: TokenStream, input: TokenStream) -> TokenStream {
         #(#attrs)*
         #[doc(hidden)]
         #[unsafe(export_name = "main")]
-        pub unsafe extern "C" fn #tramp_ident() {
+        pub unsafe fn #tramp_ident() -> ! {
             #ident(
                 #(#resource_args),*
             )
