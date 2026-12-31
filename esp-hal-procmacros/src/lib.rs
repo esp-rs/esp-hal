@@ -90,8 +90,8 @@ mod unified_main;
 ///   PSRAM has its own address window, such as the ESP32-S31. If the statics do not fit in PSRAM,
 ///   the start-up stops.
 ///
-/// Startup restores the initial value of a plain `rtc_fast` or `rtc_slow` static on every
-/// boot, including a wake from deep sleep. Use `persistent` to retain its contents.
+/// Startup restores plain `rtc_fast` and `rtc_slow` code and initialized statics on every
+/// boot, including a wake from deep sleep. Use `persistent` to retain a static's contents.
 ///
 /// Using both `rtc_fast` and `rtc_slow`, or `persistent` and `zeroed`, together is an error.
 /// `checked` on a `static`, or with `rtc_fast` or `rtc_slow`, is also an error. `psram` with

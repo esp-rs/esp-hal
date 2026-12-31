@@ -28,7 +28,8 @@ name with them:
   size check. It defines `ESP_HAL_INSTRUCTION_CACHE_SIZE`, `ESP_HAL_DATA_CACHE_SIZE` and
   `ESP_HAL_L2_CACHE_SIZE` (bytes of RAM used as cache) and, on the ESP32,
   `ESP_HAL_BT_RESERVED_DRAM`.
-  It also defines `ESP_HAL_CODE_IN_PSRAM`, 1 when `.text` and `.rodata` run from PSRAM.
+  It also defines `ESP_HAL_CODE_IN_PSRAM`, 1 when `.text` and `.rodata` run from PSRAM, and then
+  supplies fallback `PROVIDE`s for `_psram_*` so an unsupported crate reaches its `ASSERT`.
 - `esp_hal_rwtext.x` / `esp_hal_rwdata.x`: input sections that esp-hal's configuration places in
   RAM. They contain input section descriptions only.
 - `esp_hal_rwtext_sections.x`: output sections in `RWTEXT` that esp-hal defines.
@@ -73,11 +74,11 @@ A bootloader support crate provides `linkall.x`, which must:
   memory) and `_uncached_*` (ESP32-P4).
 - Place the input sections esp-hal and the runtime crates emit, including `.trap*`, `.rwtext*`,
   `.rtc_fast.*` / `.rtc_slow.*`, `.dram2_uninit*`, `.uncached.*` and `.espressif.metadata`.
-- With code in PSRAM, define `_psram_data_start`, `_psram_bss_start`, and `_psram_bss_end`. Place
-  `.psram.data*` after `.text`, in the same image segment. Place `.bss.psram*` after the code and
-  `.psram.data*`, in the window that the code runs from, before `.bss`. Without code in PSRAM,
-  `.psram.data*` and `.bss.psram*` must be empty. If the crate does not support code in PSRAM,
-  fail the link when `ESP_HAL_CODE_IN_PSRAM` is 1.
+- With code in PSRAM, define `_psram_code_end`, `_psram_data_start`, `_psram_bss_start`, and
+  `_psram_bss_end`. Place `.psram.data*` after `.text`, in the same image segment. Place
+  `.bss.psram*` after the code and `.psram.data*`, in the window that the code runs from, before
+  `.bss`. Without code in PSRAM, `.psram.data*` and `.bss.psram*` must be empty. If the crate does
+  not support code in PSRAM, fail the link when `ESP_HAL_CODE_IN_PSRAM` is 1.
 - Respect the memory protection esp-hal sets up from these symbols (below).
 
 ### Memory protection
@@ -124,9 +125,10 @@ time and do not retain `ctx`. On RISC-V, put the hook in `.init`. With code in P
 cannot use `.text`, `.rodata`, `.rwtext` or the panic handler. On Xtensa, use ordinary `.text`.
 
 `memory_setup.x` requests the strong symbol with `EXTERN` because `hal-defaults.x` supplies a
-no-op. The ESP-IDF hook restores `.rtc_fast.data` and `.rtc_slow.data` through the last padded
-word on every boot. It leaves persistent memory intact. With code in PSRAM, it also loads the
-image from `ORIGIN(ROM)` to `_psram_code_end`. The HAL checks the PSRAM bounds.
+no-op. The ESP-IDF hook restores `.rtc_fast.text`, `.rtc_fast.data`, `.rtc_slow.text` and
+`.rtc_slow.data` through the last padded word on every boot. It leaves persistent memory intact.
+With code in PSRAM, it also loads the image from `ORIGIN(ROM)` to `_psram_code_end`. The HAL checks
+the PSRAM bounds.
 If all ranges are empty, the hook returns without a flash read. Otherwise, an unknown app offset
 or incomplete image stops startup.
 

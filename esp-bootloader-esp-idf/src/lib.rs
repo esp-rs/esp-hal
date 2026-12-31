@@ -103,6 +103,7 @@
 #![doc(html_logo_url = "https://docs.espressif.com/projects/rust/esp-rs-grey-bg.svg")]
 // The feature docs link to the flash APIs, which don't exist without a flash driver.
 #![cfg_attr(not(flash_apis), allow(rustdoc::broken_intra_doc_links))]
+#![cfg_attr(target_arch = "xtensa", feature(asm_experimental_arch))]
 #![no_std]
 
 use core::cell::UnsafeCell;
