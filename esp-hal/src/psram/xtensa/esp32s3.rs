@@ -3,7 +3,7 @@ use core::ops::Range;
 use procmacros::ram;
 
 use crate::{
-    peripherals::{EXTMEM, IO_MUX, MMU_TABLE, SPI0, SPI1},
+    peripherals::{APB_CTRL, EXTMEM, IO_MUX, MMU_TABLE, SPI0, SPI1},
     psram::{EXTMEM_ORIGIN, PsramSize},
 };
 
@@ -81,6 +81,13 @@ pub struct PsramConfig {
     pub flash_frequency: FlashFreq,
     /// Frequency of PSRAM memory
     pub ram_frequency: SpiRamFreq,
+    /// Enables the error-correcting code (ECC).
+    ///
+    /// The hardware corrects single-bit errors when it reads PSRAM. The ECC uses 1/16 of the
+    /// PSRAM, so the usable size is 15/16 of [`Self::size`].
+    ///
+    /// Only octal PSRAM supports ECC. If the PSRAM is not octal, the initialization fails.
+    pub ecc: bool,
 }
 
 /// Initializes PSRAM to be used for data.
@@ -90,13 +97,13 @@ pub(crate) fn init_psram(config: &mut PsramConfig) -> bool {
         PsramMode::Auto => {
             let mut success = octal_spi_impl::psram_init(config);
 
-            if !success {
+            if !success && !config.ecc {
                 success = quad_spi_impl::psram_init(config);
             }
 
             success
         }
-        PsramMode::QuadSpi => quad_spi_impl::psram_init(config),
+        PsramMode::QuadSpi => !config.ecc && quad_spi_impl::psram_init(config),
         PsramMode::OctalSpi => octal_spi_impl::psram_init(config),
     };
 
@@ -405,6 +412,8 @@ pub(crate) mod octal_spi_impl {
     const OCT_PSRAM_CS_SETUP_TIME: u8 = 3;
     const OCT_PSRAM_CS_HOLD_TIME: u8 = 3;
     const OCT_PSRAM_CS_HOLD_DELAY: u8 = 2;
+    const OCT_PSRAM_CS_ECC_HOLD_TIME: u8 = 3;
+    const OCT_PSRAM_PAGE_SIZE: u8 = 2; // 1024 bytes
 
     const SPI_CS1_GPIO_NUM: u8 = 26;
     const FUNC_SPICS1_SPICS1: u8 = 0;
@@ -666,9 +675,7 @@ pub(crate) mod octal_spi_impl {
     pub(crate) fn psram_init(config: &mut PsramConfig) -> bool {
         mspi_pin_init();
         set_psram_cs_timing();
-
-        // for now we don't support ECC
-        // "s_configure_psram_ecc();"
+        configure_ecc(config.ecc);
 
         // enter MSPI slow mode to init PSRAM device registers
         spi_timing_enter_mspi_low_speed_mode(true);
@@ -689,7 +696,7 @@ pub(crate) mod octal_spi_impl {
         mode_reg.set_bl(3);
         mode_reg.set_bt(0);
 
-        init_psram_mode_reg(1, &mode_reg);
+        init_psram_mode_reg(1, &mode_reg, config.ecc);
         // Print PSRAM info
         psram_mode_reg(1, &mut mode_reg);
 
@@ -724,6 +731,9 @@ pub(crate) mod octal_spi_impl {
         }
         if config.size.is_auto() {
             config.size = PsramSize::Size(psram_size);
+        }
+        if config.ecc {
+            config.size = PsramSize::Size(config.size.get() / 16 * 15);
         }
 
         // Do PSRAM timing tuning, we use SPI1 to do the tuning, and set the
@@ -909,10 +919,37 @@ pub(crate) mod octal_spi_impl {
             w.spi_smem_cs_setup().set_bit();
             w.spi_smem_cs_hold_time().bits(OCT_PSRAM_CS_HOLD_TIME);
             w.spi_smem_cs_setup_time().bits(OCT_PSRAM_CS_SETUP_TIME);
+            w.spi_smem_ecc_cs_hold_time()
+                .bits(OCT_PSRAM_CS_ECC_HOLD_TIME);
 
-            // CONFIG_SPIRAM_ECC_ENABLE unsupported for now
             // CS1 high time
             w.spi_smem_cs_hold_delay().bits(OCT_PSRAM_CS_HOLD_DELAY)
+        });
+    }
+
+    /// Selects whether the cache accesses PSRAM with ECC.
+    ///
+    /// See <https://github.com/espressif/esp-idf/blob/880a203ae603d08a94d06aa01e0d6761958e5e9e/components/esp_psram/esp32s3/esp_psram_impl_octal.c#L319-L336>.
+    fn configure_ecc(enable: bool) {
+        const ACE_ATTR_ECC: u16 = 1 << 8;
+
+        if enable {
+            SPI0::regs().spi_smem_ac().modify(|_, w| {
+                // One ECC byte for each 16 data bytes.
+                w.spi_smem_ecc_16to18_byte_en().clear_bit();
+                w.spi_smem_ecc_skip_page_corner().set_bit()
+            });
+            APB_CTRL::regs()
+                .spi_mem_ecc_ctrl()
+                .modify(|_, w| unsafe { w.sram_page_size().bits(OCT_PSRAM_PAGE_SIZE) });
+        }
+
+        // The reset value of region 0 covers the whole PSRAM. A software reset does not clear
+        // the ECC attribute, so clear it when ECC is off.
+        APB_CTRL::regs().sram_ace0_attr().modify(|r, w| unsafe {
+            let attr = r.sram_ace0_attr().bits() & !ACE_ATTR_ECC;
+            w.sram_ace0_attr()
+                .bits(if enable { attr | ACE_ATTR_ECC } else { attr })
         });
     }
 
@@ -993,7 +1030,7 @@ pub(crate) mod octal_spi_impl {
     }
 
     // Initialise mode registers of the PSRAM
-    fn init_psram_mode_reg(spi_num: u32, mode_reg_config: &OpiPsramModeReg) {
+    fn init_psram_mode_reg(spi_num: u32, mode_reg_config: &OpiPsramModeReg, ecc: bool) {
         let mode = ESP_ROM_SPIFLASH_OPI_DTR_MODE;
         let cmd_len: u32 = 16;
         let addr: u32 = 0x0; // 0x0 is the MR0 register
@@ -1045,7 +1082,51 @@ pub(crate) mod octal_spi_impl {
             );
         }
 
-        // CONFIG_SPIRAM_ECC_ENABLE not yet supported
+        if ecc {
+            // ECC needs the 1024-byte burst of the PSRAM.
+            let addr: u32 = 0x8; // 0x8 is the MR8 register
+            let mut mr8 = [0u8; 2];
+            unsafe {
+                esp_rom_opiflash_exec_cmd(
+                    spi_num,
+                    mode,
+                    OPI_PSRAM_REG_READ as u32,
+                    cmd_len,
+                    addr,
+                    addr_bit_len,
+                    dummy,
+                    core::ptr::null(),
+                    0,
+                    mr8.as_mut_ptr(),
+                    8,
+                    1 << 1,
+                    false,
+                );
+            }
+
+            mode_reg.mr8 = mr8[0];
+            mode_reg.set_bt(mode_reg_config.bt());
+            mode_reg.set_bl(mode_reg_config.bl());
+            mr8[0] = mode_reg.mr8;
+
+            unsafe {
+                esp_rom_opiflash_exec_cmd(
+                    spi_num,
+                    mode,
+                    OPI_PSRAM_REG_WRITE as u32,
+                    cmd_len,
+                    addr,
+                    addr_bit_len,
+                    0,
+                    mr8.as_ptr(),
+                    16,
+                    core::ptr::null_mut(),
+                    0,
+                    1 << 1,
+                    false,
+                );
+            }
+        }
     }
 
     fn print_psram_info(reg_val: &OpiPsramModeReg) {
