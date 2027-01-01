@@ -13,13 +13,13 @@
 //!     const HEAP_SIZE: usize = 32 * 1024;
 //!     static mut HEAP: MaybeUninit<[u8; HEAP_SIZE]> = MaybeUninit::uninit();
 //!
-//!     unsafe {
-//!         esp_alloc::HEAP.add_region(esp_alloc::HeapRegion::new(
-//!             HEAP.as_mut_ptr() as *mut u8,
+//!     esp_alloc::HEAP.add_region(unsafe {
+//!         esp_alloc::HeapRegion::new(
+//!             (&raw mut HEAP).cast(),
 //!             HEAP_SIZE,
 //!             esp_alloc::MemoryCapability::Internal.into(),
-//!         ));
-//!     }
+//!         )
+//!     });
 //! }
 //! ```
 //!
@@ -46,13 +46,13 @@
 //! static PSRAM_ALLOCATOR: esp_alloc::EspHeap = esp_alloc::EspHeap::empty();
 //!
 //! fn init_psram_heap() {
-//!     unsafe {
-//!         PSRAM_ALLOCATOR.add_region(esp_alloc::HeapRegion::new(
+//!     PSRAM_ALLOCATOR.add_region(unsafe {
+//!         esp_alloc::HeapRegion::new(
 //!             psram::psram_vaddr_start() as *mut u8,
 //!             psram::PSRAM_BYTES,
 //!             esp_alloc::MemoryCapability::External.into(),
-//!         ));
-//!     }
+//!         )
+//!     });
 //! }
 //! ```
 //!
@@ -151,6 +151,7 @@ mod malloc;
 use core::{
     alloc::{GlobalAlloc, Layout},
     fmt::Display,
+    mem::MaybeUninit,
     ptr::{self, NonNull},
 };
 
@@ -284,6 +285,11 @@ pub struct HeapRegion {
 impl HeapRegion {
     /// Create a new [HeapRegion] with the given capabilities
     ///
+    /// # Panics
+    ///
+    /// Panics if `heap_bottom` is null or `size` is too small to store the
+    /// allocator's metadata.
+    ///
     /// # Safety
     ///
     /// - The supplied memory region must be available for the entire program (`'static`).
@@ -298,6 +304,23 @@ impl HeapRegion {
             heap: unsafe { Heap::new(heap_bottom, size) },
             capabilities,
         }
+    }
+
+    /// Create a new [`HeapRegion`] from a `'static` slice of uninitialized
+    /// memory with the given capabilities.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `region` is too small to store the allocator's metadata.
+    pub fn from_slice(
+        region: &'static mut [MaybeUninit<u8>],
+        capabilities: EnumSet<MemoryCapability>,
+    ) -> Self {
+        let size = region.len();
+        let heap_bottom = region.as_mut_ptr().cast::<u8>();
+        // SAFETY: `region` is valid for `'static` and exclusively owned via
+        // `&'static mut`, and `size` is read before `as_mut_ptr()`.
+        unsafe { Self::new(heap_bottom, size, capabilities) }
     }
 
     /// Return stats for the current memory region
@@ -430,7 +453,7 @@ impl EspHeapInner {
         }
     }
 
-    pub unsafe fn add_region(&mut self, region: HeapRegion) {
+    pub fn add_region(&mut self, region: HeapRegion) {
         let free = self
             .heap
             .iter()
@@ -589,10 +612,6 @@ impl EspHeap {
 
     /// Add a memory region to the heap
     ///
-    /// `heap_bottom` is a pointer to the location of the bottom of the heap.
-    ///
-    /// `size` is the size of the heap in bytes.
-    ///
     /// You can add up to three regions per allocator by default. The limit is
     /// configurable via `ESP_ALLOC_CONFIG_MAX_REGIONS`.
     ///
@@ -606,14 +625,11 @@ impl EspHeap {
     /// - The size of the heap is `(end_addr as usize) - (start_addr as usize)`. The allocator won't
     ///   use the byte at `end_addr`.
     ///
-    /// # Safety
+    /// # Panics
     ///
-    /// - The supplied memory region must be available for the entire program (a `'static`
-    ///   lifetime).
-    /// - The supplied memory region must be exclusively available to the heap only, no aliasing.
-    /// - `size > 0`.
-    pub unsafe fn add_region(&self, region: HeapRegion) {
-        self.inner.with(|heap| unsafe { heap.add_region(region) })
+    /// Panics if more than `ESP_ALLOC_CONFIG_MAX_REGIONS` regions are added.
+    pub fn add_region(&self, region: HeapRegion) {
+        self.inner.with(|heap| heap.add_region(region))
     }
 
     /// Returns an estimate of the amount of bytes in use in all memory regions.

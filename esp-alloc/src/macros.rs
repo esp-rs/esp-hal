@@ -16,13 +16,13 @@ macro_rules! heap_allocator {
         $(#[$m])*
         static mut HEAP: core::mem::MaybeUninit<[u8; $size]> = core::mem::MaybeUninit::uninit();
 
-        unsafe {
-            $crate::HEAP.add_region($crate::HeapRegion::new(
-                HEAP.as_mut_ptr() as *mut u8,
+        $crate::HEAP.add_region(unsafe {
+            $crate::HeapRegion::new(
+                (&raw mut HEAP).cast::<u8>(),
                 $size,
                 $crate::MemoryCapability::Internal.into(),
-            ));
-        }
+            )
+        });
     }};
 }
 
@@ -55,12 +55,8 @@ macro_rules! psram_allocator {
     }};
     (&$psram:ident) => {
         let (start, size) = $psram.raw_parts();
-        unsafe {
-            $crate::HEAP.add_region($crate::HeapRegion::new(
-                start,
-                size,
-                $crate::MemoryCapability::External.into(),
-            ));
-        }
+        $crate::HEAP.add_region(unsafe {
+            $crate::HeapRegion::new(start, size, $crate::MemoryCapability::External.into())
+        });
     };
 }
