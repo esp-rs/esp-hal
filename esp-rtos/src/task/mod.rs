@@ -125,7 +125,7 @@ impl TaskExt for TaskPtr {
             name: unsafe { self.as_ref().name.unwrap_or("<unnamed>") },
             priority: self.priority(run_queue).get() as u32,
             stack_base: unsafe { self.as_ref().stack.addr() },
-            stack_size: unsafe { self.as_ref().stack.len() },
+            stack_size: unsafe { self.as_ref().stack.len() } * size_of::<u32>(),
         }
     }
 
