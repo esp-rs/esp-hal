@@ -119,6 +119,41 @@
 //! transfer.wait();
 //! # {after_snippet}
 //! ```
+//!
+//! ## Interrupts
+//!
+//! The DPI driver owns two interrupt domains: the LCD half of `LCD_CAM`, and
+//! the DMA TX channel passed to [`Dpi::new`]. LCD sources fire on the
+//! `LCD_CAM` interrupt, and DMA sources fire on the DMA channel's own
+//! interrupt. Register handlers with [`Dpi::set_interrupt_handler`] and
+//! [`Dpi::set_dma_interrupt_handler`], and enable sources with [`Dpi::listen`]
+//! and [`Dpi::listen_dma`] (or on the active [`DpiTransfer`]).
+//!
+//! ```rust,no_run
+//! # {before_snippet}
+//! # use esp_hal::{
+//! #     dma::DmaTxInterrupt,
+//! #     dma_tx_buffer,
+//! #     handler,
+//! #     lcd_cam::{LcdCam, lcd::dpi::{Config, Dpi, DpiInterrupt}},
+//! # };
+//! # #[handler]
+//! # fn lcd_handler() {}
+//! # #[handler]
+//! # fn dma_handler() {}
+//! # let channel = peripherals.__dma_channel__;
+//! # let lcd_cam = LcdCam::new(peripherals.LCD_CAM);
+//! # let mut dpi = Dpi::new(lcd_cam.lcd, channel, Config::default())?;
+//! dpi.set_interrupt_handler(lcd_handler);
+//! dpi.set_dma_interrupt_handler(dma_handler);
+//! dpi.listen(DpiInterrupt::Vsync);
+//! dpi.listen_dma(DmaTxInterrupt::Eof);
+//!
+//! let dma_buf = dma_tx_buffer!(1024)?;
+//! let transfer = dpi.send(false, dma_buf).map_err(|e| e.0)?;
+//! transfer.wait();
+//! # {after_snippet}
+//! ```
 
 use core::{
     mem::ManuallyDrop,
@@ -131,8 +166,17 @@ use crate::{
     Async,
     Blocking,
     DriverMode,
-    dma::{ChannelTx, DmaConfigError, DmaError, DmaPeripheral, DmaTxBuffer, RegisterAccess},
+    dma::{
+        ChannelTx,
+        DmaConfigError,
+        DmaError,
+        DmaPeripheral,
+        DmaTxBuffer,
+        DmaTxInterrupt,
+        RegisterAccess,
+    },
     gpio::{Level, OutputConfig, OutputSignal, interconnect::PeripheralOutput},
+    interrupt::InterruptHandler,
     lcd_cam::{
         BitOrder,
         ByteOrder,
@@ -541,6 +585,133 @@ where
     }
 }
 
+impl Dpi<'_, Blocking> {
+    /// Maps DPI interrupt sources onto `LCD_CAM` interrupt sources.
+    fn map_dpi_to_lcdcam(interrupts: EnumSet<DpiInterrupt>) -> EnumSet<LcdCamInterrupt> {
+        let mut sources = EnumSet::new();
+        for interrupt in interrupts {
+            sources.insert(LcdCamInterrupt::from(interrupt));
+        }
+        sources
+    }
+
+    /// Maps asserted `LCD_CAM` interrupt sources onto [`DpiInterrupt`].
+    ///
+    /// Camera-only and I8080-only variants have no [`DpiInterrupt`]
+    /// counterpart and are dropped.
+    fn map_lcdcam_to_dpi(sources: EnumSet<LcdCamInterrupt>) -> EnumSet<DpiInterrupt> {
+        let mut interrupts = EnumSet::new();
+        for source in sources {
+            if let Ok(interrupt) = DpiInterrupt::try_from(source) {
+                interrupts.insert(interrupt);
+            }
+        }
+        interrupts
+    }
+
+    /// Registers an interrupt handler for the `LCD_CAM` interrupt.
+    ///
+    /// The handler services the sources enabled by [`Self::listen`]. This
+    /// replaces any previously registered `LCD_CAM` handler, including the
+    /// handler bound by the async driver.
+    #[instability::unstable]
+    pub fn set_interrupt_handler(&mut self, handler: InterruptHandler) {
+        for core in crate::system::Cpu::other() {
+            crate::interrupt::disable(core, crate::peripherals::Interrupt::LCD_CAM);
+        }
+        crate::interrupt::bind_handler(crate::peripherals::Interrupt::LCD_CAM, handler);
+    }
+
+    /// Registers an interrupt handler for the DMA TX channel used by this
+    /// driver.
+    ///
+    /// The handler services the sources enabled by [`Self::listen_dma`]. It
+    /// runs on the DMA channel's own interrupt, separate from the `LCD_CAM`
+    /// interrupt registered by [`Self::set_interrupt_handler`].
+    ///
+    /// Binding the handler disables listening for and clears all DMA TX
+    /// interrupt sources. Call this method before [`Self::listen_dma`] and
+    /// before [`Self::send`], which consumes the driver.
+    #[instability::unstable]
+    pub fn set_dma_interrupt_handler(&mut self, handler: InterruptHandler) {
+        self.tx_channel.set_interrupt_handler(handler);
+    }
+
+    /// Listens for the given LCD interrupt sources.
+    #[instability::unstable]
+    pub fn listen(&mut self, interrupts: impl Into<EnumSet<DpiInterrupt>>) {
+        Instance::listen(Self::map_dpi_to_lcdcam(interrupts.into()));
+    }
+
+    /// Stops listening for the given LCD interrupt sources.
+    #[instability::unstable]
+    pub fn unlisten(&mut self, interrupts: impl Into<EnumSet<DpiInterrupt>>) {
+        Instance::unlisten(Self::map_dpi_to_lcdcam(interrupts.into()));
+    }
+
+    /// Returns the asserted LCD interrupt sources.
+    #[instability::unstable]
+    pub fn interrupts(&mut self) -> EnumSet<DpiInterrupt> {
+        Self::map_lcdcam_to_dpi(Instance::interrupts())
+    }
+
+    /// Clears the given asserted LCD interrupt sources.
+    #[instability::unstable]
+    pub fn clear_interrupts(&mut self, interrupts: impl Into<EnumSet<DpiInterrupt>>) {
+        Instance::clear_interrupts(Self::map_dpi_to_lcdcam(interrupts.into()));
+    }
+
+    /// Listens for the given DMA TX interrupt sources.
+    ///
+    /// Register a handler with [`Self::set_dma_interrupt_handler`] before
+    /// calling this method.
+    #[instability::unstable]
+    pub fn listen_dma(&mut self, interrupts: impl Into<EnumSet<DmaTxInterrupt>>) {
+        self.tx_channel.listen_out(interrupts.into());
+    }
+
+    /// Stops listening for the given DMA TX interrupt sources.
+    #[instability::unstable]
+    pub fn unlisten_dma(&mut self, interrupts: impl Into<EnumSet<DmaTxInterrupt>>) {
+        self.tx_channel.unlisten_out(interrupts.into());
+    }
+
+    /// Returns the asserted DMA TX interrupt sources.
+    #[instability::unstable]
+    pub fn interrupts_dma(&mut self) -> EnumSet<DmaTxInterrupt> {
+        self.tx_channel.pending_out_interrupts()
+    }
+
+    /// Clears the given asserted DMA TX interrupt sources.
+    #[instability::unstable]
+    pub fn clear_interrupts_dma(&mut self, interrupts: impl Into<EnumSet<DmaTxInterrupt>>) {
+        self.tx_channel.clear_out(interrupts.into());
+    }
+}
+
+/// Total mapping onto the peripheral's interrupt sources.
+impl From<DpiInterrupt> for LcdCamInterrupt {
+    fn from(value: DpiInterrupt) -> Self {
+        match value {
+            DpiInterrupt::Vsync => LcdCamInterrupt::LcdVsync,
+        }
+    }
+}
+
+/// Lossy reverse mapping that drops non-DPI [`LcdCamInterrupt`] variants.
+impl TryFrom<LcdCamInterrupt> for DpiInterrupt {
+    type Error = ();
+
+    fn try_from(value: LcdCamInterrupt) -> Result<Self, ()> {
+        match value {
+            LcdCamInterrupt::LcdVsync => Ok(DpiInterrupt::Vsync),
+            LcdCamInterrupt::LcdTransDone | LcdCamInterrupt::CamVsync | LcdCamInterrupt::CamHs => {
+                Err(())
+            }
+        }
+    }
+}
+
 /// Represents an ongoing (or potentially finished) transfer using the RGB LCD
 /// interface
 pub struct DpiTransfer<'d, BUF: DmaTxBuffer, Dm: DriverMode> {
@@ -556,23 +727,13 @@ impl<'d, BUF: DmaTxBuffer, Dm: DriverMode> DpiTransfer<'d, BUF, Dm> {
     /// listening to be enabled.
     #[instability::unstable]
     pub fn interrupts(&self) -> EnumSet<DpiInterrupt> {
-        let sources = Instance::interrupts();
-        let mut interrupts = EnumSet::new();
-        if sources.contains(LcdCamInterrupt::LcdVsync) {
-            interrupts.insert(DpiInterrupt::Vsync);
-        }
-        interrupts
+        Dpi::map_lcdcam_to_dpi(Instance::interrupts())
     }
 
     /// Clears the selected LCD interrupt sources.
     #[instability::unstable]
     pub fn clear_interrupts(&self, interrupts: impl Into<EnumSet<DpiInterrupt>>) {
-        let interrupts = interrupts.into();
-        let mut sources = EnumSet::new();
-        if interrupts.contains(DpiInterrupt::Vsync) {
-            sources.insert(LcdCamInterrupt::LcdVsync);
-        }
-        Instance::clear_interrupts(sources);
+        Instance::clear_interrupts(Dpi::map_dpi_to_lcdcam(interrupts.into()));
     }
 
     /// Returns whether [`Self::wait`] will not block.
@@ -647,6 +808,42 @@ impl<'d, BUF: DmaTxBuffer, Dm: DriverMode> DpiTransfer<'d, BUF, Dm> {
 }
 
 impl<BUF: DmaTxBuffer> DpiTransfer<'_, BUF, Blocking> {
+    /// Listens for the given LCD interrupt sources.
+    #[instability::unstable]
+    pub fn listen(&self, interrupts: impl Into<EnumSet<DpiInterrupt>>) {
+        Instance::listen(Dpi::map_dpi_to_lcdcam(interrupts.into()));
+    }
+
+    /// Stops listening for the given LCD interrupt sources.
+    #[instability::unstable]
+    pub fn unlisten(&self, interrupts: impl Into<EnumSet<DpiInterrupt>>) {
+        Instance::unlisten(Dpi::map_dpi_to_lcdcam(interrupts.into()));
+    }
+
+    /// Listens for the given DMA TX interrupt sources.
+    #[instability::unstable]
+    pub fn listen_dma(&self, interrupts: impl Into<EnumSet<DmaTxInterrupt>>) {
+        self.dpi.tx_channel.listen_out(interrupts.into());
+    }
+
+    /// Stops listening for the given DMA TX interrupt sources.
+    #[instability::unstable]
+    pub fn unlisten_dma(&self, interrupts: impl Into<EnumSet<DmaTxInterrupt>>) {
+        self.dpi.tx_channel.unlisten_out(interrupts.into());
+    }
+
+    /// Returns the asserted DMA TX interrupt sources.
+    #[instability::unstable]
+    pub fn interrupts_dma(&self) -> EnumSet<DmaTxInterrupt> {
+        self.dpi.tx_channel.pending_out_interrupts()
+    }
+
+    /// Clears the given asserted DMA TX interrupt sources.
+    #[instability::unstable]
+    pub fn clear_interrupts_dma(&self, interrupts: impl Into<EnumSet<DmaTxInterrupt>>) {
+        self.dpi.tx_channel.clear_out(interrupts.into());
+    }
+
     /// Waits for a pending LCD VSYNC event and clears it.
     ///
     /// If a VSYNC event is already pending, this returns immediately. The
