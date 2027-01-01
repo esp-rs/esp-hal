@@ -228,7 +228,13 @@ impl SchedulerState {
         };
 
         #[cfg(feature = "rtos-trace")]
-        rtos_trace::trace::task_new(task_ptr.rtos_trace_id());
+        {
+            rtos_trace::trace::task_new(task_ptr.rtos_trace_id());
+            rtos_trace::trace::task_send_info(
+                task_ptr.rtos_trace_id(),
+                task_ptr.rtos_trace_info(&mut self.run_queue),
+            );
+        }
 
         self.all_tasks.push(task_ptr);
         let run_scheduler =

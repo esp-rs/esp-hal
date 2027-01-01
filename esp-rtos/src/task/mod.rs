@@ -437,7 +437,13 @@ pub(super) fn allocate_main_task(
     debug!("Main task created: {:?}", main_task_ptr);
 
     #[cfg(feature = "rtos-trace")]
-    rtos_trace::trace::task_new(main_task_ptr.rtos_trace_id());
+    {
+        rtos_trace::trace::task_new(main_task_ptr.rtos_trace_id());
+        rtos_trace::trace::task_send_info(
+            main_task_ptr.rtos_trace_id(),
+            main_task_ptr.rtos_trace_info(&mut scheduler.run_queue),
+        );
+    }
 
     // The main task is already running, no need to add it to the ready queue.
     scheduler.all_tasks.push(main_task_ptr);
