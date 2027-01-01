@@ -228,3 +228,93 @@ impl Psram {
         }
     }
 }
+
+/// Starts a background cache preload for `val` in mapped PSRAM.
+///
+/// Returns `true` if this call starts a hardware cache preload. Returns `false`
+/// if a preload is already in progress, `val` is empty or outside mapped PSRAM,
+/// or the chip has no data-cache preloader.
+#[instability::unstable]
+#[inline(always)]
+pub fn preload<T: ?Sized>(val: &T) -> bool {
+    let addr = (val as *const T).cast::<u8>() as usize;
+    let size = core::mem::size_of_val(val);
+    let range = psram_range();
+    if size == 0
+        || size > u32::MAX as usize
+        || !range.contains(&addr)
+        || addr.saturating_add(size) > range.end
+    {
+        return false;
+    }
+
+    // Start a manual preload on the cache level that backs external memory,
+    // unless a preload is already in progress.
+    // See <https://github.com/espressif/esp-idf/blob/d7df4f98c9490e9626e57a6c0952d20b8c14b1e6/components/esp_hal_cache/include/hal/cache_hal.h#L168-L189>
+    // and <https://github.com/espressif/esp-idf/blob/d7df4f98c9490e9626e57a6c0952d20b8c14b1e6/components/esp_lcd/rgb/esp_lcd_panel_rgb.c#L1198-L1203>.
+    cfg_select! {
+        any(esp32s2, esp32s3) => {
+            unsafe extern "C" {
+                fn Cache_Start_DCache_Preload(addr: u32, size: u32, order: u32) -> u32;
+                fn Cache_DCache_Preload_Done() -> u32;
+            }
+            unsafe {
+                if Cache_DCache_Preload_Done() != 0 {
+                    Cache_Start_DCache_Preload(addr as u32, size as u32, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        esp32p4 => {
+            // L1 caches internal SRAM; external flash and PSRAM sit behind L2.
+            // See <https://github.com/espressif/esp-idf/blob/d7df4f98c9490e9626e57a6c0952d20b8c14b1e6/components/esp_hal_cache/esp32p4/include/hal/cache_ll.h#L41-L43>
+            // and <https://github.com/espressif/esp-idf/blob/d7df4f98c9490e9626e57a6c0952d20b8c14b1e6/components/esp_hal_cache/esp32p4/include/hal/cache_ll.h#L1132-L1136>.
+            unsafe extern "C" {
+                fn Cache_Start_L2_Cache_Preload(addr: u32, size: u32, order: u32) -> u32;
+                fn Cache_L2_Cache_Preload_Done() -> u32;
+            }
+            unsafe {
+                if Cache_L2_Cache_Preload_Done() != 0 {
+                    Cache_Start_L2_Cache_Preload(addr as u32, size as u32, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        esp32s31 => {
+            unsafe extern "C" {
+                fn Cache_Start_L1_DCache_Preload(addr: u32, size: u32, order: u32) -> u32;
+                fn Cache_L1_DCache_Preload_Done() -> u32;
+            }
+            unsafe {
+                if Cache_L1_DCache_Preload_Done() != 0 {
+                    Cache_Start_L1_DCache_Preload(addr as u32, size as u32, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        any(esp32c5, esp32c61, esp32h4) => {
+            unsafe extern "C" {
+                fn Cache_Start_Preload(addr: u32, size: u32, order: u32) -> u32;
+                fn Cache_Preload_Done() -> u32;
+            }
+            unsafe {
+                if Cache_Preload_Done() != 0 {
+                    Cache_Start_Preload(addr as u32, size as u32, 0);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        _ => {
+            let _ = (addr, size);
+            false
+        }
+    }
+}
