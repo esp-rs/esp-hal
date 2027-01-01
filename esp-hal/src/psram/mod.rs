@@ -218,6 +218,30 @@ impl Psram {
         (range.start as *mut u8, range.end - range.start)
     }
 
+    /// Consumes the driver and returns the available external memory as an
+    /// uninitialized `'static` byte slice.
+    ///
+    /// Returns an empty slice if PSRAM did not start. Callers that also used
+    /// [`Self::raw_parts`] must not access that pointer after calling
+    /// `into_slice`.
+    #[cfg_attr(
+        psram_supports_code_in_psram,
+        doc = "\n\nWith `code-in-psram`, the slice is smaller than the PSRAM, because the",
+        doc = "start-up uses the beginning of PSRAM for the code and the PSRAM statics."
+    )]
+    #[instability::unstable]
+    pub fn into_slice(self) -> &'static mut [core::mem::MaybeUninit<u8>] {
+        let (ptr, len) = self.raw_parts();
+        if len == 0 {
+            return &mut [];
+        }
+        // SAFETY: `Psram` can only be constructed once from the `PSRAM<'static>`
+        // singleton, dropping `self` leaves PSRAM mapped for `'static`, `len > 0`
+        // implies `ptr` is non-null and mapped, and `MaybeUninit<u8>` requires no
+        // initialization.
+        unsafe { core::slice::from_raw_parts_mut(ptr.cast::<core::mem::MaybeUninit<u8>>(), len) }
+    }
+
     /// Returns the size of PSRAM in bytes: the detected size, or the size that the configuration
     /// sets. Returns 0 if PSRAM did not start.
     #[instability::unstable]
