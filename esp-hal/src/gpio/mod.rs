@@ -35,6 +35,10 @@
 //! This driver also implements pin-related traits from [embedded-hal] and
 //! [Wait](embedded_hal_async::digital::Wait) trait from [embedded-hal-async].
 //!
+//! GPIO waits share a non-reentrant lock. Custom waker callbacks must not
+//! reenter GPIO wait or wake operations. On multicore chips, a callback must
+//! not acquire a lock that another core holds while it cancels a GPIO wait.
+//!
 //! ## GPIO interconnect
 //!
 //! Sometimes you may want to connect peripherals together without using
@@ -80,6 +84,7 @@ mod placeholder;
 pub(crate) mod wakeup;
 use core::fmt::Display;
 
+use embassy_sync::blocking_mutex::Mutex;
 use esp_sync::RawMutex;
 pub use placeholder::NoPin;
 #[cfg(sleep_driver_supported)]
@@ -87,7 +92,7 @@ pub use placeholder::NoPin;
 pub use wakeup::WakeupConfig;
 
 use crate::{
-    asynch::AtomicWaker,
+    asynch::Wakers,
     interrupt::{InterruptHandler, Priority},
     peripherals::{GPIO, IO_MUX},
     private::{self, Sealed},
@@ -95,7 +100,23 @@ use crate::{
 
 define_io_mux_signals!();
 
+for_each_gpio! {
+    (all $( ($n:literal $($any:tt)*) ),*) => {
+        const NUM_GPIO_SLOTS: usize = {
+            let mut slots = 0;
+            $(if $n + 1 > slots { slots = $n + 1; })*
+            slots
+        };
+    };
+}
+
 pub(crate) static GPIO_LOCK: RawMutex = RawMutex::new();
+
+type GpioWakers = Wakers<NUM_GPIO_SLOTS>;
+
+// A user handler can take a critical section while it holds GPIO_LOCK. A task
+// that polls a wait inside that critical section must not wait for GPIO_LOCK.
+static WAKERS: Mutex<RawMutex, GpioWakers> = Mutex::new(GpioWakers::new());
 
 /// Represents a pin-peripheral connection that, when dropped, disconnects the
 /// peripheral from the pin.
@@ -394,10 +415,7 @@ pub trait Pin: Sealed {
 }
 
 /// Trait implemented by pins which can be used as inputs.
-pub trait InputPin: Pin {
-    #[doc(hidden)]
-    fn waker(&self) -> &'static AtomicWaker;
-}
+pub trait InputPin: Pin {}
 
 /// Trait implemented by pins which can be used as outputs.
 pub trait OutputPin: Pin {}
@@ -1352,10 +1370,17 @@ impl<'d> Flex<'d> {
     }
 
     fn unlisten_and_clear(&mut self) {
-        GPIO_LOCK.lock(|| {
-            set_int_enable(self.pin.number(), Some(0), 0, false);
+        let old = GPIO_LOCK.lock(|| {
+            let pin = self.pin.number();
+            set_int_enable(pin, Some(0), 0, false);
             self.clear_interrupt();
+            self.pin
+                .bank()
+                .async_operations()
+                .fetch_and(!self.pin.mask(), core::sync::atomic::Ordering::Relaxed);
+            WAKERS.lock(|wakers| wakers.take(pin as usize))
         });
+        drop(old);
     }
 
     /// Returns whether the pin is listening for interrupts.
@@ -1990,24 +2015,7 @@ impl Pin for AnyPin<'_> {
     }
 }
 
-impl InputPin for AnyPin<'_> {
-    fn waker(&self) -> &'static AtomicWaker {
-        for_each_gpio! {
-            (all $( ($n:literal, $gpio:ident $in_afs:tt $out_afs:tt ([$($is_input:ident)?] $output:tt) ) ),* ) => {
-                match self.number() {
-                    $($(
-                        $n => {
-                            crate::ignore!($is_input);
-                            let inner = unsafe { crate::peripherals::$gpio::steal() };
-                            return InputPin::waker(&inner);
-                        }
-                    )?)*
-                    other => panic!("Pin {} is not an InputPin", other)
-                }
-            };
-        }
-    }
-}
+impl InputPin for AnyPin<'_> {}
 impl OutputPin for AnyPin<'_> {}
 
 for_each_gpio! {
@@ -2156,14 +2164,7 @@ impl AnyPin<'_> {
 
 for_each_gpio! {
     ($n:literal, $gpio:ident $af_ins:tt $af_outs:tt ([Input] $output:tt)) => {
-        impl InputPin for crate::peripherals::$gpio<'_> {
-            #[doc(hidden)]
-            #[inline]
-            fn waker(&self) -> &'static $crate::asynch::AtomicWaker {
-                static WAKER: $crate::asynch::AtomicWaker = $crate::asynch::AtomicWaker::new();
-                &WAKER
-            }
-        }
+        impl InputPin for crate::peripherals::$gpio<'_> {}
     };
 }
 for_each_gpio! {

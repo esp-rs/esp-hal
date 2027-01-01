@@ -4,7 +4,7 @@
 //!
 //! This crate provides:
 //!
-//! - Before main initialization of the `.bss` and `.data` sections controlled by features
+//! - Before main initialization of the `.bss` and `.data` sections
 //! - `#[entry]` to declare the entry point of the program
 //!
 //! ## Feature Flags
@@ -49,69 +49,30 @@ macro_rules! cfg_global_asm {
     };
 }
 
+// Linker ranges can span multiple Rust allocations, so clear them in assembly.
+#[doc(hidden)]
+#[unsafe(naked)]
+#[unsafe(link_section = ".init")]
+#[unsafe(export_name = "_esp_riscv_rt_zero_fill")]
+pub unsafe extern "C" fn zero_fill(start: usize, end: usize) {
+    core::arch::naked_asm!(
+        "
+        bgeu a0, a1, 3f
+    2:
+        sw   zero, 0(a0)
+        addi a0, a0, 4
+        bltu a0, a1, 2b
+    3:
+        ret
+        "
+    );
+}
+
 cfg_global_asm! {
     r#"
 .section .init, "ax"
 .weak __pre_init
-__pre_init:"#,
-    // Zero .rtc_fast.bss
-#[cfg(feature = "rtc-ram")]
-    r#"
-    la a0, _rtc_fast_bss_start
-    la a1, _rtc_fast_bss_end
-    bge a0, a1, 2f
-    mv a3, x0
-    1:
-    sw a3, 0(a0)
-    addi a0, a0, 4
-    blt a0, a1, 1b
-    2:
-"#,
-     // Zero .rtc_fast.persistent if the chip just powered on
- #[cfg(feature = "rtc-ram")]
-    r#"
-    mv a0, zero
-    mv t0, ra
-    call rtc_get_reset_reason
-    mv ra, t0
-    addi a1, zero, 1
-    bne a0, a1, 2f
-    la a0, _rtc_fast_persistent_start
-    la a1, _rtc_fast_persistent_end
-    bge a0, a1, 2f
-    mv a3, x0
-    1:
-    sw a3, 0(a0)
-    addi a0, a0, 4
-    blt a0, a1, 1b
-    2:
-"#,
-    // Zero .dram2_uninit.bss
-    r#"
-    la a0, _dram2_uninit_bss_start
-    la a1, _dram2_uninit_bss_end
-    bge a0, a1, 2f
-    mv a3, x0
-    1:
-    sw a3, 0(a0)
-    addi a0, a0, 4
-    blt a0, a1, 1b
-    2:
-"#,
-    // Zero .uncached.bss
-#[cfg(feature = "uncached-ram")]
-    r#"
-    la a0, _uncached_bss_start
-    la a1, _uncached_bss_end
-    bge a0, a1, 2f
-    mv a3, x0
-    1:
-    sw a3, 0(a0)
-    addi a0, a0, 4
-    blt a0, a1, 1b
-    2:
-"#,
-r#"
+__pre_init:
     ret
 
 /*

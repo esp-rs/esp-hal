@@ -6,10 +6,15 @@ INCLUDE memory.x
 
 /* after memory.x to allow override */
 PROVIDE(__pre_init = no_init_hook);
-PROVIDE(__zero_bss = default_mem_hook);
-PROVIDE(__init_data = default_mem_hook);
-PROVIDE(__init_persistent = default_mem_hook);
+/* A loader that initializes a section can override its range with an empty one. */
+PROVIDE(__sdata = _data_start);
+PROVIDE(__edata = _data_end);
+PROVIDE(__sidata = _sidata);
+PROVIDE(__sbss = _bss_start);
+PROVIDE(__ebss = _bss_end);
 PROVIDE(__post_init = no_init_hook);
+PROVIDE(_setup_interrupts = _default_setup_interrupts);
+PROVIDE(hal_main = main);
 
 INCLUDE exception.x
 

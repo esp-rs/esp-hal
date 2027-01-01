@@ -306,9 +306,6 @@ SECTIONS {
   }
 }
 
-/* xtensa-lx-rt reads this, but `__init_data` tells it not to copy `.data`: the stub did. */
-_sidata = LOADADDR(.data);
-
 /* `.vectors` and the RAM code up to the end of `.rwtext` are copied through their DRAM view. */
 _direct_boot_vectors_src = DROM_BASE + LOADADDR(.vectors);
 _direct_boot_vectors_dst = ADDR(.vectors) - IRAM_DRAM_OFFSET;

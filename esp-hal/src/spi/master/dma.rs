@@ -1447,7 +1447,7 @@ aligned, otherwise the driver requires copying the entire buffer."
 
     #[doc_replace(
         "max_frequency" => {
-            cfg(esp32h2) => "48MHz",
+            cfg(any(esp32h2, esp32h21)) => "48MHz",
             _ => "80MHz",
         }
     )]

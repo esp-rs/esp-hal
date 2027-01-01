@@ -722,6 +722,9 @@ impl Driver<'_> {
             w
         });
 
+        // On v3 chips `clk_conf` is inside the I2C register block and is cleared by the reset
+        // above, v4 chips select the clock in PCR / HP_SYS_CLKRST via `I2cClockGuard`.
+        #[cfg(i2c_master_version = "3")]
         regs.clk_conf().modify(|_, w| w.sclk_sel().clear_bit());
 
         regs.ctr()

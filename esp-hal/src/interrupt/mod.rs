@@ -203,6 +203,10 @@ impl InterruptHandler {
 
 const STATUS_WORDS: usize = property!("interrupts.status_registers");
 
+/// [`Interrupt::MASK`] as a `static`, because the compiler can place a constant in flash.
+#[cfg_attr(place_switch_tables_in_ram, crate::ram)]
+static INTERRUPT_MASK: [u32; Interrupt::MASK.len()] = Interrupt::MASK;
+
 /// Representation of peripheral-interrupt status bits.
 #[derive(Clone, Copy, Default, Debug)]
 #[instability::unstable]
@@ -271,10 +275,10 @@ impl InterruptStatus {
     pub fn current() -> InterruptStatus {
         let cpu = Cpu::current();
         InterruptStatus {
-            // `Interrupt::MASK` and the status registers can have different word counts.
+            // `INTERRUPT_MASK` and the status registers can have different word counts.
             status: core::array::from_fn(|word| {
                 Self::interrupt_status_word(cpu, word)
-                    & Interrupt::MASK.get(word).copied().unwrap_or(0)
+                    & INTERRUPT_MASK.get(word).copied().unwrap_or(0)
             }),
         }
     }
@@ -592,6 +596,24 @@ impl TryFrom<u32> for RunLevel {
 
     fn try_from(priority: u32) -> Result<Self, Self::Error> {
         Self::try_from_u32(priority)
+    }
+}
+
+#[cfg(feature = "rt")]
+#[doc(hidden)]
+#[unsafe(no_mangle)]
+#[cfg_attr(riscv, unsafe(link_section = ".init"))]
+unsafe fn _setup_interrupts() {
+    #[cfg(riscv)]
+    crate::soc::riscv_preinit();
+
+    // With code in PSRAM, `hal_main` sets up the interrupts after the copy.
+    #[cfg(not(code_in_psram))]
+    setup_interrupts();
+
+    #[cfg(interrupt_controller = "plic")]
+    unsafe {
+        core::arch::asm!("csrw mie, {0}", in(reg) u32::MAX);
     }
 }
 

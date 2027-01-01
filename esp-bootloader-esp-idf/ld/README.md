@@ -62,12 +62,12 @@ A bootloader support crate provides `linkall.x`, which must:
   bootloader has already loaded every segment. A crate whose boot ROM only maps flash defines its
   own entry stub instead: it runs without a stack, copies the RAM sections from flash and then
   jumps to `_start` / `Reset`. On Xtensa `Reset` lives in `.rwtext`, so the copy must happen first.
-- Decide who initializes `.data`: on RISC-V define `__sdata`, `__edata` and `__sidata` (all `0`
-  here, so riscv-rt skips the copy); on Xtensa provide `__init_data` (returns `false` here, see
-  `src/lib.rs`).
+- If the runtime must copy `.data`, set `__sidata` to the source address and `__sdata` and
+  `__edata` to the destination bounds. If `.data` is already in RAM when the runtime starts, set
+  all three to zero. On Xtensa, `hal-defaults.x` supplies these zeros by default.
 - Define the symbols esp-hal and the runtime crates read: `_stack_start`, `_stack_start_cpu0`,
   `_stack_end`, `_stack_end_cpu0`, `_trap_section_origin`, `_rwtext_start`, `_rwtext_end`,
-  `_rwtext_len`, `_data_start`, `_data_end`, `_sidata`, `_bss_start`, `_bss_end`, `_noinit_end`,
+  `_rwtext_len`, `_data_start`, `_data_end`, `_bss_start`, `_bss_end`, `_noinit_end`,
   `_dram_data_start` (RISC-V), `_dram2_uninit_bss_start` / `_end`, `_rtc_fast_bss_*` /
   `_rtc_fast_persistent_*`, `_rtc_slow_bss_*` / `_rtc_slow_persistent_*` (chips with RTC slow
   memory) and `_uncached_*` (ESP32-P4).
@@ -104,6 +104,6 @@ range homogeneous:
   set it to the DRAM address where the RAM code ends (here: the end of `.rwtext`).
 
 Optionally, the crate defines `extern "C" fn __esp_bootloader_init()`. esp-hal calls it right before
-`main`, once `.data` and `.bss` are initialized: from `hal_main` on RISC-V and at the end of
-`__post_init` on Xtensa. It defaults to a no-op through `hal-defaults.x`. Use it for hardware setup
-the bootloader would otherwise have done and which needs statics.
+`main` from `hal_main`, once `.data` and `.bss` are initialized. It defaults to a no-op through
+`hal-defaults.x`. Use it for hardware setup the bootloader would otherwise have done and which needs
+statics.

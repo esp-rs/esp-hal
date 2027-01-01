@@ -32,7 +32,7 @@ define_regi2c! {
             field: I2C_PMU_EN_I2C_RTC_DREG(0..0)
         }
         reg: I2C_PMU_XPD(9) {
-            field: I2C_PMU_OR_XPD_DIG_REG(6..6),
+            field: I2C_PMU_OR_XPD_DIG_REG(5..5),
             field: I2C_PMU_OR_XPD_RTC_REG(4..4)
         }
         reg: I2C_PMU_OC_SCK_DCAP(14) {}

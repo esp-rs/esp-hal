@@ -14,6 +14,13 @@ Minimal runtime/startup for Xtensa LX processors. This crate currently supports 
 | `esp32s2` | ESP32-S2 (_LX7_) |
 | `esp32s3` | ESP32-S3 (_LX7_) |
 
+## Startup
+
+`Reset` calls `__pre_init`, copies `.data`, clears `.bss`, sets up timers and
+vectors, and jumps to `_start_rust`, which calls `__post_init`,
+`_setup_interrupts` and `hal_main`. `link.x` defaults `_setup_interrupts` to a
+no-op and `hal_main` to `main`.
+
 ## I get linker errors when I build for debug
 
 Xtensa only provides a small code space for exceptions to fit inside, when building an unoptimized build the code size of an exception handler may exceed that size, causing a linker error. To fix this, you should always optimize this crate, even in debug builds. Adding the following to your projects `Cargo.toml` should do the trick.
