@@ -14,6 +14,7 @@ use crate::{
         DmaTxChannel,
         DmaTxInterrupt,
         InterruptAccess,
+        OutEofMode,
         RegisterAccess,
         RxRegisterAccess,
         TxRegisterAccess,
@@ -130,7 +131,12 @@ impl RegisterAccess for I2sDmaTxChannel<'_> {
         });
     }
 
-    fn apply_config(&self, _config: &I2sDmaConfig) {}
+    fn apply_config(&self, config: &I2sDmaConfig) {
+        self.regs().lc_conf().modify(|_, w| {
+            w.out_eof_mode()
+                .bit(config.out_eof_mode() == OutEofMode::FifoPop)
+        });
+    }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
         self.regs()

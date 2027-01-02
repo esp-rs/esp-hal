@@ -13,6 +13,7 @@ use crate::{
         DmaTxChannel,
         DmaTxInterrupt,
         InterruptAccess,
+        OutEofMode,
         RegisterAccess,
         RxRegisterAccess,
         TxRegisterAccess,
@@ -123,7 +124,12 @@ impl RegisterAccess for CryptoDmaTxChannel<'_> {
         }
     }
 
-    fn apply_config(&self, _config: &CryptoDmaConfig) {}
+    fn apply_config(&self, config: &CryptoDmaConfig) {
+        self.regs().conf().modify(|_, w| {
+            w.out_eof_mode()
+                .bit(config.out_eof_mode() == OutEofMode::FifoPop)
+        });
+    }
 
     fn set_descr_burst_mode(&self, burst_mode: bool) {
         self.regs()

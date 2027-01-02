@@ -177,6 +177,10 @@ impl RegisterAccess for AxiGdmaTxChannel<'_> {
         self.ch()
             .out_pri()
             .write(|w| unsafe { w.tx_pri().bits(config.priority() as u8) });
+        self.ch().out_conf0().modify(|_, w| {
+            w.out_eof_mode()
+                .bit(config.out_eof_mode() == OutEofMode::FifoPop)
+        });
     }
 
     fn set_peripheral(&self, peripheral: u8) {

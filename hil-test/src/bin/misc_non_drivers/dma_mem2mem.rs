@@ -316,4 +316,65 @@ mod tests {
             assert_eq!(*byte, (i % 251) as u8, "Mismatch at index {i}");
         }
     }
+
+    /// Returns the `out_eof_mode` bit of the test TX channel.
+    #[cfg(not(esp32s2))]
+    fn out_eof_mode_register() -> bool {
+        cfg_select! {
+            esp32s31 => esp_hal::peripherals::AXI_GDMA::regs()
+                .out_ch(CHANNEL)
+                .out_conf0()
+                .read()
+                .out_eof_mode()
+                .bit(),
+            _ => esp_hal::peripherals::DMA::regs()
+                .ch(CHANNEL)
+                .out_conf0()
+                .read()
+                .out_eof_mode()
+                .bit(),
+        }
+    }
+
+    #[test]
+    #[cfg(not(esp32s2))]
+    fn test_mem2mem_out_eof_mode(ctx: Context) {
+        use esp_hal::dma::OutEofMode;
+
+        const LEN: usize = 64;
+        let config = cfg_select! {
+            esp32s31 => esp_hal::dma::AxiGdmaConfig::default(),
+            _ => esp_hal::dma::AhbGdmaConfig::default(),
+        };
+
+        assert!(out_eof_mode_register());
+
+        let mut mem2mem = ctx.mem2mem;
+        mem2mem
+            .apply_dma_config(&config.with_out_eof_mode(OutEofMode::MemoryRead))
+            .unwrap();
+        assert!(!out_eof_mode_register());
+
+        mem2mem
+            .apply_dma_config(&config.with_out_eof_mode(OutEofMode::FifoPop))
+            .unwrap();
+        assert!(out_eof_mode_register());
+
+        mem2mem
+            .apply_dma_config(&config.with_out_eof_mode(OutEofMode::MemoryRead))
+            .unwrap();
+        assert!(!out_eof_mode_register());
+
+        let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) =
+            dma_buffers(LEN, LEN, CHUNK_SIZE);
+        let mut mem2mem = mem2mem
+            .with_descriptors(rx_descriptors, tx_descriptors, None)
+            .unwrap();
+        mem2mem
+            .start_transfer(rx_buffer, tx_buffer)
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert!(!out_eof_mode_register());
+    }
 }

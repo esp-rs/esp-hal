@@ -270,6 +270,20 @@ pub enum DmaTxInterrupt {
     Done,
 }
 
+/// Controls when a TX DMA channel raises [`DmaTxInterrupt::Eof`] for a
+/// descriptor with `suc_eof` set.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum OutEofMode {
+    /// Raises `Eof` after the peripheral pops the descriptor's data from
+    /// the DMA transmit FIFO (hardware reset default).
+    #[default]
+    FifoPop,
+    /// Raises `Eof` as soon as the DMA engine finishes reading the
+    /// descriptor's buffer from memory into its FIFO.
+    MemoryRead,
+}
+
 /// Types of interrupts emitted by the RX channel.
 #[derive(Debug, EnumSetType)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
