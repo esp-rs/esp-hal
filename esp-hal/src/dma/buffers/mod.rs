@@ -13,6 +13,8 @@ use crate::{
     soc::is_slice_in_dram,
 };
 
+pub(crate) mod bounce;
+pub use bounce::*;
 pub(crate) mod scoped;
 pub(crate) use scoped::*;
 

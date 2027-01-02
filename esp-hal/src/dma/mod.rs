@@ -741,6 +741,100 @@ macro_rules! dma_loop_buffer {
     }};
 }
 
+#[procmacros::doc_replace]
+/// Creates a statically allocated [`DmaBounceBuf`] from a total byte size
+/// across both halves (each bounce half is `size / 2` bytes).
+///
+/// With `burst = SizeN`, aligns and constructs the buffer via
+/// [`DmaBounceBuf::new_with_min_burst`](crate::dma::DmaBounceBuf::new_with_min_burst).
+/// See [`BurstSize`](crate::dma::BurstSize).
+///
+/// # Examples
+///
+/// ```rust,no_run
+/// # {before_snippet}
+/// use esp_hal::dma_bounce_buffer;
+///
+/// let buf = dma_bounce_buffer!(38400);
+///
+/// // A bounce buffer with a minimum burst of 64 bytes.
+/// let buf = dma_bounce_buffer!(38400, burst = Size64);
+/// # {after_snippet}
+/// ```
+#[macro_export]
+#[cfg(feature = "unstable")]
+#[cfg_attr(docsrs, doc(cfg(feature = "unstable")))]
+macro_rules! dma_bounce_buffer {
+    ($size:expr) => {{
+        use $crate::{
+            __macro_implementation::static_cell::ConstStaticCell,
+            dma::{DmaDescriptor, aligned::InternalMemory},
+        };
+
+        const __SIZE: usize = $size;
+        const __HALF: usize = __SIZE / 2;
+        const __ALIGN: usize = ::core::mem::align_of::<InternalMemory<()>>();
+        const __CHUNK: usize = $crate::dma::max_compatible_chunk_size(None);
+        const __DESCS: usize = 2 * $crate::dma_descriptor_count!(__HALF, __CHUNK);
+        const {
+            ::core::assert!(__SIZE >= 2, "size must be >= 2");
+            ::core::assert!(__SIZE.is_multiple_of(2), "size must be even");
+            ::core::assert!(
+                __HALF.is_multiple_of(__ALIGN),
+                "each half (size / 2) must meet DMA alignment"
+            );
+        }
+
+        static DESCRIPTORS: ConstStaticCell<InternalMemory<[DmaDescriptor; __DESCS]>> =
+            ConstStaticCell::new(InternalMemory::new([DmaDescriptor::EMPTY; __DESCS]));
+        static BUFFER: ConstStaticCell<InternalMemory<[u8; __SIZE]>> =
+            ConstStaticCell::new(InternalMemory::new([0u8; __SIZE]));
+
+        $crate::dma::DmaBounceBuf::new(
+            DESCRIPTORS.take().get_mut().unsize(),
+            BUFFER.take().get_mut().unsize(),
+        )
+        .unwrap()
+    }};
+    ($size:expr, burst = $burst:ident) => {{
+        use $crate::{
+            __macro_implementation::static_cell::ConstStaticCell,
+            dma::{BurstSize, DmaDescriptor, aligned::InternalMemory},
+        };
+
+        const __SIZE: usize = $size;
+        const __HALF: usize = __SIZE / 2;
+        const __BURST: BurstSize = BurstSize::$burst;
+        const __REGION_ALIGN: usize = ::core::mem::align_of::<InternalMemory<()>>();
+        const __ALIGN: usize = if __REGION_ALIGN > __BURST.bytes() {
+            __REGION_ALIGN
+        } else {
+            __BURST.bytes()
+        };
+        const __CHUNK: usize = $crate::dma::max_compatible_chunk_size(Some(__BURST));
+        const __DESCS: usize = 2 * $crate::dma_descriptor_count!(__HALF, __CHUNK);
+        const {
+            ::core::assert!(__SIZE >= 2, "size must be >= 2");
+            ::core::assert!(__SIZE.is_multiple_of(2), "size must be even");
+            ::core::assert!(
+                __HALF.is_multiple_of(__ALIGN),
+                "each half (size / 2) must meet burst and DMA alignment"
+            );
+        }
+
+        let buffer = $crate::dma_burst_aligned_buffer!($burst, $size);
+        static DESCRIPTORS: ConstStaticCell<InternalMemory<[DmaDescriptor; __DESCS]>> =
+            ConstStaticCell::new(InternalMemory::new([DmaDescriptor::EMPTY; __DESCS]));
+
+        $crate::dma::DmaBounceBuf::new_with_min_burst(
+            DESCRIPTORS.take().get_mut().unsize(),
+            buffer,
+            __BURST,
+        )
+        .unwrap()
+    }};
+}
+
 /// DMA Errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]

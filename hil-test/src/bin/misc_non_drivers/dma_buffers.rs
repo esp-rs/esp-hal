@@ -11,6 +11,7 @@ mod tests {
         dma::{
             BurstSize,
             DmaAlignmentError,
+            DmaBounceBuf,
             DmaBufError,
             DmaDescriptor,
             DmaRxBuf,
@@ -594,5 +595,71 @@ mod tests {
             core::assert!(matches!(descriptors[2].owner(), Owner::Cpu));
             core::assert!(matches!(descriptors[3].owner(), Owner::Cpu));
         });
+    }
+
+    #[test]
+    fn test_dma_bounce_buf_descriptors_and_prepare() {
+        const TOTAL_SIZE: usize = 10240;
+        const HALF_SIZE: usize = TOTAL_SIZE / 2;
+        let (buffer, descriptors) = dma_buffer(TOTAL_SIZE, max_compatible_chunk_size(None));
+        let mut buf = DmaBounceBuf::new(descriptors, buffer).unwrap();
+
+        core::assert_eq!(buf.capacity(), TOTAL_SIZE);
+        core::assert_eq!(buf.bounce_size(), HALF_SIZE);
+
+        let prep = buf.prepare();
+        core::assert_eq!(prep.check_owner, Some(false));
+        core::assert!(!prep.auto_write_back);
+
+        let (descriptors, buffer) = buf.split();
+        let used = &descriptors[..4];
+        let mut expected_ptr = buffer.as_ptr();
+        for (i, desc) in used.iter().enumerate() {
+            core::assert_eq!(desc.next.cast_const(), &raw const used[(i + 1) % 4]);
+            core::assert_eq!(desc.flags.suc_eof(), i == 1 || i == 3);
+            core::assert_eq!(desc.buffer.cast_const(), expected_ptr);
+            expected_ptr = expected_ptr.wrapping_add(desc.len());
+        }
+        core::assert_eq!(expected_ptr, buffer.as_ptr_range().end);
+    }
+
+    #[test]
+    fn test_dma_bounce_buf_rejects_unaligned_half() {
+        let (buffer, descriptors) = dma_buffer(64, 64);
+        match DmaBounceBuf::new_with_min_burst(descriptors, buffer, BurstSize::Size64) {
+            Err(DmaBufError::InvalidAlignment(DmaAlignmentError::Size)) => (),
+            _ => core::panic!("expected InvalidAlignment(Size)"),
+        }
+    }
+
+    #[test]
+    fn test_dma_bounce_buf_fill_and_refill_parity() {
+        const TOTAL_SIZE: usize = 128;
+        const HALF_SIZE: usize = TOTAL_SIZE / 2;
+        let (buffer, descriptors) = dma_buffer(TOTAL_SIZE, max_compatible_chunk_size(None));
+        let mut buf = DmaBounceBuf::new(descriptors, buffer).unwrap();
+
+        let mut next_fill = 0xAAu8;
+        buf.fill_with(|half| {
+            half.fill(next_fill);
+            next_fill = 0xBB;
+        });
+        let (first, second) = buf.halves();
+        core::assert!(first.iter().all(|&b| b == 0xAA));
+        core::assert!(second.iter().all(|&b| b == 0xBB));
+
+        let mut view = buf.into_view();
+        core::assert_eq!(view.bounces(), 0);
+        view.refill(&[0x11; HALF_SIZE]);
+        view.refill(&[0x22; HALF_SIZE]);
+        view.refill(&[0x33; HALF_SIZE]);
+        core::assert_eq!(view.take_bounces(), 3);
+        core::assert_eq!(view.bounces(), 0);
+
+        view.refill(&[0x44; HALF_SIZE]);
+        let buf = <DmaBounceBuf as DmaTxBuffer>::from_view(view);
+        let (first, second) = buf.halves();
+        core::assert!(first.iter().all(|&b| b == 0x33));
+        core::assert!(second.iter().all(|&b| b == 0x44));
     }
 }

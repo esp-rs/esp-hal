@@ -115,4 +115,19 @@ mod tests {
         alloc_buffer();
         alloc_buffer();
     }
+
+    #[test]
+    fn test_dma_bounce_buffer() {
+        use esp_hal::dma::{BurstSize, DmaTxBuffer};
+
+        let buf = esp_hal::dma_bounce_buffer!(256);
+        core::assert_eq!(buf.capacity(), 256);
+        core::assert_eq!(buf.bounce_size(), 128);
+
+        let mut buf = esp_hal::dma_bounce_buffer!(256, burst = Size64);
+        core::assert_eq!(buf.capacity(), 256);
+        core::assert_eq!(buf.bounce_size(), 128);
+        core::assert!((buf.halves().0.as_ptr() as usize).is_multiple_of(64));
+        core::assert_eq!(buf.prepare().burst_align, Some(BurstSize::Size64));
+    }
 }
