@@ -13,6 +13,7 @@ use crate::{
         DmaTxChannel,
         DmaTxInterrupt,
         InterruptAccess,
+        OutEofMode,
         RegisterAccess,
         RxRegisterAccess,
         TxRegisterAccess,
@@ -172,6 +173,10 @@ impl TxRegisterAccess for CopyDmaTxChannel<'_> {
         self.regs()
             .conf()
             .modify(|_, w| w.out_auto_wrback().bit(enable));
+    }
+
+    fn set_out_eof_mode(&self, mode: OutEofMode) {
+        let _ = mode;
     }
 
     fn last_dscr_address(&self) -> usize {

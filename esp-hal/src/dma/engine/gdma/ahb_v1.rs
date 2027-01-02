@@ -142,6 +142,12 @@ impl TxRegisterAccess for AhbGdmaTxChannel<'_> {
             .modify(|_, w| w.out_auto_wrback().bit(enable));
     }
 
+    fn set_out_eof_mode(&self, mode: OutEofMode) {
+        self.ch()
+            .out_conf0()
+            .modify(|_, w| w.out_eof_mode().bit(mode == OutEofMode::FifoPop));
+    }
+
     fn last_dscr_address(&self) -> usize {
         self.ch()
             .out_eof_des_addr()

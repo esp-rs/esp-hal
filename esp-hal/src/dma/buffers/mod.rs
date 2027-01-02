@@ -13,6 +13,8 @@ use crate::{
     soc::is_slice_in_dram,
 };
 
+pub(crate) mod bounce;
+pub use bounce::*;
 pub(crate) mod scoped;
 pub(crate) use scoped::*;
 
@@ -369,6 +371,20 @@ pub enum TransferDirection {
     Out,
 }
 
+/// Controls when a TX DMA channel raises [`DmaTxInterrupt::Eof`](crate::dma::DmaTxInterrupt::Eof)
+/// for a descriptor with `suc_eof` set.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum OutEofMode {
+    /// Raises `Eof` after the peripheral pops the descriptor's data from
+    /// the DMA transmit FIFO (hardware reset default).
+    #[default]
+    FifoPop,
+    /// Raises `Eof` as soon as the DMA engine finishes reading the
+    /// descriptor's buffer from memory into its FIFO.
+    MemoryRead,
+}
+
 /// Holds all the information needed to configure a DMA channel for a transfer.
 #[derive(PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -453,6 +469,13 @@ pub unsafe trait DmaTxBuffer {
     ///
     /// This operation is idempotent.
     fn prepare(&mut self) -> Preparation;
+
+    /// Controls when the TX DMA channel raises
+    /// [`DmaTxInterrupt::Eof`](crate::dma::DmaTxInterrupt::Eof) for a
+    /// descriptor with `suc_eof` set.
+    fn out_eof_mode(&self) -> OutEofMode {
+        OutEofMode::FifoPop
+    }
 
     /// This is called before the DMA starts using the buffer.
     fn into_view(self) -> Self::View;

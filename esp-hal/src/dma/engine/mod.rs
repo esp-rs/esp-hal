@@ -2,7 +2,7 @@ use enumset::{EnumSet, EnumSetType};
 
 use crate::{
     asynch::AtomicWaker,
-    dma::{DmaConfigError, DmaRxInterrupt, DmaTxInterrupt},
+    dma::{DmaConfigError, DmaRxInterrupt, DmaTxInterrupt, OutEofMode},
     interrupt::InterruptHandler,
     peripherals::Interrupt,
     private::{Internal, Sealed},
@@ -500,6 +500,9 @@ pub trait TxRegisterAccess: RegisterAccess {
 
     /// Enables or disables outlink-writeback.
     fn set_auto_write_back(&self, enable: bool);
+
+    /// Controls when the TX channel raises [`DmaTxInterrupt::Eof`].
+    fn set_out_eof_mode(&self, mode: OutEofMode);
 
     /// Outlink descriptor address when EOF occurs of Tx channel.
     fn last_dscr_address(&self) -> usize;

@@ -14,6 +14,7 @@ use crate::{
         DmaTxChannel,
         DmaTxInterrupt,
         InterruptAccess,
+        OutEofMode,
         RegisterAccess,
         RxRegisterAccess,
         TxRegisterAccess,
@@ -206,6 +207,12 @@ impl TxRegisterAccess for SpiDmaTxChannel<'_> {
     fn set_auto_write_back(&self, enable: bool) {
         // there is no `auto_wrback` for SPI
         assert!(!enable);
+    }
+
+    fn set_out_eof_mode(&self, mode: OutEofMode) {
+        self.regs()
+            .dma_conf()
+            .modify(|_, w| w.out_eof_mode().bit(mode == OutEofMode::FifoPop));
     }
 
     fn last_dscr_address(&self) -> usize {
