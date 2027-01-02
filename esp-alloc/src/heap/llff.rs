@@ -7,9 +7,9 @@ pub(crate) struct LlffHeap {
 }
 
 impl LlffHeap {
-    pub unsafe fn new(heap_bottom: *mut u8, size: usize) -> Self {
+    pub unsafe fn new(heap_slice: *mut [u8]) -> Self {
         let mut heap = Heap::empty();
-        unsafe { heap.init(heap_bottom, size) };
+        unsafe { heap.init(heap_slice.cast::<u8>(), heap_slice.len()) };
         Self { heap }
     }
 

@@ -27,11 +27,10 @@ pub(crate) struct TlsfHeap {
 unsafe impl Send for TlsfHeap {}
 
 impl TlsfHeap {
-    pub unsafe fn new(heap_bottom: *mut u8, size: usize) -> Self {
+    pub unsafe fn new(heap_slice: *mut [u8]) -> Self {
         let mut heap = Heap::new();
 
-        let bottom = NonNull::new(heap_bottom).expect("heap_bottom must not be null");
-        let block = NonNull::slice_from_raw_parts(bottom, size);
+        let block = NonNull::new(heap_slice).expect("heap_bottom must not be null");
         let actual_size = unsafe {
             heap.insert_free_block_ptr(block)
                 .expect("heap region is too small for TLSF metadata")
@@ -39,7 +38,7 @@ impl TlsfHeap {
 
         Self {
             heap,
-            pool: NonNull::slice_from_raw_parts(bottom, actual_size.get()),
+            pool: NonNull::slice_from_raw_parts(block.cast::<u8>(), actual_size.get()),
         }
     }
 

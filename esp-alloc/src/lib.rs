@@ -301,7 +301,7 @@ impl HeapRegion {
         capabilities: EnumSet<MemoryCapability>,
     ) -> Self {
         Self {
-            heap: unsafe { Heap::new(heap_bottom, size) },
+            heap: unsafe { Heap::new(ptr::slice_from_raw_parts_mut(heap_bottom, size)) },
             capabilities,
         }
     }
@@ -316,11 +316,12 @@ impl HeapRegion {
         region: &'static mut [MaybeUninit<u8>],
         capabilities: EnumSet<MemoryCapability>,
     ) -> Self {
-        let size = region.len();
-        let heap_bottom = region.as_mut_ptr().cast::<u8>();
-        // SAFETY: `region` is valid for `'static` and exclusively owned via
-        // `&'static mut`, and `size` is read before `as_mut_ptr()`.
-        unsafe { Self::new(heap_bottom, size, capabilities) }
+        Self {
+            // SAFETY: `region` is valid for `'static` and exclusively owned via
+            // `&'static mut`, and `MaybeUninit<u8>` has the same layout as `u8`.
+            heap: unsafe { Heap::new(ptr::from_mut(region) as *mut [u8]) },
+            capabilities,
+        }
     }
 
     /// Return stats for the current memory region
