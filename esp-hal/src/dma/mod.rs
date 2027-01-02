@@ -279,6 +279,7 @@ pub enum OutEofMode {
     /// the DMA transmit FIFO (hardware reset default).
     #[default]
     FifoPop,
+
     /// Raises `Eof` as soon as the DMA engine finishes reading the
     /// descriptor's buffer from memory into its FIFO.
     MemoryRead,
