@@ -19,33 +19,36 @@ type Heap = Tlsf<'static, usize, usize, FLLEN, SLLEN>;
 
 pub(crate) struct TlsfHeap {
     heap: Heap,
-    pool_start: usize,
-    pool_end: usize,
+    pool: NonNull<[u8]>,
 }
 
+// SAFETY: `TlsfHeap` owns its `'static` backing pool and is only accessed
+// through external synchronization (such as `NonReentrantMutex`).
+unsafe impl Send for TlsfHeap {}
+
 impl TlsfHeap {
-    pub unsafe fn new(heap_bottom: *mut u8, size: usize) -> Self {
+    pub unsafe fn new(heap_slice: *mut [u8]) -> Self {
         let mut heap = Heap::new();
 
-        let block = unsafe { core::slice::from_raw_parts(heap_bottom, size) };
-        let actual_size = unsafe { heap.insert_free_block_ptr(block.into()).unwrap() };
+        let block = NonNull::new(heap_slice).expect("heap_bottom must not be null");
+        let actual_size = unsafe {
+            heap.insert_free_block_ptr(block)
+                .expect("heap region is too small for TLSF metadata")
+        };
 
         Self {
             heap,
-            pool_start: heap_bottom as usize,
-            pool_end: heap_bottom as usize + actual_size.get(),
+            pool: NonNull::slice_from_raw_parts(block.cast::<u8>(), actual_size.get()),
         }
     }
 
     pub fn size(&self) -> usize {
-        self.pool_end - self.pool_start
+        self.pool.len()
     }
 
     pub fn used(&self) -> usize {
         let mut used = 0;
-        let pool =
-            unsafe { core::slice::from_raw_parts(self.pool_start as *const u8, self.size()) };
-        for block in unsafe { self.heap.iter_blocks(NonNull::from(pool)) } {
+        for block in unsafe { self.heap.iter_blocks(self.pool) } {
             if block.is_occupied() {
                 used += block.size();
             }
@@ -55,9 +58,7 @@ impl TlsfHeap {
 
     pub fn free(&self) -> usize {
         let mut free = 0;
-        let pool =
-            unsafe { core::slice::from_raw_parts(self.pool_start as *const u8, self.size()) };
-        for block in unsafe { self.heap.iter_blocks(NonNull::from(pool)) } {
+        for block in unsafe { self.heap.iter_blocks(self.pool) } {
             if !block.is_occupied() {
                 free += block.max_payload_size();
             }
@@ -71,7 +72,8 @@ impl TlsfHeap {
 
     pub(crate) unsafe fn try_deallocate(&mut self, ptr: NonNull<u8>, layout: Layout) -> bool {
         let addr = ptr.addr().get();
-        if self.pool_start <= addr && self.pool_end > addr {
+        let pool_start = self.pool.addr().get();
+        if pool_start <= addr && addr < pool_start + self.pool.len() {
             unsafe { self.heap.deallocate(ptr, layout.align()) };
             true
         } else {
