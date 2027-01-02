@@ -45,14 +45,11 @@
 //! ```rust,no_run
 //! static PSRAM_ALLOCATOR: esp_alloc::EspHeap = esp_alloc::EspHeap::empty();
 //!
-//! fn init_psram_heap() {
-//!     PSRAM_ALLOCATOR.add_region(unsafe {
-//!         esp_alloc::HeapRegion::new(
-//!             psram::psram_vaddr_start() as *mut u8,
-//!             psram::PSRAM_BYTES,
-//!             esp_alloc::MemoryCapability::External.into(),
-//!         )
-//!     });
+//! fn init_psram_heap(psram: esp_hal::psram::Psram) {
+//!     PSRAM_ALLOCATOR.add_region(esp_alloc::HeapRegion::from_slice(
+//!         psram.into_slice(),
+//!         esp_alloc::MemoryCapability::External.into(),
+//!     ));
 //! }
 //! ```
 //!

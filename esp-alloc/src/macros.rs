@@ -51,12 +51,12 @@ macro_rules! psram_allocator {
     ($peripheral:expr, $psram_module:path, $config:expr) => {{
         use $psram_module as _psram;
         let psram = _psram::Psram::new($peripheral, $config);
-        $crate::psram_allocator!(&psram);
+        $crate::psram_allocator!(psram);
     }};
-    (&$psram:ident) => {
-        let (start, size) = $psram.raw_parts();
-        $crate::HEAP.add_region(unsafe {
-            $crate::HeapRegion::new(start, size, $crate::MemoryCapability::External.into())
-        });
+    ($psram:ident) => {
+        $crate::HEAP.add_region($crate::HeapRegion::from_slice(
+            $psram.into_slice(),
+            $crate::MemoryCapability::External.into(),
+        ));
     };
 }

@@ -46,7 +46,7 @@ mod tests {
         } else {
             assert_eq!(psram.size(), heap);
         }
-        esp_alloc::psram_allocator!(&psram);
+        esp_alloc::psram_allocator!(psram);
     }
 
     // alloc::vec::Vec tests
