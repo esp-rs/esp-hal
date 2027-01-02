@@ -123,7 +123,7 @@ where
 #[doc(hidden)]
 pub trait TimerGroupInstance {
     fn id() -> u8;
-    fn register_block() -> *const RegisterBlock;
+    fn register_block() -> RegisterBlock;
     #[cfg(soc_has_clock_node_timg_function_clock)]
     fn clock_instance() -> clocks::TimgInstance;
     fn peripheral() -> crate::system::Peripheral;
@@ -137,8 +137,8 @@ impl TimerGroupInstance for TIMG0<'_> {
     }
 
     #[inline(always)]
-    fn register_block() -> *const RegisterBlock {
-        Self::regs()
+    fn register_block() -> RegisterBlock {
+        *Self::regs()
     }
 
     #[cfg(soc_has_clock_node_timg_function_clock)]
@@ -162,8 +162,8 @@ impl TimerGroupInstance for crate::peripherals::TIMG1<'_> {
     }
 
     #[inline(always)]
-    fn register_block() -> *const RegisterBlock {
-        Self::regs()
+    fn register_block() -> RegisterBlock {
+        *Self::regs()
     }
 
     #[cfg(soc_has_clock_node_timg_function_clock)]
@@ -207,14 +207,12 @@ where
             timer0: Timer {
                 timer: TimerId::Timer0,
                 tg: T::id(),
-                register_block: T::register_block(),
                 _lifetime: PhantomData,
             },
             #[cfg(timergroup_timg_has_timer1)]
             timer1: Timer {
                 timer: TimerId::Timer1,
                 tg: T::id(),
-                register_block: T::register_block(),
                 _lifetime: PhantomData,
             },
             wdt: Wdt::new(),
@@ -309,7 +307,6 @@ impl super::Timer for Timer<'_> {
 #[derive(Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Timer<'d> {
-    register_block: *const RegisterBlock,
     _lifetime: PhantomData<&'d mut ()>,
     timer: TimerId,
     tg: u8,
@@ -336,7 +333,6 @@ impl Timer<'_> {
     /// time.
     pub unsafe fn clone_unchecked(&self) -> Self {
         Self {
-            register_block: self.register_block,
             timer: self.timer,
             tg: self.tg,
             _lifetime: PhantomData,
@@ -373,8 +369,14 @@ impl Timer<'_> {
         interrupt::bind_handler(interrupt, handler);
     }
 
-    fn register_block(&self) -> &RegisterBlock {
-        unsafe { &*self.register_block }
+    #[inline(always)]
+    fn register_block(&self) -> RegisterBlock {
+        match self.timer_group() {
+            0 => *TIMG0::regs(),
+            #[cfg(timergroup_timg1)]
+            1 => *TIMG1::regs(),
+            _ => unreachable!(),
+        }
     }
 
     fn timer_group(&self) -> u8 {
@@ -639,7 +641,7 @@ where
     /// must take care to ensure that no driver instance is active for the
     /// timer.
     pub unsafe fn set_wdt_enabled(&mut self, enabled: bool) {
-        let reg_block = unsafe { &*TG::register_block() };
+        let reg_block = TG::register_block();
 
         self.set_write_protection(false);
 
@@ -678,7 +680,7 @@ where
 
     /// Feeds the watchdog timer.
     pub fn feed(&mut self) {
-        let reg_block = unsafe { &*TG::register_block() };
+        let reg_block = TG::register_block();
 
         self.set_write_protection(false);
 
@@ -688,7 +690,7 @@ where
     }
 
     fn set_write_protection(&mut self, enable: bool) {
-        let reg_block = unsafe { &*TG::register_block() };
+        let reg_block = TG::register_block();
 
         let wkey = if enable { 0u32 } else { 0x50D8_3AA1u32 };
 
@@ -710,7 +712,7 @@ where
 
         let timeout_ticks = timeout.as_micros() * clk_src.as_mhz() as u64;
 
-        let reg_block = unsafe { &*TG::register_block() };
+        let reg_block = TG::register_block();
 
         let (prescaler, timeout) = if timeout_ticks > u32::MAX as u64 {
             let prescaler = timeout_ticks
@@ -757,7 +759,7 @@ where
     /// - `ESP_TASK_WDT_EN` parameter **disabled**
     /// - `ESP_INT_WDT` parameter **disabled**
     pub fn set_stage_action(&mut self, stage: MwdtStage, action: MwdtStageAction) {
-        let reg_block = unsafe { &*TG::register_block() };
+        let reg_block = TG::register_block();
 
         self.set_write_protection(false);
 
@@ -832,7 +834,6 @@ mod asynch {
     #[handler]
     pub(crate) fn timg0_timer0_handler() {
         handle_irq(Timer {
-            register_block: TIMG0::regs(),
             _lifetime: PhantomData,
             timer: TimerId::Timer0,
             tg: 0,
@@ -843,7 +844,6 @@ mod asynch {
     #[handler]
     pub(crate) fn timg1_timer0_handler() {
         handle_irq(Timer {
-            register_block: TIMG1::regs(),
             _lifetime: PhantomData,
             timer: TimerId::Timer0,
             tg: 1,
@@ -854,7 +854,6 @@ mod asynch {
     #[handler]
     pub(crate) fn timg0_timer1_handler() {
         handle_irq(Timer {
-            register_block: TIMG0::regs(),
             _lifetime: PhantomData,
             timer: TimerId::Timer1,
             tg: 0,
@@ -865,7 +864,6 @@ mod asynch {
     #[handler]
     pub(crate) fn timg1_timer1_handler() {
         handle_irq(Timer {
-            register_block: TIMG1::regs(),
             _lifetime: PhantomData,
             timer: TimerId::Timer1,
             tg: 1,
