@@ -803,6 +803,85 @@ mod camera_tests {
 
         let _ = transfer.stop();
     }
+
+    #[test]
+    fn test_dpi_interrupt_handlers_blocking(ctx: Context) {
+        use core::{
+            cell::RefCell,
+            sync::atomic::{AtomicUsize, Ordering},
+        };
+
+        use critical_section::Mutex;
+        use esp_hal::{
+            Blocking,
+            dma::DmaTxInterrupt,
+            handler,
+            interrupt::DEFAULT_INTERRUPT_HANDLER,
+            lcd_cam::lcd::dpi::DpiTransfer,
+        };
+
+        static TRANSFER: Mutex<RefCell<Option<DpiTransfer<'static, DmaTxBuf, Blocking>>>> =
+            Mutex::new(RefCell::new(None));
+        static VSYNC_COUNT: AtomicUsize = AtomicUsize::new(0);
+        static DMA_EOF_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+        #[handler]
+        fn on_vsync() {
+            critical_section::with(|cs| {
+                if let Some(transfer) = TRANSFER.borrow_ref(cs).as_ref() {
+                    transfer.clear_interrupts(DpiInterrupt::Vsync);
+                    transfer.unlisten(DpiInterrupt::Vsync);
+                    VSYNC_COUNT.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        }
+
+        #[handler]
+        fn on_dma_eof() {
+            critical_section::with(|cs| {
+                if let Some(transfer) = TRANSFER.borrow_ref(cs).as_ref() {
+                    transfer.clear_interrupts_dma(DmaTxInterrupt::Eof);
+                    transfer.unlisten_dma(DmaTxInterrupt::Eof);
+                    DMA_EOF_COUNT.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        }
+
+        let peripherals = ctx.peripherals;
+        hil_test::init_logger!(peripherals);
+        let dma = cfg_select! {
+            lcd_cam_dma_engine = "AHB_GDMA" => peripherals.DMA_CH0,
+            lcd_cam_dma_engine = "AXI_GDMA" => peripherals.DMA_AXI_CH0,
+        };
+        let lcd_cam = LcdCam::new(peripherals.LCD_CAM);
+        let mut dpi = Dpi::new(lcd_cam.lcd, dma, dpi_test_config()).unwrap();
+        drop(lcd_cam.cam);
+
+        dpi.set_interrupt_handler(on_vsync);
+        dpi.set_dma_interrupt_handler(on_dma_eof);
+
+        let transfer = dpi.send(true, ctx.dma_tx_buf).map_err(|e| e.0).unwrap();
+        critical_section::with(|cs| {
+            transfer.listen(DpiInterrupt::Vsync);
+            transfer.listen_dma(DmaTxInterrupt::Eof);
+            TRANSFER.borrow_ref_mut(cs).replace(transfer);
+        });
+
+        while VSYNC_COUNT.load(Ordering::Relaxed) == 0 || DMA_EOF_COUNT.load(Ordering::Relaxed) == 0
+        {
+            core::hint::spin_loop();
+        }
+
+        let transfer = critical_section::with(|cs| {
+            let transfer = TRANSFER.borrow_ref_mut(cs).take().unwrap();
+            transfer.unlisten(DpiInterrupt::Vsync);
+            transfer.unlisten_dma(DmaTxInterrupt::Eof);
+            transfer
+        });
+        let (mut dpi, _) = transfer.stop();
+        dpi.set_interrupt_handler(DEFAULT_INTERRUPT_HANDLER);
+        dpi.set_dma_interrupt_handler(DEFAULT_INTERRUPT_HANDLER);
+    }
 }
 
 #[embedded_test::tests(default_timeout = 3, executor = hil_test::Executor::new())]
