@@ -21,7 +21,6 @@ mod tests {
             DmaTxBuffer,
             DmaTxStreamBuf,
             DmaTxStreamBufView,
-            OutEofMode,
             Owner,
             max_compatible_chunk_size,
         },
@@ -609,7 +608,6 @@ mod tests {
         core::assert_eq!(buf.bounce_size(), HALF_SIZE);
 
         let prep = buf.prepare();
-        core::assert_eq!(buf.out_eof_mode(), OutEofMode::MemoryRead);
         core::assert_eq!(prep.check_owner, Some(false));
         core::assert!(!prep.auto_write_back);
 

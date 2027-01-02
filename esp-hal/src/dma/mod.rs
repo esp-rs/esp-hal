@@ -1517,11 +1517,7 @@ where
         Ok(())
     }
 
-    fn do_prepare(
-        &mut self,
-        preparation: Preparation,
-        out_eof_mode: OutEofMode,
-    ) -> Result<(), DmaError> {
+    fn do_prepare(&mut self, preparation: Preparation) -> Result<(), DmaError> {
         debug!("Preparing TX transfer {:?}", preparation);
         trace!("First descriptor {:?}", unsafe { &*preparation.start });
 
@@ -1534,7 +1530,6 @@ where
         self.tx_impl.set_check_owner(preparation.check_owner);
         self.tx_impl
             .set_auto_write_back(preparation.auto_write_back);
-        self.tx_impl.set_out_eof_mode(out_eof_mode);
 
         compiler_fence(core::sync::atomic::Ordering::SeqCst);
 
@@ -1564,9 +1559,8 @@ where
         buffer: &mut BUF,
     ) -> Result<(), DmaError> {
         let preparation = buffer.prepare();
-        let out_eof_mode = buffer.out_eof_mode();
 
-        self.do_prepare(preparation, out_eof_mode)
+        self.do_prepare(preparation)
     }
 
     pub(crate) fn start_transfer(&mut self) -> Result<(), DmaError> {

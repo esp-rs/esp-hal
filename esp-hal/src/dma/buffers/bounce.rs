@@ -5,12 +5,11 @@ use crate::{dma::aligned::DmaAlignedMut, soc::is_slice_in_dram};
 ///
 /// Splits an internal-RAM buffer into two equal halves and links them in a
 /// closed circular descriptor chain. Sets `suc_eof` on the final descriptor of
-/// each half and selects [`OutEofMode::MemoryRead`], so
-/// [`DmaTxInterrupt::Eof`](crate::dma::DmaTxInterrupt::Eof) fires each time the
-/// DMA engine finishes reading one half from memory.
+/// each half so [`DmaTxInterrupt::Eof`](crate::dma::DmaTxInterrupt::Eof) fires
+/// as each half completes.
 ///
-/// While the DMA engine transmits one half to a peripheral FIFO, software
-/// refills the other half with [`DmaBounceBufView::refill_with`] or
+/// While the DMA engine transmits one half to a peripheral, software refills
+/// the other half with [`DmaBounceBufView::refill_with`] or
 /// [`DmaBounceBufView::refill`].
 #[derive(Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -193,10 +192,6 @@ unsafe impl DmaTxBuffer for DmaBounceBuf {
             check_owner: Some(false),
             auto_write_back: false,
         }
-    }
-
-    fn out_eof_mode(&self) -> OutEofMode {
-        OutEofMode::MemoryRead
     }
 
     fn into_view(self) -> Self::View {
