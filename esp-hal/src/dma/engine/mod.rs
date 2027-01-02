@@ -181,6 +181,10 @@ macro_rules! declare_engine_config {
                     /// The channel priority.
                     priority: $priority,
                 )?
+
+                /// When the TX half raises [`DmaTxInterrupt::Eof`](crate::dma::DmaTxInterrupt::Eof)
+                /// for a descriptor with `suc_eof` set.
+                out_eof_mode: crate::dma::OutEofMode,
             }
 
             impl crate::private::Sealed for $config {}
@@ -248,6 +252,10 @@ macro_rules! declare_engine_config {
                     /// The channel priority.
                     priority: $priority,
                 )?
+
+                /// When the TX half raises [`DmaTxInterrupt::Eof`](crate::dma::DmaTxInterrupt::Eof)
+                /// for a descriptor with `suc_eof` set.
+                out_eof_mode: crate::dma::OutEofMode,
             }
 
             impl crate::private::Sealed for $config {}
